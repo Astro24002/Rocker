@@ -18,6 +18,14 @@ const baseProfile: HostProfile = {
 }
 
 describe("HostEditor", () => {
+  it("saves a changed workspace theme only when the host is submitted", async () => {
+    const onSave = vi.fn()
+    render(<I18nProvider><HostEditor open profile={baseProfile} hosts={[baseProfile]} themeOverride="paper" onClose={vi.fn()} onSave={onSave} onChooseIdentityFile={vi.fn(async () => undefined)} /></I18nProvider>)
+    fireEvent.change(screen.getByLabelText("Host theme"), { target: { value: "dracula" } })
+    expect(onSave).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ id: "host-a" }), {}, "dracula"))
+  })
   it("starts with SSH fields and UTF-8 defaults", () => {
     renderEditor()
 

@@ -64,6 +64,7 @@ export interface CodexWorkspaceSession extends WorkspaceSessionBase {
   kind: "codex"
   workbenchProfileId: string
   running?: boolean
+  waitingApproval?: boolean
 }
 export type WorkspaceSession = SshWorkspaceSession | SftpWorkspaceSession | PortForwardingWorkspaceSession | CodexWorkspaceSession
 
@@ -99,7 +100,7 @@ export type OpenSessionInput = OpenSessionBase & (
 )
 
 export type WorkspaceSessionPatch =
-  | { kind: "codex"; state?: TerminalSessionState; running?: boolean }
+  | { kind: "codex"; state?: TerminalSessionState; running?: boolean; waitingApproval?: boolean }
   | {
       kind: "ssh"
       hasUnreadActivity: boolean
@@ -224,7 +225,7 @@ export function patchSession(
   let changed = false
   const sessions: WorkspaceSession[] = state.sessions.map((session): WorkspaceSession => {
     if (session.id === sessionId && session.kind === "codex" && patch.kind === "codex") {
-      if (session.state === (patch.state ?? session.state) && session.running === (patch.running ?? session.running)) return session
+      if (session.state === (patch.state ?? session.state) && session.running === (patch.running ?? session.running) && session.waitingApproval === (patch.waitingApproval ?? session.waitingApproval)) return session
       changed = true
       return { ...session, ...patch }
     }

@@ -134,6 +134,16 @@ function openSearchShortcut(): void {
 }
 
 describe("desktop workspace shell", () => {
+  it("persists a host theme override only after the Host saves", async () => {
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined))
+    render(<App />)
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Host" }))
+    fireEvent.change(screen.getByLabelText("Host theme"), { target: { value: "paper" } })
+    expect(bridge.settings.update).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
+    await waitFor(() => expect(bridge.hosts.save).toHaveBeenCalled())
+    await waitFor(() => expect(bridge.settings.update).toHaveBeenCalledWith({ hostThemeOverrides: { [host.id]: "paper" } }))
+  })
   it("keeps a background Codex task and the current workbench when its close is cancelled", async () => {
     const workbench = createWorkbenchTestBridge()
     window.rocker = { ...bridge, workbench: workbench.bridge } as unknown as RockerBridge
@@ -437,6 +447,106 @@ describe("desktop workspace shell", () => {
       label: "G11",
       profileId: "profile-1"
     })
+  })
+
+  it.each(["ssh", "sftp", "pf"] as const)("retains an early new-window %s launch until bootstrap completes", async (kind) => {
+    const initial = deferred<AppBootstrapSnapshot>()
+    bridge.bootstrap.load.mockReturnValue(initial.promise)
+    bridge.hosts.list.mockResolvedValue([host])
+    bridge.ports.listForHost.mockResolvedValue([forwardingRow()])
+    render(<App />)
+    await waitFor(() => expect(sessionLaunchListener).toBeTypeOf("function"))
+    act(() => sessionLaunchListener!({ hostId: host.id, kind, label: "G11 copied", path: "/etc", profileId: "profile-1" }))
+    expect(bridge.hosts.list).not.toHaveBeenCalled()
+    expect(bridge.sessions.open).not.toHaveBeenCalled()
+    await act(async () => { initial.resolve(bootstrapSnapshot([host], undefined)) })
+
+    await waitFor(() => expect(screen.getByRole("button", { name: `${kind.toUpperCase()} G11 copied` })).toHaveAttribute("aria-current", "page"))
+    await waitFor(() => expect(bridge.workspace.save).toHaveBeenCalledWith(expect.objectContaining({ sessions: [expect.objectContaining({ ...(kind === "ssh" ? {} : { kind }), hostId: host.id, label: "G11 copied" })] })))
+    if (kind === "ssh") await waitFor(() => expect(bridge.sessions.open).toHaveBeenCalledWith(expect.objectContaining({ hostId: host.id, forceNewConnection: true })))
+    else expect(bridge.sessions.open).not.toHaveBeenCalled()
+    if (kind === "sftp") await waitFor(() => expect(bridge.sftp.list).toHaveBeenCalledWith(expect.any(String), "/etc"))
+    if (kind === "pf") expect(screen.getByText("Rocker / Port Forwarding / G11")).toBeVisible()
+  })
+
+  it("waits for initial restore admission before consuming a queued window launch", async () => {
+    const admission = deferred<void>()
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
+    bridge.sessions.beginRestore.mockReturnValueOnce(admission.promise)
+    bridge.hosts.list.mockResolvedValue([host])
+    render(<App />)
+    await waitFor(() => expect(bridge.sessions.beginRestore).toHaveBeenCalledOnce())
+    act(() => sessionLaunchListener!({ hostId: host.id, kind: "ssh", label: "G11 copied" }))
+    expect(bridge.hosts.list).not.toHaveBeenCalled()
+    expect(bridge.sessions.open).not.toHaveBeenCalled()
+    await act(async () => { admission.resolve() })
+    await waitFor(() => expect(screen.getByRole("button", { name: "SSH G11 copied" })).toHaveAttribute("aria-current", "page"))
+    await waitFor(() => expect(bridge.sessions.open).toHaveBeenCalledTimes(2))
+    expect(workspace().sessions).toHaveLength(2)
+  })
+
+  it.each(["ssh", "pf"] as const)("does not open a %s launch after asynchronous preparation outlives its window", async (kind) => {
+    const hosts = deferred<HostProfile[]>()
+    const profiles = deferred<ReturnType<typeof forwardingRow>[]>()
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined))
+    bridge.hosts.list.mockImplementation(() => kind === "ssh" ? hosts.promise : Promise.resolve([host]))
+    bridge.ports.listForHost.mockReturnValue(profiles.promise)
+    const view = render(<App />)
+    await screen.findByRole("button", { name: "G11, SSH, root" })
+    act(() => sessionLaunchListener!({ hostId: host.id, kind, profileId: "profile-1" }))
+    await waitFor(() => expect(kind === "ssh" ? bridge.hosts.list : bridge.ports.listForHost).toHaveBeenCalledOnce())
+    view.unmount()
+    await act(async () => { hosts.resolve([host]); profiles.resolve([forwardingRow()]) })
+    expect(bridge.sessions.open).not.toHaveBeenCalled()
+    expect(bridge.ports.openWorkspace).not.toHaveBeenCalled()
+  })
+
+  it("retains a queued launch while security storage is blocked and runs it after recovery", async () => {
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined, { hostKeys: { health: blockedHealth("hostKeys") } }))
+    bridge.bootstrap.retry.mockResolvedValue({ hostKeys: { health: okHealth("hostKeys") } })
+    bridge.hosts.list.mockResolvedValue([host])
+    render(<App />)
+    await screen.findByRole("button", { name: "Retry" })
+    act(() => sessionLaunchListener!({ hostId: host.id, kind: "ssh", label: "G11 copied" }))
+    expect(bridge.sessions.open).not.toHaveBeenCalled()
+    expect(bridge.hosts.list).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+    await waitFor(() => expect(screen.getByRole("button", { name: "SSH G11 copied" })).toHaveAttribute("aria-current", "page"))
+    await waitFor(() => expect(bridge.sessions.open).toHaveBeenCalledOnce())
+  })
+
+  it("consumes mixed queued launches in order and reuses only the same-host PF and SFTP pages", async () => {
+    const initial = deferred<AppBootstrapSnapshot>()
+    bridge.bootstrap.load.mockReturnValue(initial.promise)
+    bridge.hosts.list.mockResolvedValue([host])
+    bridge.ports.listForHost.mockResolvedValue([forwardingRow()])
+    render(<App />)
+    await waitFor(() => expect(sessionLaunchListener).toBeTypeOf("function"))
+    act(() => {
+      for (const kind of ["ssh", "ssh", "sftp", "sftp", "pf", "pf"] as const) sessionLaunchListener!({ hostId: host.id, kind, label: `G11 ${kind}`, profileId: "profile-1" })
+    })
+    await act(async () => { initial.resolve(bootstrapSnapshot([host], undefined)) })
+    await waitFor(() => expect(screen.getByRole("button", { name: "PF G11 pf" })).toHaveAttribute("aria-current", "page"))
+    await waitFor(() => expect(bridge.hosts.list).toHaveBeenCalledTimes(6))
+    expect(workspace().sessions.map(session => session.kind)).toEqual(["ssh", "ssh", "sftp", "pf"])
+    expect(new Set(workspace().sessions.map(session => session.id)).size).toBe(4)
+    await waitFor(() => expect(bridge.sessions.open).toHaveBeenCalledTimes(2))
+    expect(bridge.ports.startProfile).not.toHaveBeenCalled()
+  })
+
+  it("drops a queued launch when its window unmounts before bootstrap completes", async () => {
+    const initial = deferred<AppBootstrapSnapshot>()
+    bridge.bootstrap.load.mockReturnValue(initial.promise)
+    bridge.hosts.list.mockResolvedValue([host])
+    const view = render(<App />)
+    await waitFor(() => expect(sessionLaunchListener).toBeTypeOf("function"))
+    const staleLaunch = sessionLaunchListener!
+    act(() => staleLaunch({ hostId: host.id, kind: "ssh" }))
+    view.unmount()
+    await act(async () => { initial.resolve(bootstrapSnapshot([host], undefined)); staleLaunch({ hostId: host.id, kind: "sftp" }) })
+    expect(bridge.hosts.list).not.toHaveBeenCalled()
+    expect(bridge.sessions.open).not.toHaveBeenCalled()
+    expect(bridge.sftp.open).not.toHaveBeenCalled()
   })
 
   it("opens type-specific workspaces from new-window launch requests", async () => {
@@ -1123,6 +1233,63 @@ describe("desktop workspace shell", () => {
     expect(bridge.workspace.load).not.toHaveBeenCalled()
   })
 
+  it("opens Hosts without starting an SSH session on an empty installation", async () => {
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([], undefined))
+    render(<App />)
+
+    await screen.findByRole("heading", { name: "Hosts" })
+    expect(screen.getAllByRole("button", { name: "Add Host" }).length).toBeGreaterThan(0)
+    expect(screen.queryByRole("button", { name: /^SSH / })).not.toBeInTheDocument()
+    expect(bridge.sessions.open).not.toHaveBeenCalled()
+    expect(screen.queryByText("The terminal connection could not be completed.")).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ["en", "Rocker could not start", "Reload window"],
+    ["zh-CN", "Rocker \u65e0\u6cd5\u542f\u52a8", "\u91cd\u65b0\u52a0\u8f7d\u7a97\u53e3"]
+  ])("shows a startup error instead of demo hosts when the desktop bridge is missing (%s)", async (locale, title, reload) => {
+    vi.stubEnv("ROCKER_RENDERER", "desktop")
+    localStorage.setItem("rocker.locale", locale)
+    const injected = window.rocker
+    Reflect.deleteProperty(window, "rocker")
+    try {
+      render(<App />)
+
+      expect(screen.getByRole("alert")).toHaveTextContent(title)
+      expect(screen.getByRole("button", { name: reload })).toBeEnabled()
+      expect(screen.queryByRole("button", { name: "G11, SSH, root" })).not.toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: /^SSH / })).not.toBeInTheDocument()
+      expect(bridge.bootstrap.load).not.toHaveBeenCalled()
+      expect(bridge.sessions.open).not.toHaveBeenCalled()
+      expect(bridge.workspace.save).not.toHaveBeenCalled()
+    } finally {
+      window.rocker = injected
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it.each([undefined, "profile-1"])("restores a PF detail after workspace recovery without selecting the overview (profile: %s)", async (profileId) => {
+    const sessionId = "44444444-4444-4444-8444-444444444444"
+    const saved: StoredWorkspaceWindow = {
+      workspaceId: "11111111-1111-4111-8111-111111111111",
+      maximized: false,
+      activeSessionId: sessionId,
+      sessions: [{ sessionId, hostId: host.id, label: "G11", kind: "pf", ...(profileId ? { profileId } : {}) }]
+    }
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined, { workspace: { health: blockedHealth("workspace") } }))
+    bridge.bootstrap.retry.mockResolvedValue({ workspace: { health: okHealth("workspace"), value: saved } })
+    bridge.ports.listForHost.mockResolvedValue([forwardingRow()])
+    render(<App />)
+
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }))
+
+    await waitFor(() => expect(screen.getByText("Rocker / Port Forwarding / G11")).toBeVisible())
+    expect(screen.getByRole("button", { name: "PF G11" })).toHaveAttribute("aria-current", "page")
+    expect(screen.getByRole("button", { name: "Port Forwarding" })).not.toHaveAttribute("aria-current", "page")
+    expect(bridge.sessions.open).not.toHaveBeenCalled()
+    expect(bridge.ports.stop).not.toHaveBeenCalled()
+  })
+
   it("never saves workspace after bootstrap rejection", async () => {
     bridge.bootstrap.load.mockRejectedValue(new Error("bootstrap unavailable"))
     render(<App />)
@@ -1164,6 +1331,107 @@ describe("desktop workspace shell", () => {
     expect(bridge.workspace.save).not.toHaveBeenCalled()
   })
 
+  it.each([false, true])("keeps locally changed sessions when workspace recovery arrives (closed: %s)", async (closed) => {
+    let recover!: (result: Partial<AppBootstrapSnapshot>) => void
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined, { workspace: { health: blockedHealth("workspace") } }))
+    bridge.bootstrap.retry.mockImplementation(() => new Promise<Partial<AppBootstrapSnapshot>>((resolve) => { recover = resolve }))
+    render(<App />)
+
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }))
+    fireEvent.doubleClick(screen.getByRole("button", { name: "G11, SSH, root" }))
+    await waitFor(() => expect(bridge.sessions.open).toHaveBeenCalledTimes(1))
+    const currentSessionId = workspace().activeSessionId!
+    if (closed) {
+      fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
+      fireEvent.click(screen.getByRole("menuitem", { name: "Close" }))
+      await waitFor(() => expect(screen.queryByRole("button", { name: "SSH G11" })).not.toBeInTheDocument())
+    }
+    await act(async () => {
+      recover({ workspace: { health: okHealth("workspace"), value: workspaceSnapshot(host.id) } })
+    })
+
+    if (closed) expect(screen.queryByRole("button", { name: /^SSH / })).not.toBeInTheDocument()
+    else {
+      expect(workspace().sessions.map((session) => session.id)).toEqual([currentSessionId])
+      expect(workspace().activeSessionId).toBe(currentSessionId)
+    }
+    expect(bridge.sessions.open).toHaveBeenCalledTimes(1)
+    expect(bridge.sessions.beginRestore).not.toHaveBeenCalled()
+    expect(bridge.sessions.close).toHaveBeenCalledTimes(closed ? 1 : 0)
+    await waitFor(() => expect(bridge.workspace.save).toHaveBeenCalledWith(expect.objectContaining({
+      sessions: closed ? [] : [expect.objectContaining({ sessionId: currentSessionId })]
+    })))
+  })
+
+  it.each(["initial", "retry"])("does not replace a new session opened while %s restore admission is pending", async (phase) => {
+    let admit!: () => void
+    bridge.bootstrap.load.mockResolvedValue(phase === "initial"
+      ? bootstrapSnapshot([host], workspaceSnapshot(host.id))
+      : bootstrapSnapshot([host], undefined, { workspace: { health: blockedHealth("workspace") } }))
+    bridge.bootstrap.retry.mockResolvedValue({ workspace: { health: okHealth("workspace"), value: workspaceSnapshot(host.id) } })
+    bridge.sessions.beginRestore.mockImplementation(() => new Promise<void>((resolve) => { admit = resolve }))
+    render(<App />)
+
+    if (phase === "retry") fireEvent.click(await screen.findByRole("button", { name: "Retry" }))
+    await waitFor(() => expect(bridge.sessions.beginRestore).toHaveBeenCalledTimes(1))
+    fireEvent.doubleClick(screen.getByRole("button", { name: "G11, SSH, root" }))
+    await waitFor(() => expect(bridge.sessions.open).toHaveBeenCalledTimes(1))
+    const currentSessionId = workspace().activeSessionId!
+    expect(bridge.workspace.save).not.toHaveBeenCalled()
+    await act(async () => { admit() })
+
+    expect(workspace().sessions.map((session) => session.id)).toEqual([currentSessionId])
+    expect(workspace().activeSessionId).toBe(currentSessionId)
+    expect(bridge.sessions.open).toHaveBeenCalledTimes(1)
+    expect(bridge.sessions.completeRestore).toHaveBeenCalledTimes(1)
+    expect(bridge.sessions.close).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["initial", false], ["initial", true], ["retry", false], ["retry", true]
+  ] as const)("ignores %s bootstrap completion after unmount (rejected: %s)", async (phase, rejected) => {
+    const pending = deferred<AppBootstrapSnapshot>()
+    if (phase === "initial") bridge.bootstrap.load.mockImplementation(() => pending.promise)
+    else {
+      bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined, { workspace: { health: blockedHealth("workspace") } }))
+      bridge.bootstrap.retry.mockImplementation(() => pending.promise)
+    }
+    const view = render(<App />)
+    if (phase === "retry") fireEvent.click(await screen.findByRole("button", { name: "Retry" }))
+    view.unmount()
+    await act(async () => {
+      if (rejected) pending.reject(new Error("startup unavailable"))
+      else pending.resolve(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
+    })
+
+    expect(bridge.sessions.beginRestore).not.toHaveBeenCalled()
+    expect(bridge.sessions.open).not.toHaveBeenCalled()
+    expect(bridge.workspace.save).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["initial", false], ["initial", true], ["retry", false], ["retry", true]
+  ] as const)("retires %s restore admission after unmount (rejected: %s)", async (phase, rejected) => {
+    const admission = deferred<void>()
+    bridge.bootstrap.load.mockResolvedValue(phase === "initial"
+      ? bootstrapSnapshot([host], workspaceSnapshot(host.id))
+      : bootstrapSnapshot([host], undefined, { workspace: { health: blockedHealth("workspace") } }))
+    bridge.bootstrap.retry.mockResolvedValue({ workspace: { health: okHealth("workspace"), value: workspaceSnapshot(host.id) } })
+    bridge.sessions.beginRestore.mockImplementation(() => admission.promise)
+    const view = render(<App />)
+    if (phase === "retry") fireEvent.click(await screen.findByRole("button", { name: "Retry" }))
+    await waitFor(() => expect(bridge.sessions.beginRestore).toHaveBeenCalledTimes(1))
+    view.unmount()
+    await act(async () => {
+      if (rejected) admission.reject(new Error("admission unavailable"))
+      else admission.resolve()
+    })
+
+    expect(bridge.sessions.completeRestore).toHaveBeenCalledTimes(rejected ? 0 : 1)
+    expect(bridge.sessions.open).not.toHaveBeenCalled()
+    expect(bridge.workspace.save).not.toHaveBeenCalled()
+  })
+
   it("disables security actions while keeping local navigation and settings available", async () => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined, {
       hosts: { health: blockedHealth("hosts"), value: [bootstrapHost(host)] }, credentials: { health: blockedHealth("credentials") }, hostKeys: { health: blockedHealth("hostKeys") }
@@ -1176,6 +1444,7 @@ describe("desktop workspace shell", () => {
     expect(screen.getByRole("button", { name: "Import SSH config" })).toBeDisabled()
     fireEvent.click(screen.getByRole("button", { name: "Settings" }))
     expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("tab", { name: "Diagnostics" }))
     expect(screen.getAllByRole("button", { name: "Export diagnostics" }).some((button) => !button.hasAttribute("disabled"))).toBe(true)
     expect(screen.queryByRole("button", { name: "Local Terminal" })).not.toBeInTheDocument()
   })
@@ -1202,6 +1471,20 @@ describe("desktop workspace shell", () => {
     await waitFor(() => expect(bridge.sessions.open).toHaveBeenCalledWith(expect.objectContaining({ hostId: host.id })))
   })
 
+  it("returns to Hosts when recovery finds no host for a queued SSH restore", async () => {
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([], workspaceSnapshot(host.id), {
+      hosts: { health: blockedHealth("hosts") }
+    }))
+    bridge.bootstrap.retry.mockResolvedValue({ hosts: { health: okHealth("hosts"), value: [] } })
+    render(<App />)
+    await waitFor(() => expect(workspace().sessions[0]?.state).toBe("restoring"))
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }))
+    await waitFor(() => expect(workspace().sessions[0]).toMatchObject({ state: "error", reason: "configuration" }))
+    expect(screen.getByRole("heading", { name: "Hosts" })).toBeVisible()
+    expect(bridge.sessions.beginRestore).not.toHaveBeenCalled()
+    expect(bridge.sessions.open).not.toHaveBeenCalled()
+  })
+
   it("uses the modern professional tool shell", () => {
     render(<App />)
 
@@ -1222,7 +1505,9 @@ describe("desktop workspace shell", () => {
     render(<App />)
 
     fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+    fireEvent.click(screen.getByRole("tab", { name: "General" }))
     await waitFor(() => expect(screen.getByRole("button", { name: "简体中文" })).toBeEnabled())
+    fireEvent.click(screen.getByRole("tab", { name: "General" }))
     fireEvent.click(screen.getByRole("button", { name: "简体中文" }))
 
     expect(screen.getByRole("button", { name: "主机" })).toBeInTheDocument()
@@ -1302,7 +1587,9 @@ describe("desktop workspace shell", () => {
     await waitFor(() => expect(bridge.events.onSessionEvent).toHaveBeenCalledTimes(1))
 
     fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+    fireEvent.click(screen.getByRole("tab", { name: "General" }))
     await waitFor(() => expect(screen.getByRole("button", { name: "简体中文" })).toBeEnabled())
+    fireEvent.click(screen.getByRole("tab", { name: "General" }))
     fireEvent.click(screen.getByRole("button", { name: "简体中文" }))
     await waitFor(() => expect(screen.getByRole("button", { name: "主机" })).toBeInTheDocument())
     expect(bridge.events.onSessionEvent).toHaveBeenCalledTimes(1)
@@ -1398,6 +1685,7 @@ describe("desktop workspace shell", () => {
     render(<App />)
 
     await waitFor(() => expect(workspace().sessions[0]).toMatchObject({ state: "error", reason: "configuration" }))
+    expect(screen.getByRole("heading", { name: "Hosts" })).toBeVisible()
     expect(screen.getAllByText("Old host")).not.toHaveLength(0)
     expect(bridge.sessions.open).not.toHaveBeenCalled()
   })
@@ -1538,6 +1826,7 @@ describe("desktop workspace shell", () => {
         await Promise.resolve()
       })
       fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+      fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
       fireEvent.change(screen.getByRole("combobox", { name: "Scrollback lines" }), { target: { value: "50000" } })
 
       expect(firstController.applyPreferences).toHaveBeenCalledWith(expect.objectContaining({ scrollback: 50000 }))
@@ -1563,6 +1852,7 @@ describe("desktop workspace shell", () => {
     await waitFor(() => expect(workspace().sessions).toHaveLength(1))
     fireEvent.click(screen.getByRole("button", { name: "Settings" }))
     expect(screen.getByRole("status")).toHaveTextContent("settings storage is unavailable")
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     fireEvent.change(screen.getByRole("combobox", { name: "Scrollback lines" }), { target: { value: "50000" } })
 
     expect(terminalHarness.controller.applyPreferences).toHaveBeenCalledWith(expect.objectContaining({ scrollback: 50000 }))
@@ -1613,10 +1903,12 @@ describe("desktop workspace shell", () => {
     render(<App />)
 
     fireEvent.click(await screen.findByRole("button", { name: "Settings" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Data & Security" }))
     fireEvent.click(screen.getByRole("button", { name: "Import configuration" }))
     await waitFor(() => expect(screen.getByRole("button", { name: "Apply import" })).toBeEnabled())
     fireEvent.click(screen.getByRole("button", { name: "Apply import" }))
 
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     await waitFor(() => expect(screen.getByRole("combobox", { name: "Scrollback lines" })).toHaveValue("50000"))
     expect(bridge.hosts.list).toHaveBeenCalled()
   })
@@ -1636,11 +1928,14 @@ describe("desktop workspace shell", () => {
         await Promise.resolve()
       })
       fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+      fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
       fireEvent.change(screen.getByRole("combobox", { name: "Scrollback lines" }), { target: { value: "50000" } })
       await act(async () => { vi.advanceTimersByTime(300) })
       expect(bridge.settings.update).toHaveBeenCalledTimes(1)
 
+      fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
       fireEvent.click(screen.getByRole("checkbox", { name: "Cursor blink" }))
+      fireEvent.click(screen.getByRole("tab", { name: "Connection" }))
       fireEvent.change(screen.getByRole("combobox", { name: "Connection timeout" }), { target: { value: "30" } })
       await act(async () => { vi.advanceTimersByTime(300) })
       expect(bridge.settings.update).toHaveBeenCalledTimes(1)
@@ -1651,8 +1946,11 @@ describe("desktop workspace shell", () => {
         await Promise.resolve()
       })
       expect(bridge.settings.update).toHaveBeenCalledTimes(2)
+      fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
       expect(screen.getByRole("combobox", { name: "Scrollback lines" })).toHaveValue("50000")
+      fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
       expect(screen.getByRole("checkbox", { name: "Cursor blink" })).not.toBeChecked()
+      fireEvent.click(screen.getByRole("tab", { name: "Connection" }))
       expect(screen.getByRole("combobox", { name: "Connection timeout" })).toHaveValue("30")
 
       await act(async () => {
@@ -1667,8 +1965,11 @@ describe("desktop workspace shell", () => {
         await Promise.resolve()
         await Promise.resolve()
       })
+      fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
       expect(screen.getByRole("combobox", { name: "Scrollback lines" })).toHaveValue("50000")
+      fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
       expect(screen.getByRole("checkbox", { name: "Cursor blink" })).not.toBeChecked()
+      fireEvent.click(screen.getByRole("tab", { name: "Connection" }))
       expect(screen.getByRole("combobox", { name: "Connection timeout" })).toHaveValue("30")
       expect(screen.queryByText("settings storage is unavailable")).not.toBeInTheDocument()
     } finally {
@@ -1685,7 +1986,9 @@ describe("desktop workspace shell", () => {
 
     await waitFor(() => expect(workspace().sessions).toHaveLength(1))
     fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Connection" }))
     fireEvent.change(screen.getByRole("combobox", { name: "Connection timeout" }), { target: { value: "30" } })
+    fireEvent.click(screen.getByRole("tab", { name: "Connection" }))
     fireEvent.click(screen.getByRole("checkbox", { name: "Automatic reconnect" }))
 
     await act(async () => {
@@ -1713,9 +2016,11 @@ describe("desktop workspace shell", () => {
 
     await waitFor(() => expect(workspace().sessions).toHaveLength(1))
     fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     fireEvent.change(screen.getByRole("combobox", { name: "Scrollback lines" }), { target: { value: "50000" } })
     fireEvent.click(screen.getByRole("button", { name: "Retry" }))
     await waitFor(() => expect(bridge.bootstrap.retry).toHaveBeenCalledWith(["settings"]))
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     fireEvent.change(screen.getByRole("combobox", { name: "Cursor style" }), { target: { value: "underline" } })
 
     await act(async () => {
@@ -1724,7 +2029,9 @@ describe("desktop workspace shell", () => {
       await Promise.resolve()
     })
 
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     expect(screen.getByRole("combobox", { name: "Scrollback lines" })).toHaveValue("50000")
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     expect(screen.getByRole("combobox", { name: "Cursor style" })).toHaveValue("underline")
     expect(terminalHarness.controller.applyPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ scrollback: 50000, cursorStyle: "underline" }))
   })
@@ -1741,6 +2048,7 @@ describe("desktop workspace shell", () => {
         await Promise.resolve()
       })
       fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+      fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
       fireEvent.change(screen.getByRole("combobox", { name: "Scrollback lines" }), { target: { value: "50000" } })
       expect(bridge.settings.update).not.toHaveBeenCalled()
 
@@ -1759,6 +2067,7 @@ describe("desktop workspace shell", () => {
 
     await waitFor(() => expect(workspace().sessions).toHaveLength(1))
     fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     const fontSize = screen.getByRole("spinbutton", { name: "Font size" })
 
     fireEvent.change(fontSize, { target: { value: "999" } })
@@ -2074,7 +2383,7 @@ function createBridge() {
       reconnect: vi.fn(async () => undefined),
       cancelReconnect: vi.fn(async () => undefined),
       close: vi.fn(async () => undefined),
-      beginRestore: vi.fn(async () => undefined),
+      beginRestore: vi.fn(async (): Promise<void> => undefined),
       completeRestore: vi.fn(async () => undefined),
       duplicateInNewWindow: vi.fn(async () => undefined)
     },

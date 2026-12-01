@@ -20,7 +20,7 @@ export function CodexWorkbench({ session, bridge, active, onNew, onPatch }: { se
     if (next.id !== session.id || next.revision < revision.current) return
     revision.current = next.revision
     setSnapshot(next)
-    onPatch(session.id, { kind: "codex", running: next.status === "running", state: next.status === "error" ? "error" : next.status === "connecting" ? "connecting" : next.status === "closed" ? "disconnected" : "connected" })
+    onPatch(session.id, { kind: "codex", running: next.status === "running", waitingApproval: next.approvals.length > 0, state: next.status === "error" ? "error" : next.status === "connecting" ? "connecting" : next.status === "closed" ? "disconnected" : "connected" })
   }, [session.id, onPatch])
   useEffect(() => {
     if (!bridge) return

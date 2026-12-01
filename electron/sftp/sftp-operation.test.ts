@@ -63,4 +63,15 @@ describe("SFTP operation settlement", () => {
       vi.useRealTimers()
     }
   })
+
+  it("reports a synchronous channel close failure as a cleanup error", async () => {
+    const emitter = new EventEmitter()
+    const original = new Error("close failed")
+    const channel = Object.assign(emitter, { end: vi.fn(() => { throw original }) }) as unknown as SFTPWrapper
+    const result = await trackSftpClosure(channel)().then(() => undefined, (error: unknown) => error)
+    expect(result).toBeInstanceOf(SftpCleanupError)
+    expect(result).toMatchObject({ message: "SFTP channel cleanup failed", cause: original })
+    emitter.emit("close")
+    expect(emitter.eventNames()).toEqual([])
+  })
 })

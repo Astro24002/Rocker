@@ -1,7 +1,7 @@
 import { FolderOpen, KeyRound, Palette, Server, ShieldCheck, X } from "lucide-react"
 import { useEffect, useState, type FormEvent, type ReactElement, type ReactNode } from "react"
 import type { BootstrapHostProfile, HostSaveProfile } from "../../../electron/ipc/bridge-contract"
-import type { HostProfile } from "../../app/types"
+import type { HostProfile, ThemeId } from "../../app/types"
 import { IconButton } from "../../components/IconButton"
 import { useI18n } from "../../i18n"
 
@@ -12,11 +12,13 @@ interface HostEditorProps {
   profile?: HostEditorProfile
   hosts: readonly HostEditorProfile[]
   onClose(): void
-  onSave(profile: HostSaveProfile, credentials: { password?: string; passphrase?: string }): void | Promise<void>
+  onSave(profile: HostSaveProfile, credentials: { password?: string; passphrase?: string }, themeOverride?: ThemeId | ""): void | Promise<void>
+  themeOverride?: ThemeId | ""
+  themeDisabled?: boolean
   onChooseIdentityFile(): Promise<string | undefined>
 }
 
-export function HostEditor({ open, profile, hosts, onClose, onSave, onChooseIdentityFile }: HostEditorProps): ReactElement | null {
+export function HostEditor({ open, profile, hosts, onClose, onSave, onChooseIdentityFile, themeOverride, themeDisabled }: HostEditorProps): ReactElement | null {
   const { t } = useI18n()
   const [draft, setDraft] = useState<HostProfile>(() => draftFromProfile(profile))
   const [password, setPassword] = useState("")
@@ -29,6 +31,7 @@ export function HostEditor({ open, profile, hosts, onClose, onSave, onChooseIden
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState(false)
   const [nameConflict, setNameConflict] = useState(false)
+  const [workspaceTheme, setWorkspaceTheme] = useState<ThemeId | "">(themeOverride ?? "")
 
   useEffect(() => {
     setDraft(draftFromProfile(profile))
@@ -42,7 +45,8 @@ export function HostEditor({ open, profile, hosts, onClose, onSave, onChooseIden
     setIsSaving(false)
     setSaveError(false)
     setNameConflict(false)
-  }, [profile, open])
+    setWorkspaceTheme(themeOverride ?? "")
+  }, [profile, open, themeOverride])
 
   if (!open) return null
 
@@ -120,7 +124,8 @@ export function HostEditor({ open, profile, hosts, onClose, onSave, onChooseIden
     setPassphrase("")
     setKeyPath("")
     try {
-      await onSave(saved, credentials)
+      if (themeOverride !== undefined && !themeDisabled && workspaceTheme !== themeOverride) await onSave(saved, credentials, workspaceTheme)
+      else await onSave(saved, credentials)
     } catch (reason) {
       if (reason instanceof Error && reason.message.toLowerCase().includes("host name already exists")) setNameConflict(true)
       else setSaveError(true)
@@ -225,6 +230,11 @@ export function HostEditor({ open, profile, hosts, onClose, onSave, onChooseIden
             </EditorSection>
 
             <EditorSection icon={<Palette size={15} />} title={t("hosts.editor.terminalPreferences")}>
+              {themeOverride !== undefined && <Field label={t("settings.hostTheme")} wide hint={t("settings.hostThemeHint")}>
+                <select aria-label={t("settings.hostTheme")} disabled={themeDisabled} value={workspaceTheme} onChange={event => setWorkspaceTheme(event.target.value as ThemeId | "")}>
+                  <option value="">{t("settings.useGlobalTheme")}</option><option value="forest">{t("settings.theme.forest")}</option><option value="dracula">{t("settings.theme.dracula")}</option><option value="paper">{t("settings.theme.paper")}</option>
+                </select>
+              </Field>}
               <Field label={t("hosts.editor.charset")}>
                 <select value={draft.charset ?? "utf-8"} onChange={(event) => update("charset", event.target.value as HostProfile["charset"])}>
                   <option value="utf-8">UTF-8</option>

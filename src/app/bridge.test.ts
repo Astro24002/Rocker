@@ -1,10 +1,34 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { getRockerBridge } from "./bridge"
 import type { HostProfile } from "./types"
 
 describe("browser preview bridge", () => {
   afterEach(() => {
     setPreviewWindowBridge(undefined)
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+  })
+
+  it("rejects a missing desktop bridge even when the Electron user agent is absent", () => {
+    setPreviewWindowBridge(undefined)
+    vi.stubEnv("ROCKER_RENDERER", "desktop")
+
+    expect(() => getRockerBridge()).toThrow("Rocker desktop bridge is unavailable")
+  })
+
+  it("never substitutes preview data for a missing Electron bridge during development", () => {
+    setPreviewWindowBridge(undefined)
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 Electron/43.4.0")
+
+    expect(() => getRockerBridge()).toThrow("Rocker desktop bridge is unavailable")
+  })
+
+  it("continues to use the injected bridge in a desktop build", () => {
+    const injected = getRockerBridge()
+    setPreviewWindowBridge(injected)
+    vi.stubEnv("ROCKER_RENDERER", "desktop")
+
+    expect(getRockerBridge()).toBe(injected)
   })
 
   it("exposes the reduced bridge without host monitoring", () => {

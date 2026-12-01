@@ -48,8 +48,8 @@ import type { TerminalSearchController } from "../features/terminal/terminal-sea
 import { I18nProvider, useI18n } from "../i18n"
 import { normalizeSidebarWidth } from "../shared/sidebar-width"
 import { bootstrapReducer, createBootstrapState, deriveBootstrapCapabilities, retryableBootstrapResources } from "./bootstrap-state"
-import { getRockerBridge } from "./bridge"
-import type { BootstrapResourceName, HostKeyInventoryEntry, HostKeyInventorySnapshot, HostSaveProfile } from "../../electron/ipc/bridge-contract"
+import { desktopBridgeUnavailable, getRockerBridge } from "./bridge"
+import type { BootstrapResourceName, HostKeyInventoryEntry, HostKeyInventorySnapshot, HostSaveProfile, SessionLaunchRequest } from "../../electron/ipc/bridge-contract"
 import type {
   AppSettings,
   ConnectionHistoryItem,
@@ -144,7 +144,22 @@ const defaultSettings: AppSettings = {
 }
 
 export default function App() {
-  return <I18nProvider><Workspace /></I18nProvider>
+  return <I18nProvider><RendererEntry /></I18nProvider>
+}
+
+function RendererEntry() {
+  const { t } = useI18n()
+  if (!desktopBridgeUnavailable()) return <Workspace />
+  return (
+    <main className="renderer-startup-error">
+      <div className="window-drag-region renderer-startup-drag-region" aria-hidden="true" />
+      <section role="alert" aria-labelledby="renderer-startup-title">
+        <h1 id="renderer-startup-title">{t("bootstrap.desktopUnavailable")}</h1>
+        <p>{t("bootstrap.desktopUnavailableDetail")}</p>
+        <button className="secondary-command" type="button" onClick={() => window.location.reload()}>{t("bootstrap.reloadWindow")}</button>
+      </section>
+    </main>
+  )
 }
 
 function Workspace() {
@@ -164,6 +179,8 @@ function Workspace() {
   const [editor, setEditor] = useState<{ open: boolean; profile?: HostProfile }>({ open: false })
   const [workspace, setWorkspace] = useState<TerminalWorkspaceState>(createTerminalWorkspaceState)
   const [bootstrapState, dispatchBootstrap] = useReducer(bootstrapReducer, undefined, createBootstrapState)
+  const [workspaceHydrated, setWorkspaceHydrated] = useState(false)
+  const [sessionLaunches, setSessionLaunches] = useState<SessionLaunchRequest[]>([])
   const [settings, setSettings] = useState<AppSettings>(defaultSettings)
   const [settingsPersistenceFailed, setSettingsPersistenceFailed] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -193,6 +210,7 @@ function Workspace() {
   const activeSessionIdRef = useRef<string | undefined>(undefined)
   const pendingSearchSessionId = useRef<string | undefined>(undefined)
   const workspaceRef = useRef(workspace)
+  const initialWorkspace = useRef(workspace)
   const activeNavigationRef = useRef<WorkspaceNavKey>("hosts")
   const workspaceStageRef = useRef<HTMLDivElement>(null)
   const focusRestoreTimer = useRef<number | undefined>(undefined)
@@ -579,10 +597,21 @@ function Workspace() {
   }, [bootstrapState.phase, bridge])
 
   useEffect(() => {
+    let active = true
     const unsubscribeLaunch = bridge.events.onSessionLaunch((request) => {
-      if (!capabilities.sshAvailable) return
-      void (async () => {
+      if (active) setSessionLaunches((current) => [...current, { ...request }])
+    })
+    return () => { active = false; unsubscribeLaunch() }
+  }, [bridge])
+
+  useEffect(() => {
+    if (!capabilities.sshAvailable || !workspaceHydrated || sessionLaunches.length === 0) return
+    const request = sessionLaunches[0]
+    let cancelled = false
+    void (async () => {
+      try {
         const availableHosts = await bridge.hosts.list()
+        if (cancelled) return
         const host = availableHosts.find((candidate) => candidate.id === request.hostId)
         if (!host) return
         if (request.kind === "sftp") {
@@ -592,6 +621,7 @@ function Workspace() {
         if (request.kind === "pf") {
           if (request.profileId) {
             const row = (await bridge.ports.listForHost(host.id)).find((candidate) => candidate.profile.id === request.profileId)
+            if (cancelled) return
             if (row) {
               openPfSession(row.profile, row.runtime, { label: request.label, applicationProtocol: request.applicationProtocol })
               return
@@ -601,10 +631,14 @@ function Workspace() {
           return
         }
         queueSessionOpen(host, request.label ?? host.name, { forceNewConnection: true })
-      })().catch(() => undefined)
-    })
-    return unsubscribeLaunch
-  }, [bridge, capabilities.sshAvailable, openHostForwardingFromHost, openPfSession, openSftpSession, queueSessionOpen])
+      } catch {
+        // A failed launch must not start an unconfigured connection or block later requests.
+      } finally {
+        if (!cancelled) setSessionLaunches((current) => current[0] === request ? current.slice(1) : current)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [bridge, capabilities.sshAvailable, workspaceHydrated, sessionLaunches, openHostForwardingFromHost, openPfSession, openSftpSession, queueSessionOpen])
 
   useEffect(() => {
     let cancelled = false
@@ -644,30 +678,24 @@ function Workspace() {
 
         if (nextSettings.restorePreviousWorkspace && workspaceWritable.current && snapshot.workspace.value) {
           const restored = restoreWorkspace(snapshot.workspace.value, availableHosts, snapshot.hosts.health.status !== "blocked")
-          if (restored.restoreActiveSessionId) {
-            if (snapshotCapabilities.sshAvailable) {
-              try {
-                await bridge.sessions.beginRestore(restored.restoreActiveSessionId)
-              } catch {
-                // The individual opens still retain active/background ordering if admission is unavailable.
-              }
-              if (cancelled) {
-                void bridge.sessions.completeRestore().catch(() => undefined)
-                return
-              }
-              restoreAdmission.current = { pendingSessionIds: new Set(restored.pending.map((entry) => entry.sessionId)) }
-            }
-            for (const pending of restored.pending) {
-              pendingOpens.current.set(pending.sessionId, {
-                hostId: pending.hostId,
-                restorePriority: pending.restorePriority
-              })
+          let admitted = false
+          if (restored.restoreActiveSessionId && snapshotCapabilities.sshAvailable) {
+            try {
+              await bridge.sessions.beginRestore(restored.restoreActiveSessionId)
+              admitted = true
+            } catch {
+              // The individual opens still retain active/background ordering if admission is unavailable.
             }
           }
-          if (cancelled) {
-            if (restoreAdmission.current) void bridge.sessions.completeRestore().catch(() => undefined)
+          if (cancelled || workspaceRef.current !== initialWorkspace.current) {
+            if (admitted) void bridge.sessions.completeRestore().catch(() => undefined)
+            if (!cancelled) setWorkspaceHydrated(true)
             return
           }
+          for (const pending of restored.pending) {
+            pendingOpens.current.set(pending.sessionId, { hostId: pending.hostId, restorePriority: pending.restorePriority })
+          }
+          if (admitted) restoreAdmission.current = { pendingSessionIds: new Set(restored.pending.map((entry) => entry.sessionId)) }
           setWorkspace(restored.workspace)
           if (restored.workspace.sessions.length > 0) {
             const restoredActive = restored.workspace.sessions.find((session) => session.id === restored.workspace.activeSessionId)
@@ -676,11 +704,14 @@ function Workspace() {
             } else if (isPortForwardingSession(restoredActive)) {
               setHostForwardingHostId(restoredActive.hostId)
               setActiveNav("host-port-forwarding")
+            } else if (isSshSession(restoredActive) && restoredActive.reason === "configuration") {
+              setActiveNav("hosts")
             } else {
               setActiveNav("terminal")
             }
           }
         }
+        setWorkspaceHydrated(true)
       } catch {
         if (!cancelled) {
           workspaceWritable.current = false
@@ -729,9 +760,9 @@ function Workspace() {
   }, [activeNav, bridge, settings.connectionsTab])
 
   useEffect(() => {
-    if (!workspaceWritable.current) return
+    if (!workspaceHydrated || !workspaceWritable.current) return
     void bridge.workspace.save(serializeWorkspace(workspace)).catch(() => undefined)
-  }, [bridge, bootstrapState.phase, workspace])
+  }, [bridge, bootstrapState.phase, workspace, workspaceHydrated])
 
   const retryBootstrap = useCallback(async (resources: BootstrapResourceName[]): Promise<void> => {
     if (resources.length === 0 || retryInFlight.current) return
@@ -784,17 +815,14 @@ function Workspace() {
       let restoredWorkspace: TerminalWorkspaceState | undefined
       if (result.workspace) {
         const workspaceCanWrite = mergedCapabilities.workspaceWritable
-        workspaceWritable.current = workspaceCanWrite
-        if (workspaceCanWrite && result.workspace.value && nextSettings.restorePreviousWorkspace) {
+        // Hydration must not replace sessions changed locally while recovery was unavailable.
+        if (workspaceCanWrite && result.workspace.value && nextSettings.restorePreviousWorkspace && workspaceRef.current === initialWorkspace.current) {
           const availableHosts = result.hosts?.health.status === "blocked"
             ? []
             : result.hosts?.value ?? hosts
           const hostsKnown = mergedResources.hosts?.health.status !== undefined && mergedResources.hosts.health.status !== "blocked"
           const restored = restoreWorkspace(result.workspace.value, availableHosts, hostsKnown)
-          restoredWorkspace = restored.workspace
-          for (const pending of restored.pending) {
-            pendingOpens.current.set(pending.sessionId, { hostId: pending.hostId, restorePriority: pending.restorePriority })
-          }
+          let admitted = false
           if (mergedCapabilities.sshAvailable && restored.restoreActiveSessionId) {
             try {
               await bridge.sessions.beginRestore(restored.restoreActiveSessionId)
@@ -802,20 +830,50 @@ function Workspace() {
                 void bridge.sessions.completeRestore().catch(() => undefined)
                 return
               }
-              restoreAdmission.current = { pendingSessionIds: new Set(restored.pending.map((entry) => entry.sessionId)) }
+              admitted = true
             } catch {
               if (!isActive()) return
               // Individual session opens still retain their ordering if admission is unavailable.
             }
           }
-          setWorkspace(restored.workspace)
-          if (restored.workspace.sessions.length > 0) {
-            const restoredActive = restored.workspace.sessions.find((session) => session.id === restored.workspace.activeSessionId)
-            setActiveNav(isSftpSession(restoredActive) ? "sftp" : "terminal")
+          if (workspaceRef.current === initialWorkspace.current) {
+            restoredWorkspace = restored.workspace
+            for (const pending of restored.pending) {
+              pendingOpens.current.set(pending.sessionId, { hostId: pending.hostId, restorePriority: pending.restorePriority })
+            }
+            if (admitted) restoreAdmission.current = { pendingSessionIds: new Set(restored.pending.map((entry) => entry.sessionId)) }
+            setWorkspace(restored.workspace)
+            if (restored.workspace.sessions.length > 0) {
+              const restoredActive = restored.workspace.sessions.find((session) => session.id === restored.workspace.activeSessionId)
+              if (isSftpSession(restoredActive)) {
+                setActiveNav("sftp")
+              } else if (isPortForwardingSession(restoredActive)) {
+                setHostForwardingHostId(restoredActive.hostId)
+                setActiveNav("host-port-forwarding")
+              } else if (isSshSession(restoredActive) && restoredActive.reason === "configuration") {
+                setActiveNav("hosts")
+              } else {
+                setActiveNav("terminal")
+              }
+            }
+          } else if (admitted) {
+            void bridge.sessions.completeRestore().catch(() => undefined)
           }
         }
       }
-      const restoreSource = restoredWorkspace ?? workspace
+      const restoreSource = restoredWorkspace ?? workspaceRef.current
+      if (mergedCapabilities.sshAvailable) {
+        const availableHostIds = new Set((result.hosts?.value ?? hosts).map(host => host.id))
+        for (const [sessionId, pending] of pendingOpens.current) {
+          if (!pending.restorePriority || availableHostIds.has(pending.hostId)) continue
+          pendingOpens.current.delete(sessionId)
+          releaseRestoreAdmission(sessionId)
+          markSessionState(sessionId, "error", "configuration")
+          if (restoreSource.activeSessionId === sessionId) {
+            setActiveNav(current => current === "terminal" ? "hosts" : current)
+          }
+        }
+      }
       const pendingRestoreEntries = [...pendingOpens.current.entries()]
       if (mergedCapabilities.sshAvailable && pendingRestoreEntries.length > 0) {
         if (!restoreAdmission.current) {
@@ -841,6 +899,7 @@ function Workspace() {
       }
       if (selectedResources.includes("workspace") && !result.workspace) workspaceWritable.current = false
       else workspaceWritable.current = mergedCapabilities.workspaceWritable
+      setWorkspaceHydrated(true)
       dispatchBootstrap({ type: "retry-success", resources: result })
     } catch {
       if (!isActive()) return
@@ -849,7 +908,7 @@ function Workspace() {
     } finally {
       retryInFlight.current = false
     }
-  }, [bootstrapState, bridge, hosts, openPendingSession, refreshHostKeys, setLocale, workspace])
+  }, [bootstrapState, bridge, hosts, markSessionState, openPendingSession, refreshHostKeys, releaseRestoreAdmission, setLocale, workspace])
 
   const activeSession = workspace.sessions.find((session) => session.id === workspace.activeSessionId)
   const activeHost = activeSession ? hosts.find((host) => host.id === activeSession.hostId) : undefined
@@ -1387,9 +1446,15 @@ function Workspace() {
     setSearchOpen(false)
   }, [activeNav, activeSession?.id])
 
-  const saveHost = async (profile: HostSaveProfile, credentials: { password?: string; passphrase?: string }): Promise<void> => {
+  const saveHost = async (profile: HostSaveProfile, credentials: { password?: string; passphrase?: string }, themeOverride?: import("./types").ThemeId | ""): Promise<void> => {
     if (!capabilities.hostMutationsAvailable) throw new Error("Host mutations are unavailable")
     await bridge.hosts.save({ profile, credentials })
+    if (themeOverride !== undefined && settingsMutationsAvailable) {
+      const overrides = { ...(settingsRef.current.hostThemeOverrides ?? {}) }
+      if (themeOverride) overrides[profile.id] = themeOverride
+      else delete overrides[profile.id]
+      updateSettings({ hostThemeOverrides: overrides })
+    }
     setHosts((current) => upsertHost(current, profile as HostProfile))
     setEditor({ open: false })
   }
@@ -1472,6 +1537,7 @@ function Workspace() {
           <WorkspaceResizeHandle width={sidebarWidth} onWidthChange={changeSidebarWidth} />
           <WindowChrome />
           <RecoveryBanner state={bootstrapState} onRetry={retryBootstrap} onExportDiagnostics={() => bridge.diagnostics.export()} />
+          {settingsPersistenceFailed && activeNav !== "settings" && <p className="settings-persistence-status" role="status">{t("settings.persistenceUnavailable")}</p>}
           <div className="workspace-stage" data-testid="workspace-stage" ref={workspaceStageRef} tabIndex={-1}>
           {workspace.sessions.some((session) => sessionKind(session) === "ssh") && (
             <div className="terminal-workspace-host" hidden={activeNav !== "terminal" || sessionKind(activeSession) !== "ssh"}>
@@ -1531,7 +1597,7 @@ function Workspace() {
           {workspace.sessions.map(session => session.kind === "codex" ? <div className="session-content-host" key={session.id} hidden={activeNav !== "workbench" || workspace.activeSessionId !== session.id}>
             <CodexWorkbench session={session} bridge={bridge.workbench} active={activeNav === "workbench" && workspace.activeSessionId === session.id} onNew={openWorkbench} onPatch={patchWorkspaceSession} />
           </div> : null)}
-          {activeNav === "workspaces" ? <WorkspacesView bridge={bridge.workbench} hosts={hosts} onOpen={openWorkbench} /> : activeNav === "workbench" ? null : activeNav === "settings" ? (
+          {activeNav === "workspaces" ? <WorkspacesView bridge={bridge.workbench} hosts={hosts} sessions={workspace.sessions} onOpen={openWorkbench} /> : activeNav === "workbench" ? null : activeNav === "settings" ? (
             <SettingsView locale={locale} settings={settings} hosts={hosts} bridge={hasDataProtectionBridge(bridge) ? bridge : undefined} onConfigurationImported={refreshConfigurationAfterImport} disabled={!settingsMutationsAvailable} terminalAppearanceDisabled={false} persistenceUnavailable={!settingsMutationsAvailable || settingsPersistenceFailed} onLocaleChange={(next) => {
               if (!settingsMutationsAvailable) return
               setLocale(next)
@@ -1574,7 +1640,7 @@ function Workspace() {
           ) : null}
           </div>
       </main>
-      <HostEditor open={editor.open} profile={editor.profile} hosts={hosts} onClose={() => setEditor({ open: false })} onSave={saveHost} onChooseIdentityFile={bridge.hosts.chooseIdentityFile} />
+      <HostEditor open={editor.open} profile={editor.profile} hosts={hosts} themeOverride={editor.profile ? settings.hostThemeOverrides?.[editor.profile.id] ?? "" : ""} themeDisabled={!settingsMutationsAvailable} onClose={() => setEditor({ open: false })} onSave={saveHost} onChooseIdentityFile={bridge.hosts.chooseIdentityFile} />
       <CommandPalette open={paletteOpen} context={commandContext} onClose={() => setPaletteOpen(false)} onRestoreFocus={restorePaletteFocus} />
       {!paletteOpen && terminalContextMenu && terminalMenuSession && <TerminalContextMenu open x={terminalContextMenu.x} y={terminalContextMenu.y} context={terminalMenuContext} onClose={closeTerminalContextMenu} onRestoreFocus={(request) => {
         if (request === "terminal.focus") return

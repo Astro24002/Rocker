@@ -1,13 +1,15 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { JsonStore } from "./json-store"
 import { ForwardingProfileStore, normalizeForwardingDocument, normalizeForwardingProfile } from "./forwarding-profile-store"
 import type { ForwardingProfile } from "./types"
 
 const temporaryDirectories: string[] = []
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })))
 })
 
@@ -54,6 +56,49 @@ describe("forwarding profile normalization", () => {
 })
 
 describe("ForwardingProfileStore", () => {
+  it("waits for a pending profile save before flush completes", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "rocker-forwarding-profiles-"))
+    temporaryDirectories.push(directory)
+    const filePath = join(directory, "forwarding-profiles.json")
+    const store = new ForwardingProfileStore(filePath)
+    let finish!: () => void
+    let started!: () => void
+    const gate = new Promise<void>((resolve) => { finish = resolve })
+    const saveStarted = new Promise<void>((resolve) => { started = resolve })
+    const originalUpdate = JsonStore.prototype.update
+    vi.spyOn(JsonStore.prototype, "update").mockImplementationOnce(async function (this: JsonStore<unknown>, mutation) {
+      started()
+      await gate
+      return originalUpdate.call(this, mutation)
+    })
+    const saving = store.save(profileA)
+    await saveStarted
+    let flushed = false
+    const flushing = store.flush().then(() => { flushed = true })
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(flushed).toBe(false)
+    } finally {
+      finish()
+      await Promise.all([saving, flushing])
+    }
+    expect(await new ForwardingProfileStore(filePath).list()).toEqual([profileA])
+  })
+
+  it("reports an in-flight profile save failure when flushing", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "rocker-forwarding-profiles-"))
+    temporaryDirectories.push(directory)
+    const store = new ForwardingProfileStore(join(directory, "forwarding-profiles.json"))
+    let rejectSave!: (error: Error) => void
+    vi.spyOn(JsonStore.prototype, "update").mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectSave = reject }))
+    const saving = store.save(profileA)
+    const saveFailure = expect(saving).rejects.toThrow("save failed")
+    const flushing = store.flush()
+    const flushFailure = expect(flushing).rejects.toThrow("Forwarding profile writes failed")
+    rejectSave(new Error("save failed"))
+    await Promise.all([saveFailure, flushFailure])
+  })
+
   it("filters by Host and persists replacement", async () => {
     const directory = await mkdtemp(join(tmpdir(), "rocker-forwarding-profiles-"))
     temporaryDirectories.push(directory)

@@ -102,7 +102,7 @@ function LegacyPortsView({ bridge, connectionId, session, username, bindAddress 
         <button className="secondary-command" type="button" disabled={!connectionId || state.loading} onClick={() => void scan()}><RefreshCw size={15} className={state.loading ? "is-spinning" : ""} />{t("ports.scan")}</button>
       </header>
       <div className="ports-content">
-        {state.error && <div className="inline-error">{formatPortError(state.error, t("ports.localPortInUse"))}</div>}
+        {state.error && <div className="inline-error">{formatPortError(state.error, t)}</div>}
         {standaloneForwardings.length > 0 && <div className="ports-table">
           <div className="ports-heading"><span>{t("ports.port")}</span><span>{t("ports.forwardedAddress")}</span><span>{t("ports.process")}</span><span>{t("ports.source")}</span><span>{t("ports.user")}</span><span>{t("ports.status")}</span><span /></div>
           {standaloneForwardings.map((forwarding) => {
@@ -635,7 +635,7 @@ function HostPortsView({ bridge, hostId, hostName, connectionId, session, userna
           <div className="forwarding-detail-content">
             {detail.profile.description && <p>{detail.profile.description}</p>}
             <dl className="forwarding-card-route"><div><dt>{t("session.info.local")}</dt><dd><code>{formatAddress(detail.profile.localAddress, detail.profile.localPort)}</code></dd></div><div><dt>{t("session.info.remote")}</dt><dd><code>{formatAddress(detail.profile.remoteAddress, detail.profile.remotePort)}</code></dd></div></dl>
-            <h3>{t("ports.log")}</h3><div className="forwarding-detail-log" role="log">{detail.runtime?.error || profileErrors[detail.profile.id] ? formatPortError(detail.runtime?.error ?? profileErrors[detail.profile.id], t("ports.localPortInUse")) : t("ports.noLogEntries")}</div>
+            <h3>{t("ports.log")}</h3><div className="forwarding-detail-log" role="log">{detail.runtime?.error || profileErrors[detail.profile.id] ? formatPortError(detail.runtime?.error ?? profileErrors[detail.profile.id], t) : t("ports.noLogEntries")}</div>
           </div>
           <div className="forwarding-editor-actions">
             {onOpenSession && <button className="secondary-command" type="button" onClick={() => { setDetailId(undefined); onOpenSession(detail.profile, detail.runtime) }}>{t("session.open")}</button>}
@@ -689,8 +689,10 @@ function normalizeRemoteAddress(address: string): string {
   return address === "0.0.0.0" || address === "::" || address === "*" ? "127.0.0.1" : address
 }
 
-function formatPortError(error: string, localPortInUse: string): string {
-  return error.includes("LOCAL_PORT_IN_USE") ? localPortInUse : error
+function formatPortError(error: string, t: ReturnType<typeof useI18n>["t"]): string {
+  if (error.includes("LOCAL_PORT_IN_USE")) return t("ports.localPortInUse")
+  if (error.includes("FORWARDING_LEASE_RELEASE_FAILED")) return t("ports.leaseReleaseFailed")
+  return error
 }
 
 function formatAddress(address: string, port: number): string {

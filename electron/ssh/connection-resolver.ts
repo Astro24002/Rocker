@@ -22,7 +22,9 @@ export function createConnectionResolver(
 ): (request: ConnectionAcquireRequest) => Promise<ResolvedConnectionRequest> {
   return async (request) => {
     try {
+      throwIfCancelled(request.signal)
       const [hosts, settings] = await Promise.all([dependencies.hosts.list(), dependencies.settings.get()])
+      throwIfCancelled(request.signal)
       const profile = hosts.find((host) => host.id === request.hostId)
       if (!profile) throw new ConnectionResolutionError("Host profile was not found", "configuration")
       if (profile.authMethod === "privateKey" && !profile.identityFile) {
@@ -34,10 +36,12 @@ export function createConnectionResolver(
         profile.authMethod === "privateKey" ? dependencies.credentials.get(profile.id, "passphrase") : undefined,
         dependencies.hostKeys.get(profile.host, profile.port)
       ])
+      throwIfCancelled(request.signal)
       if (profile.authMethod === "password" && password === undefined) {
         throw new ConnectionResolutionError("Password credential is missing", "authentication")
       }
       const agent = profile.authMethod === "agent" ? resolveAgentPath(dependencies.agentPath) : undefined
+      throwIfCancelled(request.signal)
       if (profile.authMethod === "agent" && !agent) {
         throw new ConnectionResolutionError("SSH agent endpoint is missing", "configuration")
       }
@@ -64,10 +68,15 @@ export function createConnectionResolver(
         })
       }
     } catch (error) {
+      throwIfCancelled(request.signal)
       if (error instanceof ConnectionResolutionError) throw error
       throw new ConnectionResolutionError("SSH connection configuration could not be resolved", "configuration")
     }
   }
+}
+
+function throwIfCancelled(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new ConnectionResolutionError("SSH connection configuration was cancelled", "cancelled")
 }
 
 function resolveAgentPath(agentPath: ConnectionResolverDependencies["agentPath"]): string | undefined {

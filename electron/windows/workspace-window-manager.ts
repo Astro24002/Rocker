@@ -56,6 +56,19 @@ export interface WorkspaceWindowManagerOptions {
 interface RendererGenerationRecord {
   generation: number
   owner?: RuntimeOwner
+  readyWaiters: Set<RendererReadyWaiter>
+}
+
+interface RendererReadyWaiter {
+  resolve(owner: RuntimeOwner): void
+  reject(error: RendererReadinessError): void
+}
+
+export class RendererReadinessError extends Error {
+  public constructor(public readonly reason: "timeout" | "cancelled") {
+    super(reason === "timeout" ? "Workspace did not become ready. Reload this window and try again." : "Workspace loading was interrupted.")
+    this.name = "RendererReadinessError"
+  }
 }
 
 export class WorkspaceWindowManager {
@@ -77,8 +90,10 @@ export class WorkspaceWindowManager {
     this.workspaceByWebContentsId.set(ownerWebContentsId, workspaceId)
     this.windows.set(ownerWebContentsId, window)
     const rendererRecord = this.rendererGenerations.get(ownerWebContentsId)
-    if (rendererRecord) rendererRecord.owner = undefined
-    else this.rendererGenerations.set(ownerWebContentsId, { generation: 0 })
+    if (rendererRecord) {
+      this.cancelReadyWaiters(rendererRecord)
+      rendererRecord.owner = undefined
+    } else this.rendererGenerations.set(ownerWebContentsId, { generation: 0, readyWaiters: new Set() })
     if (snapshot?.maximized) {
       if (this.options.windowPlacement) this.options.windowPlacement.maximize(window)
       else window.maximize()
@@ -92,6 +107,7 @@ export class WorkspaceWindowManager {
       }
       record.generation = owner.rendererGeneration
       record.owner = owner
+      for (const waiter of [...record.readyWaiters]) waiter.resolve(owner)
       this.emitLifecycle({ kind: "renderer-ready", owner })
     })
     window.webContents.on("did-start-loading", () => {
@@ -136,6 +152,27 @@ export class WorkspaceWindowManager {
 
   public currentOwnerForWebContents(webContentsId: number): RuntimeOwner | undefined {
     return this.rendererGenerations.get(webContentsId)?.owner
+  }
+
+  public waitForCurrentOwner(webContentsId: number): Promise<RuntimeOwner> {
+    const window = this.windows.get(webContentsId)
+    const record = this.rendererGenerations.get(webContentsId)
+    if (!window || window.isDestroyed() || !record || this.quitting) return Promise.reject(new RendererReadinessError("cancelled"))
+    if (record.owner) return Promise.resolve(record.owner)
+    return new Promise<RuntimeOwner>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout>
+      const complete = (settle: () => void): void => {
+        if (!record.readyWaiters.delete(waiter)) return
+        clearTimeout(timer)
+        settle()
+      }
+      const waiter: RendererReadyWaiter = {
+        resolve: (owner) => complete(() => resolve(owner)),
+        reject: (error) => complete(() => reject(error))
+      }
+      record.readyWaiters.add(waiter)
+      timer = setTimeout(() => waiter.reject(new RendererReadinessError("timeout")), 10_000)
+    })
   }
 
   public windowForOwner(owner: RuntimeOwner): WorkspaceWindow | undefined {
@@ -220,11 +257,15 @@ export class WorkspaceWindowManager {
     this.windows.delete(ownerWebContentsId)
     this.focusedWebContentsIds.delete(ownerWebContentsId)
     const rendererRecord = this.rendererGenerations.get(ownerWebContentsId)
-    if (rendererRecord) rendererRecord.owner = undefined
+    if (rendererRecord) {
+      this.cancelReadyWaiters(rendererRecord)
+      rendererRecord.owner = undefined
+    }
   }
 
   public beginQuit(): void {
     this.quitting = true
+    for (const record of this.rendererGenerations.values()) this.cancelReadyWaiters(record)
   }
 
   public endQuitForTest(): void {
@@ -253,10 +294,16 @@ export class WorkspaceWindowManager {
     if (this.windows.get(webContentsId) !== window) return
     const record = this.rendererGenerations.get(webContentsId)
     const owner = record?.owner
-    if (!record || !owner) return
+    if (!record) return
+    this.cancelReadyWaiters(record)
+    if (!owner) return
     record.owner = undefined
     this.emitLifecycle({ kind, owner })
     this.releaseRenderer(owner)
+  }
+
+  private cancelReadyWaiters(record: RendererGenerationRecord): void {
+    for (const waiter of [...record.readyWaiters]) waiter.reject(new RendererReadinessError("cancelled"))
   }
 
   private releaseRenderer(owner: RuntimeOwner): void {
@@ -362,10 +409,12 @@ function safeStorageIssue(error: unknown): StorageIssue {
   const reason = error instanceof StorageBlockedError ? error.issue.reason : "unavailable"
   const message = reason === "permission"
     ? "Stored data cannot be accessed due to permissions."
-    : reason === "corrupt"
-      ? "Stored data is corrupt."
-      : reason === "recovery-failed"
-        ? "Stored data recovery failed."
-        : "Stored data is unavailable."
+    : reason === "conflict"
+      ? "Stored data conflicts with unsaved changes."
+      : reason === "corrupt"
+        ? "Stored data is corrupt."
+        : reason === "recovery-failed"
+          ? "Stored data recovery failed."
+          : "Stored data is unavailable."
   return { store: "workspace", reason, message }
 }

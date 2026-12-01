@@ -33,6 +33,9 @@ export default defineConfig({
   },
   renderer: {
     root: __dirname,
+    define: {
+      "import.meta.env.ROCKER_RENDERER": JSON.stringify("desktop")
+    },
     resolve: {
       alias: {
         "@": resolve(__dirname, "src")

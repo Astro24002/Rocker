@@ -17,6 +17,7 @@ const secondWorkspace = "22222222-2222-4222-8222-222222222222"
 const temporaryDirectories: string[] = []
 
 afterEach(async () => {
+  vi.useRealTimers()
   await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })))
 })
 
@@ -28,6 +29,94 @@ type LoadWorkspaceOwnerIsExact = Assert<IsExactRuntimeOwner<Parameters<Workspace
 type SaveWorkspaceOwnerIsExact = Assert<IsExactRuntimeOwner<Parameters<WorkspaceWindowManager["saveWorkspace"]>[0]>>
 
 describe("WorkspaceWindowManager", () => {
+  it("waits for the current renderer to finish without allocating another generation", async () => {
+    vi.useFakeTimers()
+    const manager = new WorkspaceWindowManager({ snapshots: createStore(), createWindow: createWindowFactory().create })
+    const window = manager.createNew() as FakeWindow
+    const first = manager.waitForCurrentOwner(window.webContents.id)
+    const second = manager.waitForCurrentOwner(window.webContents.id)
+    expect(manager.currentOwnerForWebContents(window.webContents.id)).toBeUndefined()
+    window.webContents.emit("did-finish-load")
+    const owner = { webContentsId: 21, rendererGeneration: 1 }
+    await expect(first).resolves.toEqual(owner)
+    await expect(second).resolves.toEqual(owner)
+    await expect(manager.waitForCurrentOwner(21)).resolves.toEqual(owner)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each(["navigation", "crash", "closed", "removed", "quit"] as const)("cancels readiness on %s without adopting a later renderer", async (cause) => {
+    vi.useFakeTimers()
+    const manager = new WorkspaceWindowManager({ snapshots: createStore(), createWindow: createWindowFactory().create })
+    const window = manager.createNew() as FakeWindow
+    const waiting = manager.waitForCurrentOwner(21)
+    const rejected = expect(waiting).rejects.toMatchObject({ reason: "cancelled" })
+    if (cause === "navigation") window.webContents.emit("did-start-loading")
+    else if (cause === "crash") window.webContents.emit("render-process-gone")
+    else if (cause === "closed") window.close()
+    else if (cause === "removed") manager.removeWorkspaceForWindow(21)
+    else manager.beginQuit()
+    window.webContents.emit("did-finish-load")
+    await rejected
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("bounds an unfinished renderer and permits a fresh request after it becomes ready", async () => {
+    vi.useFakeTimers()
+    const manager = new WorkspaceWindowManager({ snapshots: createStore(), createWindow: createWindowFactory().create })
+    const window = manager.createNew() as FakeWindow
+    const waiting = manager.waitForCurrentOwner(21)
+    const rejected = expect(waiting).rejects.toMatchObject({ reason: "timeout" })
+    await vi.advanceTimersByTimeAsync(10_001)
+    await rejected
+    expect(manager.currentOwnerForWebContents(21)).toBeUndefined()
+    window.webContents.emit("did-finish-load")
+    await expect(manager.waitForCurrentOwner(21)).resolves.toEqual({ webContentsId: 21, rendererGeneration: 1 })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("does not let a replaced native window complete an old readiness request", async () => {
+    vi.useFakeTimers()
+    const first = createWindow(21)
+    const replacement = createWindow(21)
+    const create = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(replacement)
+    const manager = new WorkspaceWindowManager({ snapshots: createStore(), createWindow: create })
+    manager.createNew()
+    const waiting = manager.waitForCurrentOwner(21)
+    const rejected = expect(waiting).rejects.toMatchObject({ reason: "cancelled" })
+    manager.createNew()
+    first.webContents.emit("did-finish-load")
+    expect(manager.currentOwnerForWebContents(21)).toBeUndefined()
+    replacement.webContents.emit("did-finish-load")
+    await rejected
+    await expect(manager.waitForCurrentOwner(21)).resolves.toEqual({ webContentsId: 21, rendererGeneration: 1 })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("keeps another window's readiness independent when the first one closes", async () => {
+    vi.useFakeTimers()
+    const manager = new WorkspaceWindowManager({ snapshots: createStore(), createWindow: createWindowFactory().create })
+    const first = manager.createNew() as FakeWindow
+    const second = manager.createNew() as FakeWindow
+    const rejected = expect(manager.waitForCurrentOwner(21)).rejects.toMatchObject({ reason: "cancelled" })
+    const ready = manager.waitForCurrentOwner(22)
+    first.close()
+    second.webContents.emit("did-finish-load")
+    await rejected
+    await expect(ready).resolves.toEqual({ webContentsId: 22, rendererGeneration: 1 })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each(["unknown", "destroyed", "quitting"] as const)("rejects %s windows without leaving a readiness timer", async (state) => {
+    vi.useFakeTimers()
+    const window = createWindow(21)
+    const manager = new WorkspaceWindowManager({ snapshots: createStore(), createWindow: () => window })
+    if (state !== "unknown") manager.createNew()
+    if (state === "destroyed") vi.spyOn(window, "isDestroyed").mockReturnValue(true)
+    if (state === "quitting") manager.beginQuit()
+    await expect(manager.waitForCurrentOwner(21)).rejects.toMatchObject({ reason: "cancelled" })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it("keeps snapshots during app quit but removes a manually closed window", async () => {
     const store = createStore()
     const windows = createWindowFactory()

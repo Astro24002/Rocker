@@ -28,6 +28,7 @@ export class WorkbenchProfileStore {
   }
   async save(input: unknown): Promise<void> {
     const profile = validateProfile(input)
+    if (profile.source === "local") throw new Error("Local workspaces are no longer supported; choose an SSH Host")
     await this.store.update((doc) => ({ version: 1, profiles: [...doc.profiles.filter(p => p.id !== profile.id), profile] }))
   }
   async remove(id: string): Promise<void> {

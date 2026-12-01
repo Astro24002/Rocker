@@ -30,8 +30,8 @@ interface SidebarProps {
 }
 
 const navItems: Array<{ key: NavKey; icon: typeof Server }> = [
-  { key: "workspaces", icon: PanelsTopLeft },
   { key: "hosts", icon: Server },
+  { key: "workspaces", icon: PanelsTopLeft },
   { key: "port-forwarding", icon: Network },
   { key: "connections", icon: ShieldCheck }
 ]

@@ -84,6 +84,16 @@ describe("PortsView", () => {
     expect(within(card).queryByText(/local port/i)).not.toBeInTheDocument()
   })
 
+  it("explains a failed forwarding lease cleanup in the detail log", async () => {
+    const profile = profileFixture()
+    const runtime = { ...profile, id: "runtime", profileId: profile.id, status: "error" as const, error: "FORWARDING_LEASE_RELEASE_FAILED" }
+    const ports = { listForHost: vi.fn(async () => [{ profile, runtime }]) }
+    render(<I18nProvider><PortsView bridge={{ ports } as unknown as RockerBridge} mode="host" hostId="host-a" session={sessionFixture()} /></I18nProvider>)
+    fireEvent.click(within(await screen.findByRole("article", { name: "Web console" })).getByRole("button", { name: "View details" }))
+    expect(screen.getByRole("log")).toHaveTextContent("Could not release the forwarding connection")
+    expect(screen.getByRole("log")).not.toHaveTextContent("FORWARDING_LEASE_RELEASE_FAILED")
+  })
+
   it("shares a Host rule and confirms deletion before removing it", async () => {
     const writeText = vi.fn(async () => undefined)
     const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard")

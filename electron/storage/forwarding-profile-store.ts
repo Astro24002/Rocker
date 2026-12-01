@@ -6,6 +6,7 @@ const defaultDocument: StoredForwardingDocument = { version: 1, profiles: [] }
 
 export class ForwardingProfileStore {
   private readonly store: JsonStore<StoredForwardingDocument>
+  private readonly pendingWrites = new Set<Promise<unknown>>()
 
   public constructor(filePath: string, onDiagnostic?: StorageDiagnosticSink) {
     this.store = new JsonStore({
@@ -43,23 +44,23 @@ export class ForwardingProfileStore {
   public async save(profile: ForwardingProfile): Promise<void> {
     const normalized = normalizeForwardingProfile(profile)
     if (!normalized) throw new Error("Forwarding profile is invalid")
-    await this.store.update((document) => {
+    await this.trackWrite(this.store.update((document) => {
       const next = normalizeForwardingDocument(document) ?? structuredClone(defaultDocument)
       const index = next.profiles.findIndex((candidate) => candidate.id === normalized.id)
       if (index === -1) next.profiles.push(normalized)
       else next.profiles[index] = normalized
       return next
-    })
+    }))
   }
 
   public async remove(id: string): Promise<void> {
-    await this.store.update((document) => {
+    await this.trackWrite(this.store.update((document) => {
       const next = normalizeForwardingDocument(document) ?? structuredClone(defaultDocument)
       return {
         version: 1,
         profiles: next.profiles.filter((profile) => profile.id !== id)
       }
-    })
+    }))
   }
 
   public async replace(profiles: ForwardingProfile[]): Promise<void> {
@@ -67,11 +68,27 @@ export class ForwardingProfileStore {
     if (normalized.some((profile): profile is undefined => profile === undefined)) {
       throw new Error("Forwarding profile is invalid")
     }
-    await this.store.write({ version: 1, profiles: normalized as ForwardingProfile[] })
+    await this.trackWrite(this.store.write({ version: 1, profiles: normalized as ForwardingProfile[] }))
   }
 
   public async flush(): Promise<void> {
-    return Promise.resolve()
+    const failures: unknown[] = []
+    while (this.pendingWrites.size > 0) {
+      const results = await Promise.allSettled([...this.pendingWrites])
+      for (const result of results) {
+        if (result.status === "rejected") failures.push(result.reason)
+      }
+    }
+    if (failures.length) throw new AggregateError(failures, "Forwarding profile writes failed")
+  }
+
+  private trackWrite<T>(operation: Promise<T>): Promise<T> {
+    this.pendingWrites.add(operation)
+    void operation.then(
+      () => this.pendingWrites.delete(operation),
+      () => this.pendingWrites.delete(operation)
+    )
+    return operation
   }
 }
 

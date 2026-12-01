@@ -11,6 +11,7 @@ import {
 } from "./connection-manager"
 import { RemoteOperationError } from "./types"
 import type { RuntimeOwner } from "../runtime/owner"
+import type { HostKeyInspection } from "./host-keys"
 
 const owner11: RuntimeOwner = { webContentsId: 11, rendererGeneration: 1 }
 const owner12: RuntimeOwner = { webContentsId: 12, rendererGeneration: 1 }
@@ -24,7 +25,8 @@ describe("SshConnectionManager", () => {
       leases: 0,
       readyWaiters: 0,
       retryTimers: 0,
-      connectingTransports: 0
+      connectingTransports: 0,
+      pendingRequests: 0
     })
 
     const lease = await manager.acquire({ ...request, owner: owner11, kind: "terminal" })
@@ -36,7 +38,8 @@ describe("SshConnectionManager", () => {
       leases: 0,
       readyWaiters: 0,
       retryTimers: 0,
-      connectingTransports: 0
+      connectingTransports: 0,
+      pendingRequests: 0
     })
   })
 
@@ -109,7 +112,7 @@ describe("SshConnectionManager", () => {
     })
     expect(clients).toHaveLength(1)
     expect(clients[0].end).toHaveBeenCalledOnce()
-    expect(manager.resourceSnapshot()).toEqual({ connections: 0, leases: 0, readyWaiters: 0, retryTimers: 0, connectingTransports: 0 })
+    expect(manager.resourceSnapshot()).toEqual({ connections: 0, leases: 0, readyWaiters: 0, retryTimers: 0, connectingTransports: 0, pendingRequests: 0 })
   })
 
   it("uses the existing Host Key trust flow for a probe", async () => {
@@ -160,8 +163,12 @@ describe("SshConnectionManager", () => {
   it("bounds a stalled connection-resolution step", async () => {
     vi.useFakeTimers()
     try {
+      let signal: AbortSignal | undefined
       const manager = new SshConnectionManager({
-        resolve: async () => await new Promise<ResolvedConnectionRequest>(() => undefined),
+        resolve: async (request) => {
+          signal = request.signal
+          return await new Promise<ResolvedConnectionRequest>(() => undefined)
+        },
         promptForHostKey: async () => false,
         createClient: () => { throw new Error("A stalled resolution must not create a client") }
       })
@@ -170,6 +177,8 @@ describe("SshConnectionManager", () => {
       await vi.advanceTimersByTimeAsync(30_000)
 
       await expect(operation).resolves.toEqual({ status: "failed", reason: "timeout" })
+      expect(signal?.aborted).toBe(true)
+      expect(manager.resourceSnapshot().pendingRequests).toBe(0)
     } finally {
       vi.useRealTimers()
     }
@@ -186,6 +195,124 @@ describe("SshConnectionManager", () => {
     expect(manager.ownerForConnection(lease.connectionId)).toEqual(ownerV2)
     await manager.releaseWebContents(7)
     expect(manager.ownerForConnection(lease.connectionId)).toBeUndefined()
+  })
+
+  it.each([
+    ["acquire", "owner", "success"], ["acquire", "owner", "failure"],
+    ["acquire", "webContents", "success"], ["acquire", "webContents", "failure"],
+    ["probe", "owner", "success"], ["probe", "owner", "failure"],
+    ["probe", "webContents", "success"], ["probe", "webContents", "failure"]
+  ] as const)("cancels %s during initial resolution on %s cleanup before late %s", async (operation, scope, outcome) => {
+    let finish!: (value: ResolvedConnectionRequest) => void
+    let fail!: (error: Error) => void
+    let signal: AbortSignal | undefined
+    const resolution = new Promise<ResolvedConnectionRequest>((resolve, reject) => { finish = resolve; fail = reject })
+    const { manager, clients, events, request } = createConnectionHarness({
+      resolve: (request) => { signal = request.signal; return resolution }
+    })
+    const pending = operation === "acquire"
+      ? manager.acquire({ ...request, owner: owner11, kind: "terminal" }).then(
+        () => "reachable", (error: unknown) => error instanceof ConnectionFailureError ? error.reason : "unknown")
+      : manager.testConnection({ ...request, owner: owner11 }).then((result) => result.status === "failed" ? result.reason : "reachable")
+    let settled = false
+    void pending.then(() => { settled = true })
+    try {
+      expect(manager.resourceSnapshot()).toMatchObject({ connections: 0, pendingRequests: 1 })
+      if (scope === "owner") await manager.releaseOwner(owner11)
+      else await manager.releaseWebContents(owner11.webContentsId)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+
+      expect(signal?.aborted).toBe(true)
+      expect(settled).toBe(true)
+      expect(await pending).toBe("cancelled")
+      if (outcome === "failure") fail(new Error("Private late configuration failure"))
+      else finish(resolvedForOwnerTest())
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(clients).toHaveLength(0)
+      expect(events.filter((event) => event.kind === "failed")).toHaveLength(operation === "acquire" ? 1 : 0)
+      expect(manager.resourceSnapshot()).toMatchObject({ connections: 0, leases: 0, readyWaiters: 0, retryTimers: 0, pendingRequests: 0 })
+    } finally {
+      finish(resolvedForOwnerTest())
+      await pending
+      await manager.releaseWebContents(owner11.webContentsId)
+    }
+  })
+
+  it.each(["owner", "webContents"] as const)("cancels an active probe on %s cleanup and ignores late readiness", async (scope) => {
+    const { manager, clients, request, releaseReady, events } = createConnectionHarness({ deferReady: true })
+    const pending = manager.testConnection({ ...request, owner: owner11 })
+    await waitFor(() => clients.length === 1)
+    let settled = false
+    void pending.then(() => { settled = true })
+    try {
+      if (scope === "owner") await manager.releaseOwner(owner11)
+      else await manager.releaseWebContents(owner11.webContentsId)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(settled).toBe(true)
+      expect(await pending).toEqual({ status: "failed", reason: "cancelled" })
+      expect(clients[0].end).toHaveBeenCalledOnce()
+      releaseReady()
+      expect(events).toHaveLength(0)
+    } finally {
+      releaseReady()
+      await pending
+    }
+  })
+
+  it("preserves pending requests from a newer renderer generation and another window", async () => {
+    let finish!: (value: ResolvedConnectionRequest) => void
+    const resolution = new Promise<ResolvedConnectionRequest>((resolve) => { finish = resolve })
+    const signals = new Map<string, AbortSignal | undefined>()
+    const { manager, request } = createConnectionHarness({
+      resolve: (request) => {
+        signals.set(`${request.owner.webContentsId}:${request.owner.rendererGeneration}`, request.signal)
+        return resolution
+      }
+    })
+    const newerOwner = { ...owner11, rendererGeneration: 2 }
+    const cancelled = manager.acquire({ ...request, owner: owner11, kind: "forward" }).catch((error: unknown) => error)
+    const newer = manager.acquire({ ...request, owner: newerOwner, kind: "sftp" })
+    const other = manager.acquire({ ...request, owner: owner12, kind: "codex" })
+    try {
+      await manager.releaseOwner(owner11)
+      expect(signals.get("11:1")?.aborted).toBe(true)
+      expect(signals.get("11:2")?.aborted).toBe(false)
+      expect(signals.get("12:1")?.aborted).toBe(false)
+      finish(resolvedForOwnerTest())
+      expect(await cancelled).toMatchObject({ reason: "cancelled" })
+      const [newerLease, otherLease] = await Promise.all([newer, other])
+      expect(manager.ownerForConnection(newerLease.connectionId)).toEqual(newerOwner)
+      await manager.releaseWebContents(owner11.webContentsId)
+      expect(manager.ownerForConnection(newerLease.connectionId)).toBeUndefined()
+      expect(manager.ownerForConnection(otherLease.connectionId)).toEqual(owner12)
+    } finally {
+      finish(resolvedForOwnerTest())
+      await Promise.allSettled([cancelled, newer, other])
+      await manager.releaseWebContents(owner11.webContentsId)
+      await manager.releaseOwner(owner12)
+    }
+  })
+
+  it("detaches a completed acquisition from its caller cancellation signal", async () => {
+    const controller = new AbortController()
+    const { manager, clients, request } = createConnectionHarness({})
+    const lease = await manager.acquire({ ...request, owner: owner11, kind: "terminal", signal: controller.signal })
+    controller.abort()
+    expect(manager.resourceSnapshot()).toMatchObject({ connections: 1, leases: 1, pendingRequests: 0 })
+    expect(clients[0].end).not.toHaveBeenCalled()
+    await manager.release(lease.id)
+  })
+
+  it("falls back to destroying a probe when graceful close throws during owner cleanup", async () => {
+    const { manager, clients, request, releaseReady } = createConnectionHarness({ deferReady: true })
+    const pending = manager.testConnection({ ...request, owner: owner11 })
+    await waitFor(() => clients.length === 1)
+    clients[0].end.mockImplementation(() => { throw new Error("Private close failure") })
+    await manager.releaseOwner(owner11)
+    await expect(pending).resolves.toEqual({ status: "failed", reason: "cancelled" })
+    expect(clients[0].destroy).toHaveBeenCalledOnce()
+    releaseReady()
+    expect(manager.resourceSnapshot().pendingRequests).toBe(0)
   })
 
   it("coalesces concurrent matching acquisitions in one owner window", async () => {
@@ -306,12 +433,12 @@ describe("SshConnectionManager", () => {
   })
 
   it("keeps a shared acquisition ready when an equivalent waiter is cancelled", async () => {
-    const { clients, manager, request, releaseReady, resolveCallCount } = createConnectionHarness({ deferReady: true })
+    const { clients, manager, request, releaseReady } = createConnectionHarness({ deferReady: true })
     const cancelledController = new AbortController()
     const cancelled = manager.acquire({ ...request, owner: owner11, kind: "terminal", signal: cancelledController.signal })
     await waitFor(() => clients.length === 1)
     const remaining = manager.acquire({ ...request, owner: owner11, kind: "terminal" })
-    await waitFor(() => resolveCallCount() === 2)
+    await waitFor(() => manager.resourceSnapshot().leases === 2)
 
     cancelledController.abort()
     releaseReady()
@@ -376,6 +503,56 @@ describe("SshConnectionManager", () => {
       owner: owner11,
       attempt: 1
     })
+  })
+
+  it("ends a failed ready transport before retrying and ignores its synchronous close events", async () => {
+    const { clients, events, manager, request, scheduler } = createConnectionHarness({})
+    const lease = await manager.acquire({ ...request, owner: owner11, kind: "terminal" })
+    const shared = await manager.acquire({ ...request, owner: owner11, kind: "sftp" })
+    const other = await manager.acquire({ ...request, owner: owner12, kind: "forward" })
+    const stale = clients[0]
+    stale.end.mockImplementation(() => {
+      stale.emitter.emit("error", new Error("Late close error"))
+      stale.emitter.emit("close")
+      stale.emitter.emit("ready")
+    })
+
+    stale.emitter.emit("error", new Error("Network unavailable"))
+
+    expect(stale.end).toHaveBeenCalledOnce()
+    expect(clients[1].end).not.toHaveBeenCalled()
+    expect(scheduler.pendingTimers()).toHaveLength(1)
+    expect(events.filter((event) => event.kind === "lost")).toHaveLength(1)
+    await scheduler.runNext()
+    await waitFor(() => events.some((event) => event.kind === "ready" && event.connectionId === lease.connectionId && event.transportGeneration === 2))
+    stale.emitter.emit("error", new Error("Late error after retry"))
+    stale.emitter.emit("close")
+    expect(scheduler.pendingTimers()).toHaveLength(0)
+    expect(manager.resourceSnapshot()).toMatchObject({ connections: 2, leases: 3 })
+    expect(manager.getClientForConnection(other.connectionId)).toBeDefined()
+    await manager.release(lease.id)
+    expect(clients[2].end).not.toHaveBeenCalled()
+    await manager.release(shared.id)
+    expect(clients[2].end).toHaveBeenCalledOnce()
+    expect(stale.end).toHaveBeenCalledOnce()
+    await manager.release(other.id)
+    expect(manager.resourceSnapshot()).toMatchObject({ connections: 0, leases: 0, retryTimers: 0 })
+  })
+
+  it("destroys a failed transport if ending it throws without disrupting its next retry", async () => {
+    const { clients, events, manager, request, scheduler } = createConnectionHarness({})
+    const lease = await manager.acquire({ ...request, owner: owner11, kind: "forward" })
+    clients[0].end.mockImplementation(() => { throw new Error("Private cleanup failure") })
+
+    expect(() => clients[0].emitter.emit("error", new Error("Network unavailable"))).not.toThrow()
+
+    expect(clients[0].destroy).toHaveBeenCalledOnce()
+    await scheduler.runNext()
+    await waitFor(() => events.some((event) => event.kind === "ready" && event.transportGeneration === 2))
+    await manager.release(lease.id)
+    expect(clients[0].end).toHaveBeenCalledOnce()
+    expect(clients[0].destroy).toHaveBeenCalledOnce()
+    expect(clients[1].end).toHaveBeenCalledOnce()
   })
 
   it("classifies ETIMEDOUT transport failures as retryable timeouts", async () => {
@@ -663,6 +840,21 @@ describe("SshConnectionManager", () => {
     expect(scheduler.pendingTimers()).toHaveLength(0)
   })
 
+  it.each(["forward", "sftp"] as const)("retries a %s-only connection once after resume", async (kind) => {
+    const { clients, events, manager, request, scheduler } = createConnectionHarness({})
+    const lease = await manager.acquire({ ...request, owner: owner11, kind })
+    clients[0].emitter.emit("close")
+    expect(scheduler.pendingTimers()).toHaveLength(1)
+
+    manager.retryNow()
+    manager.retryNow()
+
+    await waitFor(() => events.some((event) => event.kind === "ready" && event.connectionId === lease.connectionId && event.transportGeneration === 2))
+    expect(clients).toHaveLength(2)
+    expect(scheduler.pendingTimers()).toHaveLength(0)
+    await manager.release(lease.id)
+  })
+
   it("attaches a new terminal lease to the matching retrying connection", async () => {
     const { clients, manager, request, scheduler } = createConnectionHarness({})
     const first = await manager.acquire({ ...request, owner: owner11, kind: "terminal" })
@@ -692,6 +884,52 @@ describe("SshConnectionManager", () => {
     expect(clients[0].end).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    ["lease", "success"], ["lease", "failure"], ["owner", "success"], ["owner", "failure"], ["policy", "success"], ["policy", "failure"]
+  ] as const)("cancels pending retry resolution when %s ends recovery before a late %s", async (action, outcome) => {
+    const { clients, events, manager, request, releaseRetryResolution, retryResolutionSignal, scheduler, setResolveFailure, waitForRetryResolution } = createConnectionHarness({ deferRetryResolution: true })
+    const lease = await manager.acquire({ ...request, owner: owner11, kind: "forward" })
+    clients[0].emitter.emit("close")
+    scheduler.fireNext()
+    await waitForRetryResolution()
+    const signal = retryResolutionSignal()
+    expect(signal).toBeDefined()
+    expect(signal?.aborted).toBe(false)
+
+    if (action === "lease") await manager.release(lease.id)
+    else if (action === "owner") await manager.releaseOwner(owner11)
+    else manager.updateRetryPolicy({ autoReconnect: false, reconnectMode: "limited" })
+
+    expect(signal?.aborted).toBe(true)
+    const eventCount = events.length
+    if (outcome === "failure") setResolveFailure(new Error("Private late resolver failure"))
+    releaseRetryResolution()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(events).toHaveLength(eventCount)
+    expect(clients).toHaveLength(1)
+    expect(scheduler.pendingTimers()).toHaveLength(0)
+    expect(manager.resourceSnapshot()).toMatchObject({ connections: 0, leases: 0, readyWaiters: 0, retryTimers: 0, connectingTransports: 0 })
+  })
+
+  it("keeps resolving a retry while a sibling lease still needs the shared connection", async () => {
+    const { clients, events, manager, request, releaseRetryResolution, retryResolutionSignal, scheduler, waitForRetryResolution } = createConnectionHarness({ deferRetryResolution: true })
+    const lease = await manager.acquire({ ...request, owner: owner11, kind: "terminal" })
+    // Retain avoids a second profile read in this intentionally stalled resolver.
+    const sibling = manager.retain(lease.connectionId, owner11, "forward")
+    clients[0].emitter.emit("close")
+    scheduler.fireNext()
+    await waitForRetryResolution()
+
+    await manager.release(lease.id)
+
+    expect(retryResolutionSignal()).toBeDefined()
+    expect(retryResolutionSignal()?.aborted).toBe(false)
+    releaseRetryResolution()
+    await waitFor(() => events.some((event) => event.kind === "ready" && event.connectionId === lease.connectionId && event.transportGeneration === 2))
+    expect(manager.resourceSnapshot()).toMatchObject({ connections: 1, leases: 1 })
+    await manager.release(sibling.id)
+  })
+
   it("exhausts the default eight retry attempts", async () => {
     const { clients, events, manager, request, scheduler, setConnectFailure } = createConnectionHarness({})
     await manager.acquire({ ...request, owner: owner11, kind: "terminal" })
@@ -706,6 +944,9 @@ describe("SshConnectionManager", () => {
     await waitFor(() => events.at(-1)?.kind === "failed")
     expect(scheduler.pendingTimers()).toHaveLength(0)
     expect(events.at(-1)).toMatchObject({ kind: "failed", reason: "network" })
+    expect(clients).toHaveLength(9)
+    for (const client of clients) expect(client.end).toHaveBeenCalledOnce()
+    expect(manager.resourceSnapshot()).toMatchObject({ connections: 0, leases: 0, retryTimers: 0, connectingTransports: 0 })
   })
 
   it("does not schedule a retry when automatic reconnect is disabled", async () => {
@@ -771,6 +1012,163 @@ describe("SshConnectionManager", () => {
     await manager.acquire({ ...request, owner: owner11, kind: "terminal" })
 
     expect(trustedFingerprint).toBe("fingerprint-a")
+  })
+
+  it("does not prompt or trust after a cancelled acquisition finishes inspecting its Host Key", async () => {
+    let finishInspection!: (value: HostKeyInspection) => void
+    const inspection = new Promise<HostKeyInspection>((resolve) => { finishInspection = resolve })
+    const inspectHostKey = vi.fn(() => inspection)
+    const promptForHostKey = vi.fn(async () => true)
+    const trustHostKey = vi.fn(async () => undefined)
+    const { clients, events, manager, request } = createConnectionHarness({ inspectHostKey, promptForHostKey, trustHostKey })
+    const controller = new AbortController()
+    const pending = manager.acquire({ ...request, owner: owner11, kind: "terminal", signal: controller.signal })
+    const rejected = expect(pending).rejects.toMatchObject({ reason: "cancelled" })
+    await waitFor(() => inspectHostKey.mock.calls.length === 1)
+    controller.abort()
+    await rejected
+    const eventCount = events.length
+
+    finishInspection({ status: "unknown", fingerprint: "fingerprint-a" })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+
+    expect(promptForHostKey).not.toHaveBeenCalled()
+    expect(trustHostKey).not.toHaveBeenCalled()
+    expect(clients[0].end).toHaveBeenCalledOnce()
+    expect(events).toHaveLength(eventCount)
+    expect(manager.resourceSnapshot()).toMatchObject({ connections: 0, leases: 0, readyWaiters: 0, retryTimers: 0 })
+  })
+
+  it.each(["unknown", "changed"] as const)("ignores approval for a %s Host Key after its owner closes", async (inspection) => {
+    let approve!: (value: boolean) => void
+    const approval = new Promise<boolean>((resolve) => { approve = resolve })
+    const promptForHostKey = vi.fn(() => approval)
+    const trustHostKey = vi.fn(async () => undefined)
+    const replaceHostKey = vi.fn(async () => undefined)
+    const { manager, request } = createConnectionHarness({
+      ...(inspection === "changed" ? { storedFingerprint: "old-fingerprint", nextFingerprint: "new-fingerprint" } : { inspection }),
+      promptForHostKey,
+      trustHostKey,
+      replaceHostKey
+    })
+    const pending = manager.acquire({ ...request, owner: owner11, kind: "sftp" })
+    const rejected = expect(pending).rejects.toMatchObject({ reason: "cancelled" })
+    await waitFor(() => promptForHostKey.mock.calls.length === 1)
+    await manager.releaseOwner(owner11)
+    await rejected
+
+    approve(true)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+
+    expect(trustHostKey).not.toHaveBeenCalled()
+    expect(replaceHostKey).not.toHaveBeenCalled()
+    expect(manager.resourceSnapshot()).toMatchObject({ connections: 0, leases: 0, readyWaiters: 0, retryTimers: 0 })
+  })
+
+  it("does not trust a Host Key after its connection probe times out", async () => {
+    vi.useFakeTimers()
+    let approve!: (value: boolean) => void
+    const approval = new Promise<boolean>((resolve) => { approve = resolve })
+    const promptForHostKey = vi.fn(() => approval)
+    const trustHostKey = vi.fn(async () => undefined)
+    const { clients, manager, request } = createConnectionHarness({ inspection: "unknown", readyTimeoutMs: 1_000, promptForHostKey, trustHostKey })
+    try {
+      const pending = manager.testConnection({ hostId: request.hostId, owner: owner11 })
+      await vi.advanceTimersByTimeAsync(1_000)
+      await expect(pending).resolves.toEqual({ status: "failed", reason: "timeout" })
+      expect(promptForHostKey).toHaveBeenCalledOnce()
+
+      approve(true)
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(trustHostKey).not.toHaveBeenCalled()
+      expect(clients[0].end).toHaveBeenCalledOnce()
+      expect(manager.resourceSnapshot()).toMatchObject({ connections: 0, leases: 0 })
+    } finally {
+      approve(false)
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(["approval", "trust", "replace"] as const)("ignores an old retry %s result after a newer transport verifies another Host Key", async (phase) => {
+    let approve!: (value: boolean) => void
+    const approval = new Promise<boolean>((resolve) => { approve = resolve })
+    let finishPersistence!: () => void
+    const persistence = new Promise<void>((resolve) => { finishPersistence = resolve })
+    const promptForHostKey = vi.fn(() => phase === "approval" ? approval : Promise.resolve(true))
+    const trustHostKey = vi.fn(() => persistence)
+    const replaceHostKey = vi.fn(() => persistence)
+    const { clients, events, manager, request, scheduler, setKnownHostKey, setNextFingerprint } = createConnectionHarness({
+      inspectHostKey: async (_request, fingerprint) => fingerprint === "fingerprint-old"
+        ? phase === "replace"
+          ? { status: "changed", storedFingerprint: "fingerprint-a", receivedFingerprint: fingerprint }
+          : { status: "unknown", fingerprint }
+        : { status: "match", fingerprint },
+      promptForHostKey,
+      trustHostKey,
+      replaceHostKey
+    })
+    const lease = await manager.acquire({ ...request, owner: owner11, kind: "forward" })
+    setNextFingerprint("fingerprint-old")
+    clients[0].emitter.emit("close")
+    scheduler.fireNext()
+    await waitFor(() => phase === "approval"
+      ? promptForHostKey.mock.calls.length === 1
+      : trustHostKey.mock.calls.length + replaceHostKey.mock.calls.length === 1)
+    clients[1].emitter.emit("error", new Error("Network unavailable"))
+    await waitFor(() => scheduler.pendingTimers().length === 1)
+    setNextFingerprint("fingerprint-current")
+    scheduler.fireNext()
+    await waitFor(() => events.filter((event) => event.kind === "ready").length === 2)
+    const eventCount = events.length
+
+    approve(true)
+    finishPersistence()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    setKnownHostKey("fingerprint-current")
+    const shared = await manager.acquire({ ...request, owner: owner11, kind: "sftp" })
+
+    expect(trustHostKey).toHaveBeenCalledTimes(phase === "trust" ? 1 : 0)
+    expect(replaceHostKey).toHaveBeenCalledTimes(phase === "replace" ? 1 : 0)
+    expect(shared.connectionId).toBe(lease.connectionId)
+    expect(clients).toHaveLength(3)
+    expect(events).toHaveLength(eventCount)
+    await manager.releaseOwner(owner11)
+  })
+
+  it("continues to verify Host Keys during rekey on the current ready transport", async () => {
+    const { configs, events, manager, request } = createConnectionHarness({})
+    const lease = await manager.acquire({ ...request, owner: owner11, kind: "terminal" })
+    const verify = vi.fn()
+
+    const verifier = configs[0].hostVerifier as HostFingerprintVerifier
+    verifier("fingerprint-a", verify)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+
+    expect(verify).toHaveBeenCalledWith(true)
+    expect(events.filter((event) => event.kind === "ready")).toHaveLength(1)
+    expect(manager.transportGenerationForConnection(lease.connectionId)).toBe(1)
+    await manager.release(lease.id)
+  })
+
+  it.each([
+    ["unknown", "error"], ["changed", "error"], ["unknown", "close"], ["changed", "close"]
+  ] as const)("does not reconnect after rejecting a %s Host Key during rekey followed by %s", async (inspection, event) => {
+    const { clients, configs, events, manager, request, scheduler, setHostKeyChange, setHostKeyUnknown } = createConnectionHarness({})
+    const lease = await manager.acquire({ ...request, owner: owner11, kind: "forward" })
+    if (inspection === "changed") setHostKeyChange("fingerprint-a", "fingerprint-new")
+    else setHostKeyUnknown()
+    const verify = vi.fn()
+    const verifier = configs[0].hostVerifier as HostFingerprintVerifier
+    verifier("fingerprint-new", verify)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(verify).toHaveBeenCalledWith(false)
+
+    clients[0].emitter.emit(event, new Error("Host denied (verification failed)"))
+
+    expect(events.at(-1)).toMatchObject({ kind: "failed", connectionId: lease.connectionId, reason: inspection === "changed" ? "host-key-changed" : "host-key-rejected" })
+    expect(scheduler.pendingTimers()).toHaveLength(0)
+    expect(manager.resourceSnapshot()).toMatchObject({ connections: 0, leases: 0, retryTimers: 0 })
   })
 
   it("replaces a changed host key only after the owner confirms replacement", async () => {
@@ -944,6 +1342,7 @@ interface FakeExecChannel {
 }
 
 interface HarnessOptions {
+  resolve?: SshConnectionManagerOptions["resolve"]
   storedFingerprint?: string
   nextFingerprint?: string
   inspection?: "unknown" | "match"
@@ -961,6 +1360,7 @@ interface HarnessOptions {
   identityFile?: string
   agent?: string
   readPrivateKey?: SshConnectionManagerOptions["readPrivateKey"]
+  inspectHostKey?: SshConnectionManagerOptions["inspectHostKey"]
 }
 
 function createConnectionHarness(options: HarnessOptions) {
@@ -989,7 +1389,7 @@ function createConnectionHarness(options: HarnessOptions) {
     }
   }
   const events: ConnectionEvent[] = []
-  const clients: Array<{ emitter: EventEmitter; end: ReturnType<typeof vi.fn> }> = []
+  const clients: Array<{ emitter: EventEmitter; end: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }> = []
   const configs: ConnectConfig[] = []
   const pendingExec: Array<(error: Error | undefined, channel?: FakeExecChannel) => void> = []
   const pendingReady: Array<() => void> = []
@@ -1003,6 +1403,7 @@ function createConnectionHarness(options: HarnessOptions) {
   let inspection = options.inspection
   let hostKeyInspectionFailure: Error | undefined
   let resolveCalls = 0
+  let retryResolutionSignal: AbortSignal | undefined
   let releaseRetryResolution: (() => void) | undefined
   let signalRetryResolution: (() => void) | undefined
   const retryResolution = new Promise<void>((resolve) => { releaseRetryResolution = resolve })
@@ -1010,6 +1411,7 @@ function createConnectionHarness(options: HarnessOptions) {
   const createClient = (): Client => {
     const emitter = new EventEmitter()
     const end = vi.fn()
+    const destroy = vi.fn()
     const client = {
       connect: (config: ConnectConfig) => {
         configs.push(config)
@@ -1039,10 +1441,11 @@ function createConnectionHarness(options: HarnessOptions) {
         pendingExec.push(callback)
       },
       end,
+      destroy,
       on: emitter.on.bind(emitter),
       once: emitter.once.bind(emitter)
     }
-    clients.push({ emitter, end })
+    clients.push({ emitter, end, destroy })
     return client as unknown as Client
   }
   const managerOptions: SshConnectionManagerOptions = {
@@ -1050,9 +1453,10 @@ function createConnectionHarness(options: HarnessOptions) {
     scheduler,
     random: () => 0.5,
     maxRetryAttempts: options.maxRetryAttempts,
-    resolve: async () => {
+    resolve: options.resolve ?? (async (request) => {
       resolveCalls += 1
       if (options.deferRetryResolution && resolveCalls > 1) {
+        retryResolutionSignal = request.signal
         signalRetryResolution?.()
         await retryResolution
       }
@@ -1068,8 +1472,8 @@ function createConnectionHarness(options: HarnessOptions) {
         securityContextKey,
         ...(knownHostKeyFingerprint ? { knownHostKeyFingerprint } : {})
       }
-    },
-    inspectHostKey: async (_request, fingerprint) => {
+    }),
+    inspectHostKey: options.inspectHostKey ?? (async (_request, fingerprint) => {
       if (hostKeyInspectionFailure) throw hostKeyInspectionFailure
       if (storedFingerprint) {
         return {
@@ -1080,7 +1484,7 @@ function createConnectionHarness(options: HarnessOptions) {
       }
       if (inspection === "unknown") return { status: "unknown" as const, fingerprint }
       return { status: "match" as const, fingerprint }
-    },
+    }),
     promptForHostKey: options.promptForHostKey ?? (async () => false),
     trustHostKey: options.trustHostKey,
     replaceHostKey: options.replaceHostKey,
@@ -1097,6 +1501,7 @@ function createConnectionHarness(options: HarnessOptions) {
     request: { hostId: "host-a" },
     setSecurityContext: (next: string) => { securityContextKey = next },
     setKnownHostKey: (next: string | undefined) => { knownHostKeyFingerprint = next },
+    setNextFingerprint: (next: string) => { nextFingerprint = next },
     setConnectFailure: (next: Error | undefined) => { connectFailure = next },
     setResolveFailure: (next: Error | undefined) => { resolveFailure = next },
     setHostKeyChange: (stored: string, received: string) => {
@@ -1130,7 +1535,15 @@ function createConnectionHarness(options: HarnessOptions) {
     },
     updateRetryPolicy: (update: { autoReconnect: boolean; reconnectMode: "limited" | "continuous" }) => manager.updateRetryPolicy(update),
     releaseRetryResolution: () => releaseRetryResolution?.(),
+    retryResolutionSignal: () => retryResolutionSignal,
     waitForRetryResolution: async () => retryResolutionStarted
+  }
+}
+
+function resolvedForOwnerTest(): ResolvedConnectionRequest {
+  return {
+    host: "127.0.0.1", port: 22, username: "rock", authMethod: "agent",
+    readyTimeoutMs: 15_000, securityContextKey: "owner-lifecycle"
   }
 }
 

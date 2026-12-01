@@ -91,7 +91,12 @@ let mockSettings: AppSettings = {
 
 export function getRockerBridge(): RockerBridge {
   if (window.rocker) return window.rocker
+  if (desktopBridgeUnavailable()) throw new Error("Rocker desktop bridge is unavailable")
   return createBrowserPreviewBridge()
+}
+
+export function desktopBridgeUnavailable(): boolean {
+  return !window.rocker && (import.meta.env.ROCKER_RENDERER === "desktop" || /\bElectron\/\d/.test(navigator.userAgent))
 }
 
 function createBrowserPreviewBridge(): RockerBridge {

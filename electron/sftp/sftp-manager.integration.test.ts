@@ -31,6 +31,83 @@ afterEach(async () => {
 })
 
 describe("SftpManager", () => {
+  it("starts only one transfer when the same download selection is submitted concurrently", async () => {
+    const fixture = await createSshTestServer()
+    fixtures.push(fixture)
+    const { manager } = createManager(fixture.port)
+    await manager.open("concurrent-download", "fixture", owner)
+    const directory = await mkdtemp(join(tmpdir(), "rocker-sftp-concurrent-download-"))
+    temporaryDirectories.push(directory)
+    const destination = join(directory, "README.txt")
+    const selection = await manager.selectDownload("concurrent-download", "/README.txt", destination, owner)
+    const results = await Promise.allSettled([
+      manager.download(selection.selectionId, false, owner),
+      manager.download(selection.selectionId, false, owner)
+    ])
+    const successes = results.filter((result) => result.status === "fulfilled")
+    const failures = results.filter((result) => result.status === "rejected")
+    expect(successes).toHaveLength(1)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toMatchObject({ reason: { message: "SFTP selection was not found" } })
+    expect(successes[0]).toMatchObject({ value: { kind: "started" } })
+    await waitFor(() => manager.listTransfers(owner).some((task) => task.status === "completed"), 5_000, "download completion")
+    expect(manager.listTransfers(owner)).toHaveLength(1)
+    expect(await readFile(destination, "utf8")).toBe("Rocker SFTP fixture\n")
+  })
+
+  it("removes settled transfer records only for the released window", async () => {
+    const fixture = await createSshTestServer()
+    fixtures.push(fixture)
+    const { manager, connectionManager } = createManager(fixture.port)
+    const other: RuntimeOwner = { webContentsId: 42, rendererGeneration: 1 }
+    const directory = await mkdtemp(join(tmpdir(), "rocker-sftp-owner-"))
+    temporaryDirectories.push(directory)
+    const firstPath = join(directory, "first.txt")
+    const secondPath = join(directory, "second.txt")
+    await Promise.all([writeFile(firstPath, "first"), writeFile(secondPath, "second")])
+    try {
+      await manager.open("first-workspace", "fixture", owner)
+      await manager.open("second-workspace", "fixture", other)
+      const firstSelection = await manager.selectUpload("first-workspace", "/", firstPath, owner)
+      const secondSelection = await manager.selectUpload("second-workspace", "/", secondPath, other)
+      const first = await manager.upload(firstSelection.selectionId, false, owner)
+      const second = await manager.upload(secondSelection.selectionId, false, other)
+      if (first.kind !== "started" || second.kind !== "started") throw new Error("Expected upload tasks")
+      await waitFor(() => manager.listTransfers(owner).some((task) => task.id === first.task.id && task.status === "completed") &&
+        manager.listTransfers(other).some((task) => task.id === second.task.id && task.status === "completed"), 5_000, "both uploads")
+
+      await manager.releaseOwner(owner)
+      expect(manager.listTransfers(owner)).toEqual([])
+      expect(manager.listTransfers(other)).toEqual([expect.objectContaining({ id: second.task.id, status: "completed" })])
+      expect(manager.resourceSnapshot()).toMatchObject({ workspaces: 1, transfers: 1, activeTransfers: 0 })
+      expect(connectionManager.resourceSnapshot()).toMatchObject({ connections: 1, leases: 1 })
+    } finally {
+      await manager.releaseOwner(other)
+      await connectionManager.releaseOwner(other)
+    }
+  })
+
+  it("cancels an opening workspace without interrupting another lease on the shared SSH connection", async () => {
+    const fixture = await createSshTestServer()
+    fixtures.push(fixture)
+    fixture.holdAuthentication()
+    const { manager, connectionManager } = createManager(fixture.port)
+    const terminal = connectionManager.acquire({ hostId: "fixture", owner, kind: "terminal" })
+    void terminal.catch(() => undefined)
+    const workspaceId = "00000000-0000-4000-8000-000000000105"
+    const opening = manager.open(workspaceId, "fixture", owner)
+    const rejected = expect(opening).rejects.toThrow()
+
+    await waitFor(() => connectionManager.resourceSnapshot().leases === 2, 2_000, "shared SSH leases")
+    await withDeadline(manager.close(workspaceId, owner), "cancel SFTP workspace opening", 2_000)
+    await rejected
+    expect(connectionManager.resourceSnapshot()).toMatchObject({ connections: 1, leases: 1 })
+    fixture.releaseAuthentication()
+    const terminalLease = await withDeadline(terminal, "shared terminal connection", 2_000)
+    expect(connectionManager.resourceSnapshot()).toMatchObject({ connections: 1, leases: 1 })
+    await connectionManager.release(terminalLease.id)
+  })
+
   it("resolves the server's home directory for a new workspace without changing explicit paths", async () => {
     const fixture = await createSshTestServer({ sftpHome: "/home/rocker-test", sftpFiles: { "/home/rocker-test/hello.txt": "hello" } })
     fixtures.push(fixture)

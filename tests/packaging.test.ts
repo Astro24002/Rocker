@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
+import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
 
 type DependencyMap = Record<string, string>
@@ -33,6 +34,8 @@ type BuilderConfig = {
 
 type WorkflowConfig = {
   jobs?: {
+    soak?: { if?: string }
+    release?: { if?: string }
     package?: {
       strategy?: {
         matrix?: {
@@ -160,9 +163,12 @@ describe("desktop packaging metadata", () => {
     expect(workflow).toContain("npm run typecheck")
     expect(workflow).toContain("npm run build")
     expect(workflow).toContain("workflow_dispatch:")
-    expect(soakJob).toContain("if: startsWith(github.ref, 'refs/tags/v1.') || github.event_name == 'workflow_dispatch'")
+    expect(workflowConfig.jobs?.soak?.if).toBeDefined()
     expect(soakJob).toContain("timeout-minutes: 45")
-    expect(soakJob).toContain("npm run test:soak")
+    expect(soakJob).toContain("npm run test:soak -- --duration-ms=1800000 | tee soak.log")
+    expect(soakJob).toContain("set -o pipefail")
+    expect(soakJob).toContain("git rev-parse HEAD > soak-source.txt")
+    expect(soakJob).toContain("name: ssh-soak-${{ github.sha }}")
     expect(releaseJob).toMatch(/if:\s*always\(\).*needs\.package\.result == 'success'.*needs\.soak\.result == 'success'.*needs\.soak\.result == 'skipped'/s)
     expect(releaseJob).toMatch(/needs:\s*\[package, soak\]/)
     expect(workflow).toContain("npm audit --omit=dev --audit-level=moderate")
@@ -213,11 +219,41 @@ describe("desktop packaging metadata", () => {
     expect(workflow).toContain("release/Rocker-v*-arm64.exe")
     expect(workflow).toContain("release/Rocker-v*.dmg")
     expect(workflow).toContain("release/Rocker-v*.zip")
-    expect(workflow).toContain("The long soak is a v1 release gate")
-    expect(workflow).toContain("v0 releases use the local short soak")
+    expect(soakJob).toContain("startsWith(github.ref, 'refs/tags/v0.8.')")
+    expect(soakJob).toContain("startsWith(github.ref, 'refs/tags/v0.9.')")
     expect(soakJob).toContain("startsWith(github.ref, 'refs/tags/v1.')")
     expect(soakJob).toContain("timeout-minutes: 45")
     expect(workflow).not.toMatch(/dist:(?:linux|android|ios)/i)
+  })
+
+  it.each([
+    ["refs/tags/v0.8.1-rc.5", "push", true],
+    ["refs/tags/v0.8.1", "push", true],
+    ["refs/tags/v0.9.0-rc.1", "push", true],
+    ["refs/tags/v1.0.0", "push", true],
+    ["refs/tags/v0.7.2", "push", false],
+    ["refs/heads/main", "push", false],
+    ["refs/pull/5/merge", "pull_request", false],
+    ["refs/heads/main", "workflow_dispatch", true]
+  ])("selects long-soak evidence for %s on %s", (ref, event, expected) => {
+    const workflow = parseYaml(readFileSync(".github/workflows/build.yml", "utf8")) as WorkflowConfig
+    expect(evaluateWorkflowCondition(workflow.jobs?.soak?.if, ref, event)).toBe(expected)
+  })
+
+  it.each([
+    ["refs/tags/v0.8.1-rc.5", "success", "success", true],
+    ["refs/tags/v0.8.1", "success", "skipped", false],
+    ["refs/tags/v0.8.1-rc.5", "success", "skipped", false],
+    ["refs/tags/v0.9.0-rc.1", "success", "skipped", false],
+    ["refs/tags/v1.0.0", "success", "skipped", false],
+    ["refs/tags/v0.8.1-rc.5", "success", "failure", false],
+    ["refs/tags/v0.8.1-rc.5", "success", "cancelled", false],
+    ["refs/tags/v0.8.1-rc.5", "failure", "success", false],
+    ["refs/tags/v0.7.2", "success", "skipped", true],
+    ["refs/heads/main", "success", "success", false]
+  ])("checks release admission for %s with package=%s and soak=%s", (ref, packaged, soak, expected) => {
+    const workflow = parseYaml(readFileSync(".github/workflows/build.yml", "utf8")) as WorkflowConfig
+    expect(evaluateWorkflowCondition(workflow.jobs?.release?.if, ref, "push", packaged, soak)).toBe(expected)
   })
 
   it("keeps the v0.4 implementation evidence and smoke checklist present", () => {
@@ -254,3 +290,13 @@ describe("desktop packaging metadata", () => {
     }
   })
 })
+
+function evaluateWorkflowCondition(condition: string | undefined, ref: string, event: string, packaged = "success", soak = "success"): unknown {
+  if (!condition) throw new Error("Workflow condition is missing")
+  return runInNewContext(condition, {
+    github: { ref, event_name: event },
+    needs: { package: { result: packaged }, soak: { result: soak } },
+    always: () => true,
+    startsWith: (value: string, prefix: string) => value.toLowerCase().startsWith(prefix.toLowerCase())
+  }, { timeout: 1000 })
+}

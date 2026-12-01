@@ -2,6 +2,11 @@ import { app, BrowserWindow, dialog, powerMonitor, screen } from "electron"
 import { join } from "node:path"
 import { DiagnosticLogger } from "./diagnostics/diagnostic-logger"
 import { bootstrapPrimaryInstance } from "./application/single-instance"
+import { prepareStartupWorkspace } from "./application/startup-workspace"
+import { readStartupSettings, reportStartupFailure, type StartupFailureContext } from "./application/startup-failure"
+import { diagnosticFileName, writeDiagnosticExport } from "./diagnostics/diagnostic-export"
+import { releaseResources, type CleanupFailureReason } from "./application/release-resources"
+import { finishShutdown } from "./application/shutdown"
 import { registerIpcHandlers, type IpcDependencies } from "./ipc/register"
 import { ipcChannels } from "./ipc/bridge-contract"
 import { ForwardingManager, type ForwardingEvent } from "./ports/forwarding-manager"
@@ -33,6 +38,7 @@ import {
   type WorkspaceWindowOptions
 } from "./windows/workspace-window-manager"
 import { WorkAreaMaximizer } from "./windows/work-area-maximizer"
+import { loadWindowRenderer } from "./windows/renderer-loader"
 import { WorkbenchService } from "./workbench/service"
 import { WorkbenchProfileStore } from "./workbench/profile-store"
 import { createCodexTransport } from "./workbench/transport"
@@ -55,13 +61,14 @@ let runtime: ApplicationRuntime | undefined
 let shutdown: Promise<void> | undefined
 let quitPrompt: Promise<void> | undefined
 let pendingFocus = false
+const startupFailureContext: StartupFailureContext = { phase: "data-directory" }
 const windowMaximizer = process.platform === "win32"
   ? new WorkAreaMaximizer((bounds) => screen.getDisplayMatching(bounds).workArea)
   : undefined
 
 app.setName("Rocker")
 
-function createNativeWindow(options: WorkspaceWindowOptions = {}): BrowserWindow {
+function createNativeWindow(options: WorkspaceWindowOptions, diagnostics: DiagnosticLogger): BrowserWindow {
   const window = new BrowserWindow({
     minWidth: 1040,
     minHeight: 680,
@@ -78,6 +85,9 @@ function createNativeWindow(options: WorkspaceWindowOptions = {}): BrowserWindow
       sandbox: true,
       preload: join(__dirname, "../preload/index.cjs")
     }
+  })
+  window.webContents.on("preload-error", () => {
+    diagnostics.record({ category: "window", action: "preload-error", reason: "configuration", details: { webContentsId: window.webContents.id } })
   })
   let closeApproved = false
   let closePrompt = false
@@ -99,11 +109,34 @@ function createNativeWindow(options: WorkspaceWindowOptions = {}): BrowserWindow
     }).catch(() => undefined).finally(() => { closePrompt = false })
   })
   windowMaximizer?.track(window)
-  if (process.env.ELECTRON_RENDERER_URL) {
-    void window.loadURL(process.env.ELECTRON_RENDERER_URL)
-  } else {
-    void window.loadFile(join(__dirname, "../renderer/index.html"))
-  }
+  const rendererUrl = process.env.ELECTRON_RENDERER_URL
+  void loadWindowRenderer({
+    webContentsId: window.webContents.id,
+    load: () => rendererUrl ? window.loadURL(rendererUrl) : window.loadFile(join(__dirname, "../renderer/index.html")),
+    isDestroyed: () => window.isDestroyed(), close: () => window.close(),
+    readSettings: () => readStartupSettings(join(app.getPath("userData"), "settings.json")),
+    record: (event) => diagnostics.record(event),
+    showFailure: async (presentation) => {
+      const result = await dialog.showMessageBox(window, {
+        type: "error", title: presentation.title, message: presentation.message, detail: presentation.detail,
+        buttons: [presentation.reloadLabel, presentation.saveLabel, presentation.closeLabel],
+        defaultId: 0, cancelId: 2, noLink: true
+      })
+      return result.response === 0 ? "reload" : result.response === 1 ? "save" : "close"
+    },
+    chooseExport: async (presentation) => {
+      const result = await dialog.showSaveDialog(window, {
+        title: presentation.saveLabel, defaultPath: diagnosticFileName(),
+        filters: [{ name: "JSON files", extensions: ["json"] }]
+      })
+      return result.canceled ? undefined : result.filePath
+    },
+    exportDiagnostics: (path, settings) => writeDiagnosticExport(path, {
+      logger: diagnostics, settings, appVersion: app.getVersion(), platform: process.platform, arch: process.arch,
+      buildChannel: app.isPackaged ? "release" : "development", runtimeMode: app.isPackaged ? "packaged" : "development"
+    }),
+    warn: (code) => { process.stderr.write(`Rocker renderer loading: ${code}.\n`) }
+  })
   return window
 }
 
@@ -112,6 +145,7 @@ async function startApplication(): Promise<void> {
   app.setPath("userData", productUserDataDirectory(appDataPath))
   const resolvedUserDataPath = app.getPath("userData")
   const diagnostics = new DiagnosticLogger(resolvedUserDataPath)
+  startupFailureContext.diagnostics = diagnostics
   const onStorageDiagnostic: StorageDiagnosticSink = (event) => recordStorageDiagnostic(diagnostics, event)
   const mutations = new SerializedOperationQueue()
   const hosts = createHostStore(resolvedUserDataPath, onStorageDiagnostic)
@@ -123,8 +157,10 @@ async function startApplication(): Promise<void> {
     new JsonVaultStore(join(resolvedUserDataPath, "vault.json"), onStorageDiagnostic)
   )
   const settings = new SettingsStore(join(resolvedUserDataPath, "settings.json"), onStorageDiagnostic)
+  startupFailureContext.readSettings = () => readStartupSettings(join(resolvedUserDataPath, "settings.json"))
   const hostKeys = new JsonHostKeyStore(join(resolvedUserDataPath, "host-keys.json"), onStorageDiagnostic)
   const importJournal = new ConfigImportJournalStore(join(resolvedUserDataPath, "config-import.json"), onStorageDiagnostic)
+  startupFailureContext.phase = "import-recovery"
   await importJournal.recover({
     listHosts: () => hosts.list(),
     saveHost: (profile) => hosts.save(profile),
@@ -137,21 +173,15 @@ async function startApplication(): Promise<void> {
     listForwardingProfiles: () => forwardingProfiles.list(),
     replaceForwardingProfiles: (profiles) => forwardingProfiles.replace(profiles)
   })
+  startupFailureContext.phase = "services"
   const initialSettingsResult = await loadInitialSettings(settings, (error) => {
     recordUnexpectedStorageFailure(diagnostics, "settings", "startup-load", error)
   })
   const initialSettings = initialSettingsResult.status === "blocked" ? defaultSettings : initialSettingsResult.value
   const snapshots = new WorkspaceSnapshotStore(join(resolvedUserDataPath, "workspace.json"), undefined, onStorageDiagnostic)
-  const initialWorkspaceResult = await loadInitialWorkspace(snapshots, (error) => {
-    recordUnexpectedStorageFailure(diagnostics, "workspace", "startup-load", error)
+  const initialWorkspaceResult = await prepareStartupWorkspace(snapshots, (phase, error) => {
+    recordUnexpectedStorageFailure(diagnostics, "workspace", phase, error)
   })
-  if (initialWorkspaceResult.status !== "blocked" && initialWorkspaceResult.value?.windows.some((window) => window.sessions.length > 0)) {
-    try {
-      await snapshots.discardSessionRecords()
-    } catch (error) {
-      recordUnexpectedStorageFailure(diagnostics, "workspace", "startup-discard-sessions", error)
-    }
-  }
   let windows: WorkspaceWindowManager
   const connections = new SshConnectionManager({
     resolve: createConnectionResolver({ hosts, credentials, settings, hostKeys }),
@@ -202,7 +232,7 @@ async function startApplication(): Promise<void> {
   const workbench = new WorkbenchService(new WorkbenchProfileStore(join(resolvedUserDataPath, "workbenches.json"), onStorageDiagnostic), (profile, owner, signal) => createCodexTransport(profile, owner, connections, signal))
   windows = new WorkspaceWindowManager({
     snapshots,
-    createWindow: createNativeWindow,
+    createWindow: (options) => createNativeWindow(options ?? {}, diagnostics),
     windowPlacement: windowMaximizer && {
       maximize: (window) => windowMaximizer.maximize(window as BrowserWindow),
       isMaximized: (window) => windowMaximizer.isMaximized(window as BrowserWindow),
@@ -211,20 +241,17 @@ async function startApplication(): Promise<void> {
     preserveLastWindowWorkspace: process.platform !== "darwin",
     workspacePersistenceBlocked: initialWorkspaceResult.status === "blocked",
     onWindowClosed: async (ownerWebContentsId) => {
-      await workbench.releaseWebContents(ownerWebContentsId)
-      await ports.releaseWebContents(ownerWebContentsId)
-      await sftp.releaseWebContents(ownerWebContentsId)
-      await forwarding.releaseWebContents(ownerWebContentsId)
-      await sessions.releaseWebContents(ownerWebContentsId)
-      await connections.releaseWebContents(ownerWebContentsId)
+      await releaseWebContentsResources({ workbench, ports, sftp, forwarding, sessions, connections }, ownerWebContentsId, diagnostics)
     },
     onRendererReleased: async (owner) => {
-      await workbench.releaseOwner(owner)
-      await ports.releaseOwner(owner)
-      await sftp.releaseOwner(owner)
-      await forwarding.releaseOwner(owner)
-      await sessions.releaseOwner(owner)
-      await connections.releaseOwner(owner)
+      await releaseResources([
+        { name: "workbench", release: () => workbench.releaseOwner(owner) },
+        { name: "ports", release: () => ports.releaseOwner(owner) },
+        { name: "sftp", release: () => sftp.releaseOwner(owner) },
+        { name: "forwarding", release: () => forwarding.releaseOwner(owner) },
+        { name: "sessions", release: () => sessions.releaseOwner(owner) },
+        { name: "connections", release: () => connections.releaseOwner(owner) }
+      ], (service, reason) => recordCleanupFailure(diagnostics, "renderer", service, reason, { connections, sessions, forwarding, sftp }))
     },
     onLifecycle: (event) => recordWindowDiagnostic(diagnostics, event)
   })
@@ -269,8 +296,9 @@ async function startApplication(): Promise<void> {
   }
   if (windowMaximizer) {
     screen.on("display-metrics-changed", (_event, _display, metrics) => {
-      if (metrics.includes("workArea") || metrics.includes("bounds")) windowMaximizer.refreshWorkAreas()
+      if (metrics.includes("workArea") || metrics.includes("bounds") || metrics.includes("scaleFactor")) windowMaximizer.refreshWorkAreas()
     })
+    screen.on("display-removed", () => windowMaximizer.refreshWorkAreas())
   }
   dependencies.createDuplicateWindow = async (request) => {
     const target = windows.createNew()
@@ -281,6 +309,7 @@ async function startApplication(): Promise<void> {
   }
   registerIpcHandlers(dependencies)
 
+  startupFailureContext.phase = "windows"
   const restored = initialSettings.restorePreviousWorkspace && initialWorkspaceResult.status !== "blocked"
     ? await windows.restoreWindows()
     : []
@@ -308,25 +337,6 @@ async function loadInitialSettings(
       status: "blocked",
       issue: {
         store: "settings",
-        reason: "unavailable",
-        message: "Stored data is unavailable."
-      }
-    }
-  }
-}
-
-async function loadInitialWorkspace(
-  snapshots: WorkspaceSnapshotStore,
-  onFailure?: (error: unknown) => void
-): Promise<Awaited<ReturnType<WorkspaceSnapshotStore["loadWithStatus"]>>> {
-  try {
-    return await snapshots.loadWithStatus()
-  } catch (error) {
-    onFailure?.(error)
-    return {
-      status: "blocked",
-      issue: {
-        store: "workspace",
         reason: "unavailable",
         message: "Stored data is unavailable."
       }
@@ -363,48 +373,68 @@ async function promptForHostKey(windows: WorkspaceWindowManager, request: HostKe
 async function shutdownApplication(applicationRuntime: ApplicationRuntime): Promise<void> {
   applicationRuntime.windows.beginQuit()
   applicationRuntime.windows.flushWindowBounds()
-  try {
-    await applicationRuntime.snapshots.flush()
-  } catch {
-    // Shutdown should still release active transports when a snapshot write fails.
-  }
-  try {
-    await applicationRuntime.snapshots.discardSessionRecords()
-  } catch {
-    // A blocked workspace store cannot be cleared, but it must not prevent shutdown.
-  }
-  try {
-    await applicationRuntime.forwardingProfiles.flush()
-  } catch {
-    // Profile writes are best effort during shutdown; active transports still need cleanup.
-  }
-  await Promise.all(applicationRuntime.windows.ownerWebContentsIds().map(async (ownerWebContentsId) => {
-    await applicationRuntime.workbench.releaseWebContents(ownerWebContentsId)
-    await applicationRuntime.ports.releaseWebContents(ownerWebContentsId)
-    await applicationRuntime.sftp.releaseWebContents(ownerWebContentsId)
-    await applicationRuntime.forwarding.releaseWebContents(ownerWebContentsId)
-    await applicationRuntime.sessions.releaseWebContents(ownerWebContentsId)
-    await applicationRuntime.connections.releaseWebContents(ownerWebContentsId)
-  }))
-  let historyFlushTimer: ReturnType<typeof setTimeout> | undefined
-  try {
-    await Promise.race([
-      applicationRuntime.history.flush(),
-      new Promise<never>((_resolve, reject) => {
-        historyFlushTimer = setTimeout(() => reject(new Error("History flush timed out")), 3_000)
-      })
-    ])
-  } catch (error) {
-    recordUnexpectedStorageFailure(applicationRuntime.diagnostics, "history", "shutdown-flush", error)
-    // History is best effort during shutdown; it must not hold transports open.
-  } finally {
-    if (historyFlushTimer) clearTimeout(historyFlushTimer)
-  }
-  try {
-    await applicationRuntime.diagnostics.close()
-  } catch {
-    // Diagnostics are best effort and must not prevent resource cleanup or quit.
-  }
+  await finishShutdown({
+    flushWorkspace: () => applicationRuntime.snapshots.flush(),
+    discardSessions: () => applicationRuntime.snapshots.discardSessionRecords(),
+    flushForwardingProfiles: () => applicationRuntime.forwardingProfiles.flush(),
+    releaseWindows: async () => {
+      await Promise.all(applicationRuntime.windows.ownerWebContentsIds().map((ownerWebContentsId) =>
+        releaseWebContentsResources(applicationRuntime, ownerWebContentsId, applicationRuntime.diagnostics)
+      ))
+    },
+    flushHistory: () => applicationRuntime.history.flush(),
+    closeDiagnostics: () => applicationRuntime.diagnostics.close()
+  }, (phase, reason) => {
+    if (phase === "diagnostics-close") {
+      console.warn("Rocker diagnostics could not be closed during shutdown.")
+      return
+    }
+    applicationRuntime.diagnostics.record({
+      category: "system",
+      action: "shutdown-step-failed",
+      reason: reason === "timeout" ? "timeout" : "unknown",
+      details: { phase }
+    })
+  })
+}
+
+async function releaseWebContentsResources(
+  resources: Pick<ApplicationRuntime, "workbench" | "ports" | "sftp" | "forwarding" | "sessions" | "connections">,
+  webContentsId: number,
+  diagnostics: DiagnosticLogger
+): Promise<void> {
+  await releaseResources([
+    { name: "workbench", release: () => resources.workbench.releaseWebContents(webContentsId) },
+    { name: "ports", release: () => resources.ports.releaseWebContents(webContentsId) },
+    { name: "sftp", release: () => resources.sftp.releaseWebContents(webContentsId) },
+    { name: "forwarding", release: () => resources.forwarding.releaseWebContents(webContentsId) },
+    { name: "sessions", release: () => resources.sessions.releaseWebContents(webContentsId) },
+    { name: "connections", release: () => resources.connections.releaseWebContents(webContentsId) }
+  ], (service, reason) => recordCleanupFailure(diagnostics, "window", service, reason, resources))
+}
+
+function recordCleanupFailure(
+  logger: DiagnosticLogger,
+  scope: string,
+  service: string,
+  reason: CleanupFailureReason,
+  resources: Pick<ApplicationRuntime, "connections" | "sessions" | "forwarding" | "sftp">
+): void {
+  const connection = resources.connections.resourceSnapshot()
+  const terminal = resources.sessions.resourceSnapshot()
+  const forwarding = resources.forwarding.resourceSnapshot()
+  const sftp = resources.sftp.resourceSnapshot()
+  logger.record({
+    category: "system",
+    action: "resource-cleanup-failed",
+    reason: reason === "timeout" ? "timeout" : "unknown",
+    details: {
+      scope, service, countsAreGlobal: true,
+      connections: connection.connections, leases: connection.leases,
+      terminalSessions: terminal.sessions, forwards: forwarding.forwards, listeners: forwarding.listeners,
+      sftpWorkspaces: sftp.workspaces, sftpTransfers: sftp.transfers, sftpActiveTransfers: sftp.activeTransfers
+    }
+  })
 }
 
 function recordConnectionDiagnostic(logger: DiagnosticLogger, event: ConnectionEvent): void {
@@ -511,7 +541,40 @@ bootstrapPrimaryInstance(app, {
     }
     runtime.windows.focusMostRecentOrCreate()
   },
-  onStartError: () => app.quit()
+  onStartError: (error) => {
+    void reportStartupFailure(startupFailureContext, error, {
+      showFailure: async (presentation) => {
+        if (!app.isReady()) {
+          dialog.showErrorBox(presentation.title, `${presentation.message}\n\n${presentation.detail}`)
+          return "close"
+        }
+        const result = await dialog.showMessageBox({
+          type: "error", title: presentation.title, message: presentation.message, detail: presentation.detail,
+          buttons: presentation.canExport ? [presentation.saveLabel, presentation.closeLabel] : [presentation.closeLabel],
+          defaultId: 0, cancelId: presentation.canExport ? 1 : 0, noLink: true
+        })
+        return presentation.canExport && result.response === 0 ? "save" : "close"
+      },
+      chooseExport: async (presentation) => {
+        const result = await dialog.showSaveDialog({
+          title: presentation.saveLabel, defaultPath: diagnosticFileName(),
+          filters: [{ name: "JSON files", extensions: ["json"] }]
+        })
+        return result.canceled ? undefined : result.filePath
+      },
+      exportDiagnostics: async (path, settings) => {
+        if (!startupFailureContext.diagnostics) throw new Error("Startup diagnostics are unavailable")
+        await writeDiagnosticExport(path, {
+          logger: startupFailureContext.diagnostics, settings,
+          appVersion: app.getVersion(), platform: process.platform, arch: process.arch,
+          buildChannel: app.isPackaged ? "release" : "development",
+          runtimeMode: app.isPackaged ? "packaged" : "development"
+        })
+      },
+      warn: (code) => { process.stderr.write(`Rocker startup reporting: ${code}.\n`) },
+      quit: () => app.quit()
+    })
+  }
 })
 
 app.on("before-quit", (event) => {

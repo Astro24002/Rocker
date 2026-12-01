@@ -8,6 +8,16 @@ and forwarded only after an explicit user action.
 The implementation is independent of Tabby source code. Rocker uses Electron,
 React, xterm.js, and `ssh2`.
 
+## Current development roadmap
+
+The [current product roadmap](docs/product-roadmap.md), updated 2026-11-03,
+assigns **v0.8.x to reliability closure (P0)** and **v0.9.x to SSH compatibility
+and migration (P1)**. It links the requirements, repair designs, acceptance
+criteria and ordered delivery plan. These are planned completion gates, not
+claims that native installation, external-host testing or the new compatibility
+features have already passed. Historical release summaries below retain their
+original scope; they do not define the current backlog.
+
 ## v0.8.0
 
 This release adds an independent SSH connection for Host forwarding workspaces,

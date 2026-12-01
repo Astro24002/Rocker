@@ -47,9 +47,8 @@ jobs:
           fi
 
   soak:
-    # The long soak is a v1 release gate. v0 releases use the local short soak
-    # and the ordinary verify/package jobs without waiting thirty minutes.
-    if: startsWith(github.ref, 'refs/tags/v1.') || github.event_name == 'workflow_dispatch'
+    # Reliability candidates and stable releases share the same long-soak gate.
+    if: startsWith(github.ref, 'refs/tags/v0.8.') || startsWith(github.ref, 'refs/tags/v0.9.') || startsWith(github.ref, 'refs/tags/v1.') || github.event_name == 'workflow_dispatch'
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -60,7 +59,27 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run test:soak
+      - name: Run thirty-minute SSH soak
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run test:soak -- --duration-ms=1800000 | tee soak.log
+      - name: Record tested source
+        if: always()
+        shell: bash
+        run: |
+          git rev-parse HEAD > soak-source.txt
+          git show -s --format=%cI HEAD >> soak-source.txt
+          node --version >> soak-source.txt
+          sha256sum package-lock.json >> soak-source.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ssh-soak-${{ github.sha }}
+          path: |
+            soak.log
+            soak-source.txt
+          if-no-files-found: error
 
   package:
     needs: verify
@@ -93,7 +112,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.package.result == 'success' && (needs.soak.result == 'success' || needs.soak.result == 'skipped')
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.package.result == 'success' && (needs.soak.result == 'success' || (needs.soak.result == 'skipped' && !startsWith(github.ref, 'refs/tags/v0.8.') && !startsWith(github.ref, 'refs/tags/v0.9.') && !startsWith(github.ref, 'refs/tags/v1.')))
     needs: [package, soak]
     runs-on: ubuntu-latest
     steps:

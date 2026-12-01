@@ -38,6 +38,7 @@ export class WorkbenchService {
       const profile = (await this.profiles.list()).find(p => p.id === profileId)
       if (controller.signal.aborted) throw new Error("Workspace session was closed")
       if (!profile) throw new Error("Workspace profile was removed")
+      if (profile.source === "local") throw new Error("Local workspaces are no longer supported; edit this workspace to choose an SSH Host")
       if (profile.hostId && (this.removedHosts.get(profile.hostId) ?? 0) > hostGeneration) throw new Error("SSH Host was removed")
       const entry: Entry = { owner, controller, requests: new Map(), snapshot: { id, revision: 0, profile, status: "connecting", items: [], approvals: [], terminal: { open: false, output: "" } } }
       this.entries.set(key, entry)

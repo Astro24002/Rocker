@@ -24,9 +24,20 @@ const settings: AppSettings = {
 describe("SettingsView", () => {
   afterEach(() => localStorage.clear())
 
+  it("switches tabs with the keyboard and shows only the selected panel", () => {
+    render(<I18nProvider><SettingsView locale="en" settings={settings} onLocaleChange={vi.fn()} onUpdate={vi.fn()} onExportDiagnostics={vi.fn(async () => ({ canceled: true }))} /></I18nProvider>)
+    const general = screen.getByRole("tab", { name: "General" })
+    expect(general).toHaveAttribute("aria-selected", "true")
+    fireEvent.keyDown(general, { key: "ArrowRight" })
+    expect(screen.getByRole("tab", { name: "Terminal" })).toHaveFocus()
+    expect(screen.getByRole("tabpanel", { name: "Terminal" })).toBeVisible()
+    expect(screen.queryByRole("combobox", { name: "Theme" })).not.toBeInTheDocument()
+  })
+
   it("shows the configured default terminal font", () => {
     render(<I18nProvider><SettingsView locale="en" settings={{ ...settings, terminalFont: "Consolas" }} onLocaleChange={vi.fn()} onUpdate={vi.fn()} onExportDiagnostics={vi.fn(async () => ({ canceled: true }))} /></I18nProvider>)
 
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     expect(screen.getByRole("combobox", { name: "Terminal font" })).toHaveValue("Consolas")
   })
 
@@ -43,13 +54,18 @@ describe("SettingsView", () => {
       onExportDiagnostics={onExportDiagnostics}
     /></I18nProvider>)
 
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     expect(screen.getByRole("combobox", { name: "Terminal font" })).toBeDisabled()
+    fireEvent.click(screen.getByRole("tab", { name: "Connection" }))
     expect(screen.getByRole("checkbox", { name: "Automatic reconnect" })).toBeDisabled()
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     fireEvent.change(screen.getByRole("combobox", { name: "Terminal font" }), { target: { value: "Consolas" } })
+    fireEvent.click(screen.getByRole("tab", { name: "General" }))
     fireEvent.click(screen.getByRole("button", { name: "简体中文" }))
     expect(onUpdate).not.toHaveBeenCalled()
     expect(onLocaleChange).not.toHaveBeenCalled()
 
+    fireEvent.click(screen.getByRole("tab", { name: "Diagnostics" }))
     fireEvent.click(screen.getByRole("button", { name: "Export diagnostics" }))
     expect(onExportDiagnostics).toHaveBeenCalledTimes(1)
   })
@@ -57,7 +73,9 @@ describe("SettingsView", () => {
   it("exposes the active language as a pressed segmented control", () => {
     render(<I18nProvider><SettingsView locale="en" settings={settings} onLocaleChange={vi.fn()} onUpdate={vi.fn()} onExportDiagnostics={vi.fn(async () => ({ canceled: true }))} /></I18nProvider>)
 
+    fireEvent.click(screen.getByRole("tab", { name: "General" }))
     expect(screen.getByRole("button", { name: "English" })).toHaveAttribute("aria-pressed", "true")
+    fireEvent.click(screen.getByRole("tab", { name: "General" }))
     expect(screen.getByRole("button", { name: "简体中文" })).toHaveAttribute("aria-pressed", "false")
   })
 
@@ -65,8 +83,11 @@ describe("SettingsView", () => {
     const onUpdate = vi.fn()
     render(<I18nProvider><SettingsView locale="en" settings={settings} onLocaleChange={vi.fn()} onUpdate={onUpdate} onExportDiagnostics={vi.fn(async () => ({ canceled: true }))} /></I18nProvider>)
 
+    fireEvent.click(screen.getByRole("tab", { name: "Connection" }))
     fireEvent.change(screen.getByRole("combobox", { name: "Reconnect mode" }), { target: { value: "continuous" } })
+    fireEvent.click(screen.getByRole("tab", { name: "General" }))
     fireEvent.click(screen.getByRole("checkbox", { name: "Restore previous window" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     fireEvent.click(screen.getByRole("checkbox", { name: "Confirm multi-line paste" }))
 
     expect(onUpdate).toHaveBeenCalledWith({ reconnectMode: "continuous" })
@@ -79,13 +100,18 @@ describe("SettingsView", () => {
     const onUpdate = vi.fn()
     render(<I18nProvider><SettingsView locale="en" settings={settings} onLocaleChange={vi.fn()} onUpdate={onUpdate} onExportDiagnostics={vi.fn(async () => ({ canceled: true }))} /></I18nProvider>)
 
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     const scrollback = screen.getByRole("combobox", { name: "Scrollback lines" })
     expect([...scrollback.querySelectorAll("option")].map((option) => option.value)).toEqual(["1000", "5000", "10000", "25000", "50000"])
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     expect([...screen.getByRole("combobox", { name: "Cursor style" }).querySelectorAll("option")].map((option) => option.value)).toEqual(["block", "underline", "bar"])
 
     fireEvent.change(scrollback, { target: { value: "50000" } })
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     fireEvent.change(screen.getByRole("combobox", { name: "Cursor style" }), { target: { value: "underline" } })
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     fireEvent.click(screen.getByRole("checkbox", { name: "Cursor blink" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     fireEvent.click(screen.getByRole("checkbox", { name: "Terminal bell" }))
 
     expect(onUpdate).toHaveBeenNthCalledWith(1, { scrollback: 50000 })
@@ -98,7 +124,9 @@ describe("SettingsView", () => {
     localStorage.setItem("rocker.locale", "zh-CN")
     render(<I18nProvider><SettingsView locale="zh-CN" settings={settings} onLocaleChange={vi.fn()} onUpdate={vi.fn()} onExportDiagnostics={vi.fn(async () => ({ canceled: true }))} /></I18nProvider>)
 
+    fireEvent.click(screen.getByRole("tab", { name: "连接" }))
     expect(screen.getByRole("combobox", { name: "连接超时" })).toHaveDisplayValue("15 秒")
+    fireEvent.click(screen.getByRole("tab", { name: "连接" }))
     expect([...screen.getByRole("combobox", { name: "连接超时" }).querySelectorAll("option")].map((option) => option.textContent)).toEqual(["10 秒", "15 秒", "30 秒"])
   })
 
@@ -115,6 +143,7 @@ describe("SettingsView", () => {
       onExportDiagnostics={onExportDiagnostics}
     /></I18nProvider>)
 
+    fireEvent.click(screen.getByRole("tab", { name: "Diagnostics" }))
     const button = screen.getByRole("button", { name: "Export diagnostics" })
     fireEvent.click(button)
     expect(button).toBeDisabled()
@@ -137,11 +166,13 @@ describe("SettingsView", () => {
     /></I18nProvider>
 
     const { unmount } = render(view())
+    fireEvent.click(screen.getByRole("tab", { name: "Diagnostics" }))
     fireEvent.click(screen.getByRole("button", { name: "Export diagnostics" }))
     await waitFor(() => expect(screen.getByText("Diagnostics export cancelled.")).toBeInTheDocument())
     unmount()
 
     render(view())
+    fireEvent.click(screen.getByRole("tab", { name: "Diagnostics" }))
     fireEvent.click(screen.getByRole("button", { name: "Export diagnostics" }))
     await waitFor(() => expect(screen.getByText("Diagnostics export failed. Try again.")).toBeInTheDocument())
     expect(screen.queryByText(/private key/i)).not.toBeInTheDocument()

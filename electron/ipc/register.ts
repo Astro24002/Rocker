@@ -40,7 +40,7 @@ import type { HostKeyAuditRecord, StoredHostKeyRecord } from "../ssh/host-keys"
 import type { TerminalSessionManager } from "../ssh/terminal-session-manager"
 import type { SftpManager } from "../sftp/sftp-manager"
 import type { SftpDirectory, SftpRuntimeEvent } from "../sftp/types"
-import type { WorkspaceWindowManager } from "../windows/workspace-window-manager"
+import { RendererReadinessError, type WorkspaceWindowManager } from "../windows/workspace-window-manager"
 import {
   type AppBootstrapSnapshot,
   type BootstrapResource,
@@ -154,6 +154,7 @@ export function registerIpcHandlers(dependencies: IpcDependencies): () => void {
       await dependencies.ports.releaseHost(id)
       await dependencies.workbench?.releaseHost(id)
       const profiles = dependencies.forwardingProfiles ? await dependencies.forwardingProfiles.list(id) : []
+      await Promise.all(profiles.map((profile) => dependencies.forwarding.stopProfile(profile.id)))
       const runtimes = dependencies.forwarding.list().filter((runtime) => runtime.hostId === id || profiles.some((profile) => profile.id === runtime.profileId))
       await Promise.all(runtimes.map((runtime) => dependencies.forwarding.stop(runtime.id)))
       if (dependencies.forwardingProfiles) {
@@ -488,7 +489,7 @@ export function registerIpcHandlers(dependencies: IpcDependencies): () => void {
     if (!existing) return
     assertCurrentOwner(dependencies, owner)
     await dependencies.mutations.run(async () => {
-      await Promise.all(dependencies.forwarding.list().filter((runtime) => runtime.profileId === profileId).map((runtime) => dependencies.forwarding.stop(runtime.id)))
+      await dependencies.forwarding.stopProfile(profileId)
       await store.remove(profileId)
     })
   })
@@ -496,11 +497,17 @@ export function registerIpcHandlers(dependencies: IpcDependencies): () => void {
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
     assertId(profileId, "forwarding profile")
     const store = requireForwardingProfileStore(dependencies)
-    const profile = await store.get(profileId)
-    if (!profile) throw new Error("Forwarding profile was not found")
-    await requireHost(dependencies, profile.hostId)
-    assertCurrentOwner(dependencies, owner)
-    return dependencies.forwarding.startProfile(profile, owner)
+    let starting: ReturnType<ForwardingManager["startProfile"]> | undefined
+    await dependencies.mutations.run(async () => {
+      const profile = await store.get(profileId)
+      if (!profile) throw new Error("Forwarding profile was not found")
+      await requireHost(dependencies, profile.hostId)
+      assertCurrentOwner(dependencies, owner)
+      starting = dependencies.forwarding.startProfile(profile, owner)
+      void starting.catch(() => undefined)
+    })
+    if (!starting) throw new Error("Port forwarding could not be started")
+    return starting
   })
   ipcMain.handle(ipcChannels.portsOpenAddress, async (event, forwardingId: unknown) => {
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
@@ -516,14 +523,14 @@ export function registerIpcHandlers(dependencies: IpcDependencies): () => void {
     dependencies.windows.saveWorkspace(currentOwnerForWebContents(dependencies, event.sender.id), normalizeWorkspaceSaveRequest(value))
   })
   ipcMain.handle(ipcChannels.bootstrapLoad, async (event): Promise<AppBootstrapSnapshot> => {
-    const owner = currentOwnerForWebContents(dependencies, event.sender.id)
+    const owner = dependencies.windows.currentOwnerForWebContents(event.sender.id) ?? await waitForBootstrapOwner(dependencies, event)
     const snapshot = await loadBootstrapSnapshot(dependencies, owner)
     assertCurrentOwner(dependencies, owner)
     return snapshot
   })
   ipcMain.handle(ipcChannels.bootstrapRetry, async (event, value: unknown): Promise<Partial<AppBootstrapSnapshot>> => {
     const resources = normalizeBootstrapRetryResources(value)
-    const owner = currentOwnerForWebContents(dependencies, event.sender.id)
+    const owner = dependencies.windows.currentOwnerForWebContents(event.sender.id) ?? await waitForBootstrapOwner(dependencies, event)
     const selected = await Promise.allSettled(resources.map((resource) => loadBootstrapResource(dependencies, owner, resource)))
     assertCurrentOwner(dependencies, owner)
     const result: Partial<AppBootstrapSnapshot> = {}
@@ -558,9 +565,18 @@ export function registerIpcHandlers(dependencies: IpcDependencies): () => void {
       : await dialog.showSaveDialog(options)
     if (result.canceled || !result.filePath) return { canceled: true }
     try {
+      const settings = await loadValueResource("settings", () => dependencies.settings.loadWithStatus({ consumeHealth: false }))
+      if (settings.health.status === "blocked") {
+        dependencies.diagnostics.record({
+          category: "storage",
+          action: "read-failed",
+          reason: settings.health.reason,
+          details: { store: "settings", phase: "diagnostic-export" }
+        })
+      }
       await writeDiagnosticExport(result.filePath, {
         logger: dependencies.diagnostics,
-        settings: await dependencies.settings.get(),
+        settings: settings.value,
         appVersion: dependencies.diagnosticsAppVersion,
         platform: process.platform,
         arch: process.arch,
@@ -1042,6 +1058,7 @@ function storageFailureMessage(reason: StorageFailureReason): string {
   if (reason === "corrupt") return "Stored data is corrupt."
   if (reason === "permission") return "Stored data cannot be accessed due to permissions."
   if (reason === "recovery-failed") return "Stored data recovery failed."
+  if (reason === "conflict") return "Stored data conflicts with unsaved changes."
   return "Stored data is unavailable."
 }
 
@@ -1050,7 +1067,7 @@ function isStorageIssue(value: unknown): value is { reason: string } {
 }
 
 function isStorageFailureReason(value: unknown): value is StorageFailureReason {
-  return value === "corrupt" || value === "permission" || value === "unavailable" || value === "recovery-failed"
+  return value === "corrupt" || value === "permission" || value === "unavailable" || value === "recovery-failed" || value === "conflict"
 }
 
 function resourceStore(resource: BootstrapResourceName): StorageKind {
@@ -1084,6 +1101,33 @@ function currentOwnerForWebContents(dependencies: IpcDependencies, webContentsId
   const owner = dependencies.windows.currentOwnerForWebContents(webContentsId)
   if (!owner) throw new Error("Renderer generation is not active")
   return owner
+}
+
+async function waitForBootstrapOwner(dependencies: IpcDependencies, event: Electron.IpcMainInvokeEvent): Promise<RuntimeOwner> {
+  try {
+    const frame = event.senderFrame
+    if (!frame) throw new RendererReadinessError("cancelled")
+    const processId = frame.processId
+    const routingId = frame.routingId
+    const frameToken = frame.frameToken
+    const assertFrame = (): void => {
+      const current = event.sender.mainFrame
+      if (frame.isDestroyed() || frame.detached || current.processId !== processId || current.routingId !== routingId || current.frameToken !== frameToken) {
+        throw new RendererReadinessError("cancelled")
+      }
+    }
+    assertFrame()
+    const owner = await dependencies.windows.waitForCurrentOwner(event.sender.id)
+    assertFrame()
+    const currentOwner = dependencies.windows.currentOwnerForWebContents(event.sender.id)
+    if (!currentOwner || !sameRuntimeOwner(currentOwner, owner)) throw new RendererReadinessError("cancelled")
+    return owner
+  } catch (error) {
+    try {
+      dependencies.diagnostics.record({ category: "window", action: "bootstrap-owner-unavailable", reason: error instanceof RendererReadinessError ? error.reason : "unavailable", details: { webContentsId: event.sender.id } })
+    } catch { /* Reporting must not change readiness or expose native errors. */ }
+    throw error instanceof RendererReadinessError ? error : new RendererReadinessError("cancelled")
+  }
 }
 
 function assertOwnedSession(dependencies: IpcDependencies, owner: RuntimeOwner, sessionId: unknown): asserts sessionId is string {

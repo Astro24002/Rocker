@@ -1,8 +1,20 @@
 # Rocker Product Roadmap: v0.4.x to v0.9.0
 
 Date: 2026-08-28 (updated 2026-10-27 for History lifecycle and explicit forwarding policy repairs)
-Status: Maintained product evolution baseline aligned with the approved workspace shell and v0.5.x quality sequence
+Status: Historical roadmap; current version assignments and execution order superseded on 2026-11-03
 Scope: Windows and macOS desktop application
+
+## Current roadmap
+
+The product owner reassigned **v0.8.x to P0 reliability closure** and
+**v0.9.x to P1 SSH compatibility and migration** on 2026-11-03.
+Use the [current product roadmap](../../product-roadmap.md), its requirement
+designs and delivery plan for new work. This document preserves historical
+decisions and verification snapshots; the version assignments, feature lists,
+status claims and deferred gates below are not the current implementation backlog.
+Named workspace layout saving is no longer the v0.8 milestone. Release hardening
+is a continuing gate for both lines, rather than the sole v0.9 feature scope.
+Previously published tags and verification records are unchanged.
 
 ## Version Policy
 

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -8,7 +8,7 @@ import { TestTransport } from "./test-transport"
 import { record, type WorkbenchProfile } from "./types"
 
 const owner = { webContentsId: 1, rendererGeneration: 1 }
-const profile: WorkbenchProfile = { id: "project", name: "Project", source: "local", cwd: "/tmp", executable: "codex" }
+const profile: WorkbenchProfile = { id: "project", name: "Project", source: "remote", hostId: "host", cwd: "/tmp", executable: "codex" }
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); vi.restoreAllMocks() })
 async function setup() {
@@ -19,7 +19,7 @@ async function setup() {
   const connect = vi.fn(async () => { const transport = new TestTransport(); transports.push(transport); return transport })
   const service = new WorkbenchService(profiles, connect)
   cleanup.push(() => service.releaseWebContents(1)); cleanup.push(() => service.releaseWebContents(2))
-  return { service, profiles, transports, connect }
+  return { service, profiles, transports, connect, directory }
 }
 describe("Workbench lifecycle", () => {
   it("deduplicates an open, isolates independent sessions and window ownership", async () => {
@@ -118,8 +118,24 @@ describe("Workbench lifecycle", () => {
     const { profiles } = await setup()
     await Promise.all([profiles.save({ ...profile, id: "two" }), profiles.save({ ...profile, id: "three", source: "cloud", hostId: "host" })])
     expect(await profiles.list()).toHaveLength(3)
-    await expect(profiles.save({ ...profile, source: "remote" })).rejects.toThrow("SSH Host")
+    await expect(profiles.save({ ...profile, hostId: undefined })).rejects.toThrow("SSH Host")
+    await expect(profiles.save({ ...profile, source: "local" })).rejects.toThrow("no longer supported")
     await expect(profiles.save({ ...profile, executable: "codex\nother" })).rejects.toThrow()
     await profiles.remove("two"); expect(await profiles.list()).toHaveLength(2)
+  })
+  it("retains legacy local profiles and blocks opening them until converted", async () => {
+    const { directory } = await setup()
+    const path = join(directory, "legacy.json")
+    const local = { ...profile, id: "legacy", source: "local", hostId: undefined }
+    await writeFile(path, JSON.stringify({ version: 1, profiles: [local, profile] }))
+    const profiles = new WorkbenchProfileStore(path), connect = vi.fn(async () => new TestTransport())
+    const service = new WorkbenchService(profiles, connect)
+    expect(await profiles.list()).toHaveLength(2)
+    await expect(service.open("session", "legacy", owner)).rejects.toThrow("no longer supported")
+    expect(connect).not.toHaveBeenCalled()
+    await profiles.save({ ...local, source: "remote", hostId: "host" })
+    expect(await profiles.list()).toHaveLength(2)
+    await service.open("session-2", "legacy", owner)
+    await service.releaseOwner(owner)
   })
 })

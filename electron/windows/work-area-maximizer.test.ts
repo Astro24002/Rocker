@@ -57,6 +57,49 @@ describe("WorkAreaMaximizer", () => {
     expect(placement.boundsToSave(window)).toEqual(normal)
   })
 
+  it("moves a maximized window and its restore bounds onto a remaining display", () => {
+    const { window } = createWindow()
+    const remainingDisplay = { x: 0, y: 0, width: 1920, height: 1040 }
+    let available = reservedTaskbar
+    const placement = new WorkAreaMaximizer(() => available)
+    placement.maximize(window)
+
+    available = remainingDisplay
+    placement.refreshWorkAreas()
+    expect(window.setBounds).toHaveBeenLastCalledWith(remainingDisplay)
+    expect(placement.boundsToSave(window)).toEqual({ x: 0, y: 80, width: 1100, height: 760 })
+
+    placement.toggle(window)
+    expect(window.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 80, width: 1100, height: 760 })
+    expect(window.setResizable).toHaveBeenLastCalledWith(true)
+  })
+
+  it("preserves a partially visible restore position", () => {
+    const { window } = createWindow()
+    let available = reservedTaskbar
+    const placement = new WorkAreaMaximizer(() => available)
+    placement.maximize(window)
+    available = { x: -1000, y: 0, width: 1280, height: 800 }
+    placement.refreshWorkAreas()
+    placement.toggle(window)
+    expect(window.setBounds).toHaveBeenLastCalledWith(normal)
+  })
+
+  it.each([false, true])("fits a native maximize on the destination display (already fitted: %s)", (alreadyFitted) => {
+    const { window, emit, setNativeMaximized } = createWindow()
+    const destination = { x: 0, y: 0, width: 1024, height: 640 }
+    const available = { ...destination, y: 32, height: 608 }
+    const placement = new WorkAreaMaximizer(bounds => bounds.x >= 0 ? available : reservedTaskbar)
+    placement.track(window)
+    if (alreadyFitted) placement.maximize(window)
+    window.setBounds(destination)
+    setNativeMaximized(true)
+    emit("maximize")
+    expect(window.isMaximized()).toBe(false)
+    expect(window.getBounds()).toEqual(available)
+    expect(placement.boundsToSave(window)).toEqual(normal)
+  })
+
   it("converts native title-bar maximization and releases closed windows", () => {
     const { window, emit, setNativeMaximized } = createWindow()
     const placement = new WorkAreaMaximizer(() => reservedTaskbar)

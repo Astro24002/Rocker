@@ -280,7 +280,7 @@ function median(values: number[]): number | null {
 
 function emptyRuntimeResources(): RuntimeResourceSnapshot {
   return {
-    connection: { connections: 0, leases: 0, readyWaiters: 0, retryTimers: 0, connectingTransports: 0 },
+    connection: { connections: 0, leases: 0, readyWaiters: 0, retryTimers: 0, connectingTransports: 0, pendingRequests: 0 },
     terminal: { sessions: 0, channels: 0, outputPumps: 0, activeAttempts: 0, recoveryWaiters: 0, queuedShells: 0 },
     forwarding: { forwards: 0, listeners: 0, activationTasks: 0 }
   }

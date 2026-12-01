@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { createServer, type Socket } from "node:net"
 import type { ClientChannel } from "ssh2"
+import { ConnectionFailureError } from "../ssh/connection-manager"
 import type {
   ConnectionCommandExecutor,
   ConnectionEvent,
@@ -48,18 +49,26 @@ interface ForwardingRecord {
   info: ForwardingInfo
   owner: RuntimeOwner
   lease?: ConnectionLease
+  leaseRelease?: Promise<void>
   listener?: LocalListener
   listenerClose?: Promise<void>
+  sockets?: Set<Socket>
   activationGeneration: number
   activation?: {
     generation: number
+    controller: AbortController
     promise: Promise<void>
   }
   stopPromise?: Promise<void>
 }
 
+class ForwardingStartCancelled extends Error {
+  constructor() { super("Port forwarding start was cancelled") }
+}
+
 export class ForwardingManager {
   private readonly records = new Map<string, ForwardingRecord>()
+  private readonly pendingProfiles = new Map<string, { owner: RuntimeOwner; controller: AbortController; promise: Promise<ForwardingInfo> }>()
   private readonly createListener: LocalListenerFactory
   private readonly diagnosticEvent?: (event: ForwardingEvent) => void
   private readonly listeners = new Set<(event: ForwardingEvent) => void>()
@@ -82,10 +91,11 @@ export class ForwardingManager {
     this.records.set(info.id, record)
     try {
       await this.scheduleActivation(record)
+      if (!record.lease || record.info.status === "stopping" || record.info.status === "stopped") throw new ForwardingStartCancelled()
       this.emit({ kind: "started", forwardingId: info.id, connectionId, owner })
       return this.copyInfo(record)
     } catch (error) {
-      await this.releaseLease(record)
+      if (!record.listener) await this.releaseLease(record)
       throw error
     }
   }
@@ -93,13 +103,34 @@ export class ForwardingManager {
   public async startProfile(profile: ForwardingProfile, owner: RuntimeOwner): Promise<ForwardingInfo> {
     const normalizedProfile = normalizeForwardingProfile(profile)
     if (!normalizedProfile) throw new Error("Forwarding profile is invalid")
-    profile = normalizedProfile
     if (!this.connections.acquire) throw new Error("Host forwarding acquisition is unavailable")
+    const pending = this.pendingProfiles.get(normalizedProfile.id)
+    if (pending) {
+      if (!sameRuntimeOwner(pending.owner, owner)) throw new Error("Port forwarding is owned by another window")
+      return pending.promise
+    }
+    const controller = new AbortController()
+    const promise = this.startProfileAttempt(normalizedProfile, owner, controller.signal)
+    this.pendingProfiles.set(normalizedProfile.id, { owner, controller, promise })
+    try {
+      return await promise
+    } finally {
+      if (this.pendingProfiles.get(normalizedProfile.id)?.promise === promise) this.pendingProfiles.delete(normalizedProfile.id)
+    }
+  }
+
+  private async startProfileAttempt(profile: ForwardingProfile, owner: RuntimeOwner, signal: AbortSignal): Promise<ForwardingInfo> {
+    if (signal.aborted) throw new ForwardingStartCancelled()
     const existing = [...this.records.values()].find((record) => record.info.profileId === profile.id)
     if (existing) {
       if (existing.info.status === "stopping" && existing.stopPromise) {
         await existing.stopPromise
-        return this.startProfile(profile, owner)
+        return this.startProfileAttempt(profile, owner, signal)
+      }
+      if (existing.info.status === "error" && (existing.lease || existing.listener || existing.listenerClose)) {
+        if (!sameRuntimeOwner(existing.owner, owner)) throw new Error("Port forwarding is owned by another window")
+        await this.ensureStopped(existing)
+        return this.startProfileAttempt(profile, owner, signal)
       }
       const canAdoptStoppedRecord = existing.info.status === "stopped" || existing.info.status === "error"
       if (!canAdoptStoppedRecord && !sameRuntimeOwner(existing.owner, owner)) {
@@ -108,6 +139,7 @@ export class ForwardingManager {
       if (existing.info.status === "forwarding" || existing.info.status === "starting") return this.copyInfo(existing)
       if (existing.info.status === "suspended" && existing.lease) {
         await this.scheduleActivation(existing)
+        if (signal.aborted) throw new ForwardingStartCancelled()
         this.emit({
           kind: "resumed",
           forwardingId: existing.info.id,
@@ -119,7 +151,18 @@ export class ForwardingManager {
         return this.copyInfo(existing)
       }
     }
-    const lease = await this.connections.acquire({ hostId: profile.hostId, owner, kind: "forward" })
+    if (!this.connections.acquire) throw new Error("Host forwarding acquisition is unavailable")
+    let lease: ConnectionLease
+    try {
+      lease = await this.connections.acquire({ hostId: profile.hostId, owner, kind: "forward", signal })
+    } catch (error) {
+      if (signal.aborted && error instanceof ConnectionFailureError && error.reason === "cancelled") throw new ForwardingStartCancelled()
+      throw error
+    }
+    if (signal.aborted) {
+      await this.connections.release(lease.id)
+      throw new ForwardingStartCancelled()
+    }
     const info: ForwardingInfo = existing
       ? {
           ...existing.info,
@@ -146,6 +189,7 @@ export class ForwardingManager {
     this.records.set(info.id, record)
     try {
       await this.scheduleActivation(record)
+      if (signal.aborted) throw new ForwardingStartCancelled()
       this.emit({
         kind: existing ? "resumed" : "started",
         forwardingId: info.id,
@@ -156,7 +200,7 @@ export class ForwardingManager {
       })
       return this.copyInfo(record)
     } catch (error) {
-      await this.releaseLease(record)
+      if (!record.listener) await this.releaseLease(record)
       throw error
     }
   }
@@ -169,7 +213,17 @@ export class ForwardingManager {
     const normalizedProfile = normalizeForwardingProfile(profile)
     if (!normalizedProfile) throw new Error("Forwarding profile is invalid")
     profile = normalizedProfile
+    const pending = this.pendingProfiles.get(profile.id)
+    if (pending) {
+      if (!sameRuntimeOwner(pending.owner, owner)) throw new Error("Port forwarding is owned by another window")
+      return pending.promise
+    }
     const existing = [...this.records.values()].find((record) => record.info.profileId === profile.id)
+    if (existing?.info.status === "error" && (existing.lease || existing.listener || existing.listenerClose)) {
+      if (!sameRuntimeOwner(existing.owner, owner)) throw new Error("Port forwarding is owned by another window")
+      await this.ensureStopped(existing)
+      return this.createProfileRuntime(profile, connectionId, owner)
+    }
     if (existing && existing.info.status !== "stopped" && existing.info.status !== "error") {
       if (existing.info.status === "stopping" && existing.stopPromise) {
         await existing.stopPromise
@@ -179,7 +233,12 @@ export class ForwardingManager {
       if (existing.info.status === "forwarding" || existing.info.status === "starting") return this.copyInfo(existing)
     }
     const lease = this.connections.retain(connectionId, owner, "forward")
-    if (existing?.lease) await this.releaseLease(existing)
+    try {
+      if (existing?.lease) await this.releaseLease(existing)
+    } catch (error) {
+      await this.connections.release(lease.id)
+      throw error
+    }
     const info: ForwardingInfo = existing
       ? {
           ...existing.info,
@@ -206,6 +265,7 @@ export class ForwardingManager {
     this.records.set(info.id, record)
     try {
       await this.scheduleActivation(record)
+      if (!record.lease || record.info.status === "stopping" || record.info.status === "stopped") throw new ForwardingStartCancelled()
       this.emit({
         kind: existing ? "resumed" : "started",
         forwardingId: info.id,
@@ -216,7 +276,7 @@ export class ForwardingManager {
       })
       return this.copyInfo(record)
     } catch (error) {
-      await this.releaseLease(record)
+      if (!record.listener) await this.releaseLease(record)
       throw error
     }
   }
@@ -280,23 +340,63 @@ export class ForwardingManager {
   public async stop(id: string): Promise<void> {
     const record = this.records.get(id)
     if (!record) return
-    if (record.stopPromise) return record.stopPromise
-    record.stopPromise = this.stopRecord(record)
-    return record.stopPromise
+    const candidate = record.info.profileId ? this.pendingProfiles.get(record.info.profileId) : undefined
+    const pending = candidate && sameRuntimeOwner(candidate.owner, record.owner) ? candidate : undefined
+    pending?.controller.abort()
+    await this.ensureStopped(record)
+    if (pending) {
+      try {
+        await pending.promise
+      } catch (error) {
+        if (!(error instanceof ForwardingStartCancelled)) throw error
+      }
+    }
+  }
+
+  private async ensureStopped(record: ForwardingRecord): Promise<void> {
+    const stopping = record.stopPromise ?? (record.stopPromise = this.stopRecord(record))
+    try {
+      await stopping
+    } catch (error) {
+      if (record.stopPromise === stopping) record.stopPromise = undefined
+      throw error
+    }
+  }
+
+  public async stopProfile(profileId: string): Promise<void> {
+    const pending = this.pendingProfiles.get(profileId)
+    pending?.controller.abort()
+    const ids = [...this.records.values()].filter((record) => record.info.profileId === profileId).map((record) => record.info.id)
+    const [stops, pendingResults] = await Promise.all([
+      Promise.allSettled(ids.map((id) => this.stop(id))),
+      Promise.allSettled(pending ? [pending.promise] : [])
+    ])
+    const failures = stops.filter((result): result is PromiseRejectedResult => result.status === "rejected").map((result) => result.reason)
+    for (const result of pendingResults) {
+      if (result.status === "rejected" && !(result.reason instanceof ForwardingStartCancelled)) failures.push(result.reason)
+    }
+    if (failures.length) throw new AggregateError(failures, "Port forwarding cleanup failed")
   }
 
   public async releaseOwner(owner: RuntimeOwner): Promise<void> {
-    const ids = [...this.records.values()]
-      .filter((record) => sameRuntimeOwner(record.owner, owner))
-      .map((record) => record.info.id)
-    await Promise.all(ids.map((id) => this.stop(id)))
+    await this.releaseWhere((candidate) => sameRuntimeOwner(candidate, owner))
   }
 
   public async releaseWebContents(webContentsId: number): Promise<void> {
-    const ids = [...this.records.values()]
-      .filter((record) => record.owner.webContentsId === webContentsId)
-      .map((record) => record.info.id)
-    await Promise.all(ids.map((id) => this.stop(id)))
+    await this.releaseWhere((candidate) => candidate.webContentsId === webContentsId)
+  }
+
+  private async releaseWhere(predicate: (owner: RuntimeOwner) => boolean): Promise<void> {
+    const pending = [...this.pendingProfiles.values()].filter((entry) => predicate(entry.owner))
+    for (const entry of pending) entry.controller.abort()
+    const ids = [...this.records.values()].filter((record) => predicate(record.owner)).map((record) => record.info.id)
+    const stops = await Promise.allSettled(ids.map((id) => this.stop(id)))
+    const pendingResults = await Promise.allSettled(pending.map((entry) => entry.promise))
+    const failures = stops.filter((result): result is PromiseRejectedResult => result.status === "rejected").map((result) => result.reason)
+    for (const result of pendingResults) {
+      if (result.status === "rejected" && !(result.reason instanceof ForwardingStartCancelled)) failures.push(result.reason)
+    }
+    if (failures.length) throw new AggregateError(failures, "Port forwarding cleanup failed")
   }
 
   private async stopRecord(record: ForwardingRecord): Promise<void> {
@@ -306,7 +406,13 @@ export class ForwardingManager {
     }
     this.invalidateActivation(record)
     record.info.status = "stopping"
-    await this.closeCurrentListener(record)
+    try {
+      await this.closeCurrentListener(record)
+    } catch (error) {
+      this.reportListenerCloseFailure(record)
+      throw new Error("LOCAL_LISTENER_CLOSE_FAILED", { cause: error })
+    }
+    await this.releaseLease(record)
     record.info.status = "stopped"
     delete record.info.error
     this.emit({
@@ -317,7 +423,6 @@ export class ForwardingManager {
       hostId: record.info.hostId,
       profileId: record.info.profileId
     })
-    await this.releaseLease(record)
   }
 
   private scheduleActivation(record: ForwardingRecord): Promise<void> {
@@ -325,9 +430,11 @@ export class ForwardingManager {
     if (record.activation?.generation === generation) return record.activation.promise
 
     const previous = record.activation?.promise ?? Promise.resolve()
+    const controller = new AbortController()
     const activation = {
       generation,
-      promise: previous.catch(() => undefined).then(() => this.activate(record, generation))
+      controller,
+      promise: previous.catch(() => undefined).then(() => this.activate(record, generation, controller.signal))
     }
     record.activation = activation
     void activation.promise.finally(() => {
@@ -336,7 +443,7 @@ export class ForwardingManager {
     return activation.promise
   }
 
-  private async activate(record: ForwardingRecord, generation: number): Promise<void> {
+  private async activate(record: ForwardingRecord, generation: number, signal: AbortSignal): Promise<void> {
     await record.listenerClose
     if (!this.isActivationCurrent(record, generation)) return
 
@@ -345,9 +452,10 @@ export class ForwardingManager {
       listener = this.createListener((socket) => this.forwardSocket(record, listener, socket))
       record.listener = listener
       record.info.status = "starting"
-      const localPort = await listen(listener, record.info)
+      const localPort = await listen(listener, record.info, signal)
       if (!this.isActivationCurrent(record, generation, listener)) {
-        await closeListener(listener)
+        if (record.listener === listener) await this.closeCurrentListener(record)
+        else await record.listenerClose
         return
       }
       record.info.localPort = localPort
@@ -355,12 +463,19 @@ export class ForwardingManager {
       delete record.info.error
     } catch (error) {
       if (!this.isActivationCurrent(record, generation, listener)) {
-        if (listener) await closeListener(listener)
+        if (listener && record.listener === listener) await this.closeCurrentListener(record)
+        else await record.listenerClose
         return
       }
       if (listener) {
         record.listener = undefined
-        await closeListener(listener)
+        try {
+          await closeListener(listener, true)
+        } catch (closeError) {
+          record.listener = listener
+          this.reportListenerCloseFailure(record)
+          throw new Error("LOCAL_LISTENER_CLOSE_FAILED", { cause: closeError })
+        }
       }
       this.setListenerFailure(record, error)
       this.emit({
@@ -380,11 +495,16 @@ export class ForwardingManager {
   private forwardSocket(record: ForwardingRecord, listener: LocalListener | undefined, socket: Socket): void {
     let remote: ClientChannel | undefined
     socket.on("error", () => remote?.destroy())
-    socket.on("close", () => remote?.destroy())
+    socket.on("close", () => {
+      record.sockets?.delete(socket)
+      remote?.destroy()
+    })
     if (record.listener !== listener || record.info.status !== "forwarding") {
       socket.destroy()
       return
     }
+    if (!record.sockets) record.sockets = new Set()
+    record.sockets.add(socket)
     if (!record.info.connectionId) {
       socket.destroy()
       return
@@ -465,7 +585,7 @@ export class ForwardingManager {
       profileId: record.info.profileId,
       reason
     })
-    void this.closeCurrentListener(record)
+    void this.closeCurrentListener(record).catch(() => this.reportListenerCloseFailure(record))
   }
 
   private fail(record: ForwardingRecord, reason: string): void {
@@ -483,11 +603,13 @@ export class ForwardingManager {
       reason: forwardingFailureReason(reason)
     })
     void this.closeCurrentListener(record)
-    void this.releaseLease(record).catch(() => undefined)
+      .then(() => this.releaseLease(record).catch(() => undefined))
+      .catch(() => this.reportListenerCloseFailure(record))
   }
 
   private invalidateActivation(record: ForwardingRecord): void {
     record.activationGeneration += 1
+    record.activation?.controller.abort()
   }
 
   private isActivationCurrent(record: ForwardingRecord, generation: number, listener?: LocalListener): boolean {
@@ -503,7 +625,11 @@ export class ForwardingManager {
     const listener = record.listener
     if (!listener) return record.listenerClose ?? Promise.resolve()
     record.listener = undefined
-    const closing = closeListener(listener)
+    const closing = closeListener(listener, !record.activation).catch((error: unknown) => {
+      if (!record.listener) record.listener = listener
+      throw error
+    })
+    for (const socket of record.sockets ?? []) socket.destroy()
     record.listenerClose = closing
     void closing.finally(() => {
       if (record.listenerClose === closing) record.listenerClose = undefined
@@ -512,16 +638,51 @@ export class ForwardingManager {
   }
 
   private async releaseLease(record: ForwardingRecord): Promise<void> {
-    if (!record.lease) return
+    if (record.leaseRelease) return record.leaseRelease
     const lease = record.lease
-    record.lease = undefined
-    await this.connections.release(lease.id)
+    if (!lease) return
+    const releasing = Promise.resolve().then(() => this.connections.release(lease.id)).then(() => {
+      if (record.lease === lease) record.lease = undefined
+    }).catch((error: unknown) => {
+      record.info.status = "error"
+      record.info.error = "FORWARDING_LEASE_RELEASE_FAILED"
+      this.emit({
+        kind: "error",
+        forwardingId: record.info.id,
+        connectionId: record.info.connectionId,
+        owner: record.owner,
+        hostId: record.info.hostId,
+        profileId: record.info.profileId,
+        reason: "unknown"
+      })
+      throw new Error("FORWARDING_LEASE_RELEASE_FAILED", { cause: error })
+    })
+    record.leaseRelease = releasing
+    try {
+      await releasing
+    } finally {
+      if (record.leaseRelease === releasing) record.leaseRelease = undefined
+    }
   }
 
   private setListenerFailure(record: ForwardingRecord, error: unknown): void {
     record.info.status = "error"
     const errno = error as NodeJS.ErrnoException
     record.info.error = errno?.code === "EADDRINUSE" ? "LOCAL_PORT_IN_USE" : (errno?.code ?? messageFor(error))
+  }
+
+  private reportListenerCloseFailure(record: ForwardingRecord): void {
+    record.info.status = "error"
+    record.info.error = "LOCAL_LISTENER_CLOSE_FAILED"
+    this.emit({
+      kind: "error",
+      forwardingId: record.info.id,
+      connectionId: record.info.connectionId,
+      owner: record.owner,
+      hostId: record.info.hostId,
+      profileId: record.info.profileId,
+      reason: "unknown"
+    })
   }
 
   private copyInfo(record: ForwardingRecord): ForwardingInfo {
@@ -554,19 +715,32 @@ const defaultListenerFactory: LocalListenerFactory = (onConnection) => {
   }
 }
 
-function listen(listener: LocalListener, spec: ForwardingSpec): Promise<number> {
+function listen(listener: LocalListener, spec: ForwardingSpec, signal: AbortSignal): Promise<number> {
   return new Promise<number>((resolve, reject) => {
     let settled = false
+    const cancel = (): void => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener("abort", cancel)
+      reject(new Error("Port forwarding activation was cancelled"))
+    }
     const fail = (error: NodeJS.ErrnoException): void => {
       if (settled) return
       settled = true
+      signal.removeEventListener("abort", cancel)
       reject(error)
     }
     listener.once("error", fail)
+    if (signal.aborted) { cancel(); return }
+    signal.addEventListener("abort", cancel, { once: true })
     try {
       listener.listen(spec.localPort, spec.localAddress, () => {
-        if (settled) return
+        if (settled) {
+          if (signal.aborted) void closeListener(listener, true).catch(() => undefined)
+          return
+        }
         settled = true
+        signal.removeEventListener("abort", cancel)
         const address = listener.address()
         resolve(address && typeof address !== "string" ? address.port : spec.localPort)
       })
@@ -585,12 +759,16 @@ function profileToSpec(profile: ForwardingProfile): ForwardingSpec {
   }
 }
 
-function closeListener(listener: LocalListener): Promise<void> {
-  return new Promise<void>((resolve) => {
+function closeListener(listener: LocalListener, ignoreNotRunning = false): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const finish = (error?: Error): void => {
+      if (error && !(ignoreNotRunning && (error as NodeJS.ErrnoException).code === "ERR_SERVER_NOT_RUNNING")) reject(error)
+      else resolve()
+    }
     try {
-      listener.close(() => resolve())
-    } catch {
-      resolve()
+      listener.close(finish)
+    } catch (error) {
+      finish(error instanceof Error ? error : new Error("Port forwarding listener could not be closed"))
     }
   })
 }

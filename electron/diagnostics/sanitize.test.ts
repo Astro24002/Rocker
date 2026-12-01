@@ -2,6 +2,16 @@ import { describe, expect, it } from "vitest"
 import { sanitizeDiagnosticEvent, sanitizeDiagnosticExport, sanitizeSettingsSnapshot } from "./sanitize"
 
 describe("diagnostic sanitization", () => {
+  it("preserves the conflict reason without exporting workspace contents", () => {
+    const result = sanitizeDiagnosticEvent({
+      category: "storage", action: "recovery-failed", reason: "conflict",
+      details: { store: "workspace", phase: "reload-conflict", path: "/private/workspace.json" },
+      document: { secret: "unsaved data" }
+    })
+    expect(result).toMatchObject({ reason: "conflict", details: { store: "workspace", phase: "reload-conflict" } })
+    expect(JSON.stringify(result)).not.toMatch(/private|secret|unsaved/)
+  })
+
   it("keeps only allow-listed event fields and removes sensitive payloads", () => {
     const result = sanitizeDiagnosticEvent({
       at: "2026-08-28T12:00:00.000Z",

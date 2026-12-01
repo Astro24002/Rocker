@@ -140,6 +140,7 @@ interface ConnectionRecord {
   leases: Map<string, ConnectionLease>
   state: ConnectionState
   retryTimer?: number
+  retryResolution?: AbortController
   retryAttempt: number
   connectFailureReason?: ConnectionFailureReason
   connectPromise?: Promise<void>
@@ -152,6 +153,12 @@ interface ConnectionReadyWaiter {
   resolve(): void
   reject(error: Error): void
   disposeAbort(): void
+}
+
+interface PendingConnectionRequest {
+  owner: RuntimeOwner
+  controller: AbortController
+  dispose(): void
 }
 
 class HostKeyError extends Error {
@@ -169,6 +176,7 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
   private readonly connections = new Map<string, ConnectionRecord>()
   private readonly leaseIndex = new Map<string, string>()
   private readonly listeners = new Set<(event: ConnectionEvent) => void>()
+  private readonly pendingRequests = new Set<PendingConnectionRequest>()
   private readonly createClient: () => Client
   private readonly scheduler: RetryScheduler
   private readonly random: () => number
@@ -208,7 +216,31 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
       leases,
       readyWaiters,
       retryTimers,
-      connectingTransports
+      connectingTransports,
+      pendingRequests: this.pendingRequests.size
+    }
+  }
+
+  private trackRequest(owner: RuntimeOwner, signal: AbortSignal | undefined): PendingConnectionRequest {
+    const controller = new AbortController()
+    const onAbort = (): void => controller.abort()
+    const pending: PendingConnectionRequest = {
+      owner,
+      controller,
+      dispose: () => {
+        signal?.removeEventListener("abort", onAbort)
+        this.pendingRequests.delete(pending)
+      }
+    }
+    this.pendingRequests.add(pending)
+    signal?.addEventListener("abort", onAbort, { once: true })
+    if (signal?.aborted) controller.abort()
+    return pending
+  }
+
+  private cancelRequests(matches: (owner: RuntimeOwner) => boolean): void {
+    for (const pending of this.pendingRequests) {
+      if (matches(pending.owner)) pending.controller.abort()
     }
   }
 
@@ -244,6 +276,15 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
   }
 
   public async acquire(request: ConnectionAcquireRequest): Promise<ConnectionLease> {
+    const pending = this.trackRequest(request.owner, request.signal)
+    try {
+      return await this.acquireConnection({ ...request, signal: pending.controller.signal })
+    } finally {
+      pending.dispose()
+    }
+  }
+
+  private async acquireConnection(request: ConnectionAcquireRequest): Promise<ConnectionLease> {
     let resolved: ResolvedConnectionRequest
     try {
       resolved = await this.resolveRequest(request)
@@ -306,6 +347,17 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
   }
 
   public async testConnection(request: ConnectionTestRequest): Promise<ConnectionTestResult> {
+    const pending = this.trackRequest(request.owner, request.signal)
+    try {
+      return await this.probeConnection({ ...request, signal: pending.controller.signal })
+    } finally {
+      // Also stop a configuration read that outlived the probe deadline.
+      pending.controller.abort()
+      pending.dispose()
+    }
+  }
+
+  private async probeConnection(request: ConnectionTestRequest): Promise<ConnectionTestResult> {
     const probeStartedAt = Date.now()
     let resolved: ResolvedConnectionRequest
     try {
@@ -352,11 +404,7 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
         removeEmitterListener(client, "ready", onReady)
       }
       const close = (): void => {
-        try {
-          client.end()
-        } catch {
-          // Probe cleanup must not replace its result.
-        }
+        this.closeTransport(record)
       }
       const settle = (result: ConnectionTestResult): void => {
         if (settled) return
@@ -395,7 +443,7 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
       }
       timeoutId = setTimeout(() => settle({ status: "failed", reason: "timeout" }), timeoutMs)
 
-      void this.connectConfig(record, resolved, fail).then((config) => {
+      void this.connectConfig(record, resolved, fail, () => !settled).then((config) => {
         if (settled) return
         try {
           client.connect(config)
@@ -429,6 +477,7 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
   }
 
   public async releaseOwner(owner: RuntimeOwner): Promise<void> {
+    this.cancelRequests((candidate) => sameRuntimeOwner(candidate, owner))
     const leaseIds = [...this.leaseIndex.entries()]
       .filter(([, connectionId]) => {
         const connection = this.connections.get(connectionId)
@@ -439,6 +488,7 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
   }
 
   public async releaseWebContents(webContentsId: number): Promise<void> {
+    this.cancelRequests((owner) => owner.webContentsId === webContentsId)
     const leaseIds = [...this.leaseIndex.entries()]
       .filter(([, connectionId]) => this.connections.get(connectionId)?.owner.webContentsId === webContentsId)
       .map(([leaseId]) => leaseId)
@@ -599,9 +649,12 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
     record.client = client
     const promise = new Promise<void>((resolve, reject) => {
       let settled = false
+      let failed = false
       const fail = (error: Error): void => {
         if (settled) return
         settled = true
+        failed = true
+        if (record.client === client) this.closeTransport(record)
         reject(error)
       }
       record.cancelConnect = () => fail(cancelledFailure())
@@ -626,15 +679,17 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
         if (!isCurrentTransport()) return
         const normalized = normalizeConnectionFailure(error, record.authMethod)
         if (!settled) fail(normalized)
-        else this.handleLostTransport(record, failureReason(normalized, undefined, record.authMethod))
+        else this.handleLostTransport(record, failureReason(normalized, record.connectFailureReason, record.authMethod))
       })
       client.on("close", () => {
         if (!isCurrentTransport()) return
         if (!settled) fail(new Error("SSH connection closed before it was ready"))
-        else this.handleLostTransport(record, "network")
+        else this.handleLostTransport(record, record.connectFailureReason ?? "network")
       })
 
-      void this.connectConfig(record, resolved, fail).then((config) => {
+      // Ready transports still verify Host Keys on rekey; failed attempts must not.
+      const canVerifyHostKey = (): boolean => !failed && isCurrentTransport() && record.state !== "retrying"
+      void this.connectConfig(record, resolved, fail, canVerifyHostKey).then((config) => {
         if (settled) return
         if (!isCurrentTransport()) {
           fail(new Error("SSH connection was closed"))
@@ -657,14 +712,27 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
   private async connectConfig(
     record: ConnectionRecord,
     resolved: ResolvedConnectionRequest,
-    fail: (error: Error) => void
+    fail: (error: Error) => void,
+    isActive: () => boolean
   ): Promise<ConnectConfig> {
     const hostVerifier = ((fingerprint: string, verify: (accepted: boolean) => void): void => {
-      void this.verifyHostKey(record, resolved, fingerprint).then((accepted) => verify(accepted)).catch((error: unknown) => {
-        if (error instanceof HostKeyError) record.connectFailureReason = error.reason
-        verify(false)
-        fail(error instanceof Error ? error : new Error("Host Key was rejected"))
-      })
+      const complete = (accepted: boolean): void => {
+        if (!isActive()) return
+        try {
+          verify(accepted)
+        } catch {
+          fail(new HostKeyError("Host Key verification failed", "host-key-rejected"))
+        }
+      }
+      void this.verifyHostKey(record, resolved, fingerprint, isActive).then(
+        (accepted) => complete(accepted),
+        (error: unknown) => {
+          if (!isActive()) return
+          if (error instanceof HostKeyError) record.connectFailureReason = error.reason
+          complete(false)
+          fail(error instanceof Error ? error : new Error("Host Key was rejected"))
+        }
+      )
     }) as unknown as HostFingerprintVerifier
     const config: ConnectConfig = {
       host: resolved.host,
@@ -696,9 +764,16 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
     return config
   }
 
-  private async verifyHostKey(record: ConnectionRecord, resolved: ResolvedConnectionRequest, fingerprint: string): Promise<boolean> {
+  private async verifyHostKey(
+    record: ConnectionRecord,
+    resolved: ResolvedConnectionRequest,
+    fingerprint: string,
+    isActive: () => boolean
+  ): Promise<boolean> {
     try {
+      if (!isActive()) return false
       const inspection = await this.inspectHostKey(resolved, fingerprint)
+      if (!isActive()) return false
       if (inspection.status === "match") {
         record.verifiedFingerprint = normalizeFingerprint(inspection.fingerprint)
         return true
@@ -709,6 +784,7 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
         port: resolved.port,
         inspection
       })
+      if (!isActive()) return false
       if (!approved) {
         throw new HostKeyError(
           inspection.status === "changed" ? "Host Key changed" : "Host Key was rejected",
@@ -723,6 +799,7 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
         } catch {
           throw new HostKeyError("Host Key could not be trusted", "host-key-rejected")
         }
+        if (!isActive()) return false
         record.verifiedFingerprint = normalizeFingerprint(inspection.fingerprint)
         return true
       }
@@ -733,6 +810,7 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
       } catch {
         throw new HostKeyError("Host Key changed while saving replacement", "host-key-changed")
       }
+      if (!isActive()) return false
       record.verifiedFingerprint = normalizeFingerprint(inspection.receivedFingerprint)
       return true
     } catch (error) {
@@ -753,6 +831,8 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
       this.discard(record, reason)
       return
     }
+    record.state = "retrying"
+    this.closeTransport(record)
     this.emit({ kind: "lost", connectionId: record.connectionId, owner: record.owner, reason })
     this.scheduleRetry(record, reason)
   }
@@ -784,13 +864,17 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
   }
 
   private async retry(record: ConnectionRecord): Promise<void> {
-    if (!this.connections.has(record.connectionId) || record.leases.size === 0) return
+    if (!this.connections.has(record.connectionId) || record.leases.size === 0 || record.retryResolution) return
+    const controller = new AbortController()
+    record.retryResolution = controller
     let resolved: ResolvedConnectionRequest
     try {
-      resolved = await this.options.resolve({ hostId: record.hostId, owner: record.owner, kind: "terminal" })
+      resolved = await this.resolveRequest({ hostId: record.hostId, owner: record.owner, kind: "terminal", signal: controller.signal })
     } catch (error) {
       this.discard(record, resolutionFailureReason(error), error)
       return
+    } finally {
+      if (record.retryResolution === controller) record.retryResolution = undefined
     }
     if (!this.isCurrent(record) || record.leases.size === 0) return
     try {
@@ -817,15 +901,26 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
     record.state = "closed"
     if (record.retryTimer !== undefined) this.scheduler.cancel(record.retryTimer)
     record.retryTimer = undefined
+    const retryResolution = record.retryResolution
+    record.retryResolution = undefined
+    retryResolution?.abort()
     const cancelConnect = record.cancelConnect
     record.cancelConnect = undefined
     cancelConnect?.()
     this.connections.delete(record.connectionId)
     this.rejectReadyWaiters(record, error)
+    this.closeTransport(record)
+  }
+
+  private closeTransport(record: ConnectionRecord): void {
+    const client = record.client
+    // Ending a transport may emit error/close synchronously; invalidate it first.
+    record.client = undefined
+    if (!client) return
     try {
-      record.client?.end()
+      client.end()
     } catch {
-      // Transport cleanup must not replace the connection failure.
+      try { client.destroy() } catch { /* Cleanup must not replace the connection failure. */ }
     }
   }
 

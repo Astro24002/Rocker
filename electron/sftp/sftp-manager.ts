@@ -40,6 +40,8 @@ interface SftpWorkspaceRecord {
   info: SftpWorkspaceInfo
   owner: RuntimeOwner
   lease: ConnectionLease
+  controller: AbortController
+  operations: Set<Promise<unknown>>
 }
 
 interface SftpSelectionRecord {
@@ -81,7 +83,7 @@ const MAX_LOCAL_PATH_BYTES = 4_096
 
 export class SftpManager {
   private readonly workspaces = new Map<string, SftpWorkspaceRecord>()
-  private readonly opening = new Map<string, { hostId: string; owner: RuntimeOwner; promise: Promise<SftpWorkspaceInfo> }>()
+  private readonly opening = new Map<string, { hostId: string; owner: RuntimeOwner; controller: AbortController; promise: Promise<SftpWorkspaceInfo> }>()
   private readonly closing = new Set<string>()
   private readonly selections = new Map<string, SftpSelectionRecord>()
   private readonly transfers = new Map<string, SftpTransferRecord>()
@@ -111,6 +113,7 @@ export class SftpManager {
   }
 
   public async open(workspaceId: string, hostId: string, owner: RuntimeOwner): Promise<SftpWorkspaceInfo> {
+    if (this.closing.has(workspaceId)) throw new Error("SFTP workspace is closing")
     const existing = this.workspaces.get(workspaceId)
     if (existing) {
       this.assertWorkspaceOwner(existing, owner)
@@ -124,8 +127,9 @@ export class SftpManager {
       }
       return pending.promise
     }
-    const promise = this.openWorkspace(workspaceId, hostId, owner)
-    this.opening.set(workspaceId, { hostId, owner, promise })
+    const controller = new AbortController()
+    const promise = this.openWorkspace(workspaceId, hostId, owner, controller.signal)
+    this.opening.set(workspaceId, { hostId, owner, controller, promise })
     try {
       return await promise
     } finally {
@@ -137,11 +141,14 @@ export class SftpManager {
     const record = this.workspaces.get(workspaceId)
     if (record) {
       this.assertWorkspaceOwner(record, owner)
+      await this.closeWorkspaceRecord(record)
+      return
     } else {
       const pending = this.opening.get(workspaceId)
       if (!pending) return
       if (!sameRuntimeOwner(pending.owner, owner)) throw new Error("SFTP workspace is owned by another window")
       this.closing.add(workspaceId)
+      pending.controller.abort()
       try {
         await pending.promise
       } catch {
@@ -152,9 +159,7 @@ export class SftpManager {
       const opened = this.workspaces.get(workspaceId)
       if (!opened) return
       this.assertWorkspaceOwner(opened, owner)
-      this.workspaces.delete(workspaceId)
-      this.clearSelections(workspaceId, owner)
-      await this.connections.release(opened.lease.id)
+      await this.closeWorkspaceRecord(opened)
     } finally {
       this.closing.delete(workspaceId)
     }
@@ -170,7 +175,7 @@ export class SftpManager {
 
   public async list(workspaceId: string, path: string, owner: RuntimeOwner): Promise<SftpDirectory> {
     const record = this.requireWorkspace(workspaceId, owner)
-    return this.withSftp(record, async (sftp) => {
+    const directory = await this.withSftp(record, async (sftp) => {
       const normalizedPath = path === "."
         ? normalizeRemotePath(await new Promise<string>((resolve, reject) => {
             sftp.realpath(".", (error, resolved) => error ? reject(error) : resolve(resolved))
@@ -187,6 +192,8 @@ export class SftpManager {
         })
       }))
     })
+    this.assertWorkspaceCurrent(record)
+    return directory
   }
 
   public async mkdir(workspaceId: string, path: string, owner: RuntimeOwner): Promise<void> {
@@ -204,7 +211,9 @@ export class SftpManager {
     const normalizedNextPath = normalizeRemotePath(nextPath)
     if (normalizedPath === "/" || normalizedNextPath === "/") throw new Error("Cannot rename the root directory")
     if (normalizedPath === normalizedNextPath) throw new Error("The new name must be different")
-    if (await this.remotePathExists(record, normalizedNextPath)) throw new Error("Remote destination already exists")
+    const destinationExists = await this.remotePathExists(record, normalizedNextPath)
+    this.assertWorkspaceCurrent(record)
+    if (destinationExists) throw new Error("Remote destination already exists")
     await this.withSftp(record, (sftp) => new Promise<void>((resolve, reject) => {
       sftp.rename(normalizedPath, normalizedNextPath, (error) => error ? reject(error) : resolve())
     }))
@@ -225,7 +234,9 @@ export class SftpManager {
     if (kind === "directory" && normalizedNextPath.startsWith(`${normalizedPath}/`)) {
       throw new Error("A directory cannot be moved into itself")
     }
-    if (await this.remotePathExists(record, normalizedNextPath)) throw new Error("Remote destination already exists")
+    const destinationExists = await this.remotePathExists(record, normalizedNextPath)
+    this.assertWorkspaceCurrent(record)
+    if (destinationExists) throw new Error("Remote destination already exists")
     return this.enqueueMove(record.info.workspaceId, record.info.hostId, normalizedPath, normalizedNextPath, basename(normalizedPath), kind, owner)
   }
 
@@ -248,9 +259,10 @@ export class SftpManager {
     localPath: string,
     owner: RuntimeOwner
   ): Promise<SftpUploadSelection> {
-    this.requireWorkspace(workspaceId, owner)
+    const record = this.requireWorkspace(workspaceId, owner)
     const normalizedLocalPath = normalizeLocalPath(localPath)
     const local = await lstatLocal(normalizedLocalPath)
+    this.assertWorkspaceCurrent(record)
     const entryType = local.isFile() ? "file" : local.isDirectory() ? "directory" : undefined
     if (!entryType) throw new Error("The selected upload source is not a file or directory")
     const name = basename(normalizedLocalPath)
@@ -292,6 +304,7 @@ export class SftpManager {
         else reject(new Error("Only files and directories can be downloaded"))
       })
     }))
+    this.assertWorkspaceCurrent(record)
     const selectionId = randomUUID()
     const name = basename(normalizedRemotePath)
     this.selections.set(selectionId, {
@@ -310,7 +323,10 @@ export class SftpManager {
   public async upload(selectionId: string, overwrite: boolean, owner: RuntimeOwner): Promise<SftpTransferStartResult> {
     const selection = this.requireSelection(selectionId, owner, "upload")
     const workspace = this.requireWorkspace(selection.workspaceId, owner)
-    if (!overwrite && await this.remotePathExists(workspace, selection.remotePath)) {
+    const destinationExists = !overwrite && await this.remotePathExists(workspace, selection.remotePath)
+    this.assertWorkspaceCurrent(workspace)
+    this.assertSelectionCurrent(selection)
+    if (destinationExists) {
       return { kind: "overwrite-required", selectionId, path: selection.remotePath }
     }
     this.selections.delete(selectionId)
@@ -320,7 +336,10 @@ export class SftpManager {
   public async download(selectionId: string, overwrite: boolean, owner: RuntimeOwner): Promise<SftpTransferStartResult> {
     const selection = this.requireSelection(selectionId, owner, "download")
     const workspace = this.requireWorkspace(selection.workspaceId, owner)
-    if (!overwrite && await localPathExists(selection.localPath)) {
+    const destinationExists = !overwrite && await localPathExists(selection.localPath)
+    this.assertWorkspaceCurrent(workspace)
+    this.assertSelectionCurrent(selection)
+    if (destinationExists) {
       return { kind: "overwrite-required", selectionId, path: selection.localPath }
     }
     this.selections.delete(selectionId)
@@ -364,44 +383,81 @@ export class SftpManager {
     return { kind: "started", task: { ...record.task } }
   }
 
-  private async openWorkspace(workspaceId: string, hostId: string, owner: RuntimeOwner): Promise<SftpWorkspaceInfo> {
-    const lease = await this.connections.acquire({ hostId, owner, kind: "sftp" })
-    if (this.closing.has(workspaceId)) {
-      this.closing.delete(workspaceId)
+  private async openWorkspace(workspaceId: string, hostId: string, owner: RuntimeOwner, signal: AbortSignal): Promise<SftpWorkspaceInfo> {
+    const lease = await this.connections.acquire({ hostId, owner, kind: "sftp", signal })
+    if (signal.aborted || this.closing.has(workspaceId)) {
       await this.connections.release(lease.id)
       throw new Error("SFTP workspace was closed")
     }
     const info: SftpWorkspaceInfo = { workspaceId, hostId, connectionId: lease.connectionId, state: "ready" }
-    const record: SftpWorkspaceRecord = { info, owner, lease }
+    const record: SftpWorkspaceRecord = { info, owner, lease, controller: new AbortController(), operations: new Set() }
     this.workspaces.set(workspaceId, record)
     this.emit(owner, { kind: "workspace", workspace: { ...info } })
     return { ...info }
   }
 
   private async releaseWhere(predicate: (owner: RuntimeOwner) => boolean): Promise<void> {
-    const transfers = [...this.transfers.values()].filter((record) => predicate(record.owner))
-    for (const record of transfers) {
-      if (record.task.status === "queued" || record.task.status === "running") {
-        record.controller.abort()
-        record.channel?.end()
-        this.updateTask(record, { status: "cancelled", error: undefined })
-      }
-    }
-    await Promise.all(transfers.map((record) => record.runPromise ?? Promise.resolve()))
-    const workspaces = [...this.workspaces.values()].filter((record) => predicate(record.owner))
-    await Promise.all(workspaces.map(async (record) => {
-      this.workspaces.delete(record.info.workspaceId)
-      this.clearSelections(record.info.workspaceId, record.owner)
-      await this.connections.release(record.lease.id)
-    }))
-    for (const [workspaceId, pending] of this.opening) {
-      if (!predicate(pending.owner)) continue
+    const failures: unknown[] = []
+    const pendingClosures = [...this.opening.entries()].filter(([, pending]) => predicate(pending.owner)).map(async ([workspaceId, pending]) => {
       this.closing.add(workspaceId)
+      pending.controller.abort()
       try {
         await pending.promise
       } catch {
-        // The pending open is expected to fail after its owner is released.
+        // The pending open already released its lease or failed.
+      } finally {
+        this.closing.delete(workspaceId)
       }
+    })
+    const workspaces = [...this.workspaces.values()].filter((record) => predicate(record.owner))
+    const workspaceResults = Promise.allSettled(workspaces.map((record) => this.closeWorkspaceRecord(record)))
+    const transfers = [...this.transfers.values()].filter((record) => predicate(record.owner))
+    const transferRuns = transfers.map((record) => record.runPromise)
+    for (const record of transfers) {
+      if (record.task.status === "queued" || record.task.status === "running") {
+        record.controller.abort()
+        try {
+          record.channel?.end()
+        } catch (error) {
+          failures.push(error)
+        }
+        try {
+          this.updateTask(record, { status: "cancelled", error: undefined })
+        } catch (error) {
+          failures.push(error)
+        }
+      }
+    }
+    const transferResults = await Promise.allSettled(transferRuns.map((run) => run ?? Promise.resolve()))
+    for (const result of transferResults) if (result.status === "rejected") failures.push(result.reason)
+    for (const [index, record] of transfers.entries()) {
+      if (record.runPromise === transferRuns[index]) this.transfers.delete(record.task.id)
+    }
+    for (const result of await workspaceResults) if (result.status === "rejected") failures.push(result.reason)
+    await Promise.all(pendingClosures)
+    if (failures.length > 0) throw new AggregateError(failures, "SFTP resource cleanup failed")
+  }
+
+  private async closeWorkspaceRecord(record: SftpWorkspaceRecord): Promise<void> {
+    const workspaceId = record.info.workspaceId
+    this.closing.add(workspaceId)
+    this.workspaces.delete(workspaceId)
+    this.clearSelections(workspaceId, record.owner)
+    record.controller.abort()
+    const failures: unknown[] = []
+    try {
+      const results = await Promise.allSettled([...record.operations])
+      for (const result of results) {
+        if (result.status === "rejected" && result.reason instanceof SftpCleanupError) failures.push(result.reason)
+      }
+      try {
+        await this.connections.release(record.lease.id)
+      } catch (error) {
+        failures.push(error)
+      }
+      if (failures.length > 0) throw new AggregateError(failures, "SFTP workspace cleanup failed")
+    } finally {
+      this.closing.delete(workspaceId)
     }
   }
 
@@ -410,6 +466,14 @@ export class SftpManager {
     if (!record) throw new Error("SFTP workspace was not opened")
     this.assertWorkspaceOwner(record, owner)
     return record
+  }
+
+  private assertWorkspaceCurrent(record: SftpWorkspaceRecord): void {
+    if (this.workspaces.get(record.info.workspaceId) !== record) throw new Error("SFTP workspace was closed")
+  }
+
+  private assertSelectionCurrent(selection: SftpSelectionRecord): void {
+    if (this.selections.get(selection.selectionId) !== selection) throw new Error("SFTP selection was not found")
   }
 
   private assertWorkspaceOwner(record: SftpWorkspaceRecord, owner: RuntimeOwner): void {
@@ -622,12 +686,31 @@ export class SftpManager {
   }
 
   private async withSftp<T>(record: SftpWorkspaceRecord, operation: (sftp: SFTPWrapper) => Promise<T>): Promise<T> {
-    return this.withSftpLease(record.lease, operation)
+    this.assertWorkspaceCurrent(record)
+    const signal = record.controller.signal
+    const running = this.withSftpLease(record.lease, (sftp) => sftpOperation<T>(sftp, signal, (done) => {
+      void Promise.resolve().then(() => {
+        if (signal.aborted) throw new Error("SFTP workspace was closed")
+        return operation(sftp)
+      }).then(
+        (value) => done(null, value),
+        (error: unknown) => done(error instanceof Error ? error : new Error("SFTP operation failed"), undefined as T)
+      )
+    }), signal)
+    record.operations.add(running)
+    try {
+      return await running
+    } catch (error) {
+      if (signal.aborted && !(error instanceof SftpCleanupError)) throw new Error("SFTP workspace was closed")
+      throw error
+    } finally {
+      record.operations.delete(running)
+    }
   }
 
   private async withSftpLease<T>(lease: ConnectionLease, operation: (sftp: SFTPWrapper) => Promise<T>, signal?: AbortSignal): Promise<T> {
     const client = this.connections.getClientForConnection(lease.connectionId)
-    const sftp = await openSftp(client)
+    const sftp = await openSftp(client, signal)
     const close = trackSftpClosure(sftp)
     try {
       if (signal) assertTransferActive(signal)
@@ -678,13 +761,50 @@ export class SftpManager {
   }
 }
 
-function openSftp(client: Client): Promise<SFTPWrapper> {
+function openSftp(client: Client, signal?: AbortSignal): Promise<SFTPWrapper> {
   return new Promise<SFTPWrapper>((resolve, reject) => {
-    client.sftp((error, sftp) => {
-      if (error) reject(error)
-      else resolve(sftp)
-    })
+    let settled = false
+    let cancellationTimer: ReturnType<typeof setTimeout> | undefined
+    const finish = (action: () => void): void => {
+      if (settled) return
+      settled = true
+      signal?.removeEventListener("abort", cancel)
+      if (cancellationTimer) clearTimeout(cancellationTimer)
+      action()
+    }
+    const cancel = (): void => {
+      if (cancellationTimer) return
+      cancellationTimer = setTimeout(() => finish(() => reject(new SftpCleanupError("SFTP channel open cancellation timed out"))), 5_000)
+    }
+    if (signal?.aborted) {
+      finish(() => reject(new Error("SFTP transfer was cancelled")))
+      return
+    }
+    signal?.addEventListener("abort", cancel, { once: true })
+    try {
+      client.sftp((error, sftp) => {
+        if (settled) {
+          if (sftp) closeLateSftp(sftp)
+          return
+        }
+        if (error) finish(() => reject(error))
+        else finish(() => resolve(sftp))
+      })
+    } catch (error) {
+      finish(() => reject(error))
+    }
   })
+}
+
+function closeLateSftp(channel: SFTPWrapper): void {
+  const ignoreError = (): void => undefined
+  channel.on("error", ignoreError)
+  channel.once("close", () => channel.removeListener("error", ignoreError))
+  try {
+    channel.destroy()
+  } catch {
+    try { channel.end() } catch { /* The cancellation already reported cleanup failure. */ }
+  }
 }
 
 async function runFastTransfer(

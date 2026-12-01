@@ -19,6 +19,7 @@ export interface SshTestServerOptions {
   sftpWriteBarrier?: SftpWriteBarrier
   execOutput?: string
   onExec?: (command: string, channel: ServerChannel) => void
+  forwardingMode?: () => "reject" | "echo"
 }
 
 export interface SshResourceSnapshot {
@@ -165,8 +166,14 @@ export async function createSshTestServer(options: SshTestServerOptions = {}): P
       if (authenticationHeld) pendingAuthentications.push(context)
       else authenticate()
     })
-    connection.on("tcpip", (accept, _reject, _details) => {
+    connection.on("tcpip", (accept, reject, _details) => {
+      const mode = options.forwardingMode?.()
+      if (mode === "reject") {
+        reject()
+        return
+      }
       const channel = accept()
+      if (mode === "echo") channel.on("data", (data: Buffer) => channel.write(data))
       activeForwards.add(channel)
       connectionForwards.add(channel)
       channel.once("close", () => {

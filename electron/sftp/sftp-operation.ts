@@ -54,7 +54,11 @@ export function trackSftpClosure(channel: SFTPWrapper): () => Promise<void> {
     resolveClosed()
   })
   return async () => {
-    if (!closed) channel.end()
+    try {
+      if (!closed) channel.end()
+    } catch (error) {
+      throw new SftpCleanupError("SFTP channel cleanup failed", { cause: error })
+    }
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       await Promise.race([

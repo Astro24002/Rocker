@@ -1,5 +1,6 @@
+import { isDeepStrictEqual } from "node:util"
 import { JsonStore } from "./json-store"
-import { StorageBlockedError, type LoadResult, type StorageDiagnosticSink, type StorageHealth } from "./storage-result"
+import { StorageBlockedError, type LoadResult, type StorageDiagnosticSink, type StorageHealth, type StorageIssue } from "./storage-result"
 import type {
   StoredTerminalLayout,
   StoredWorkspaceDocument,
@@ -18,12 +19,15 @@ export class WorkspaceSnapshotStore {
   private readonly pendingMutations: PendingMutation[] = []
   private readonly writeDelayMs: number
   private document?: StoredWorkspaceDocument
+  private persistedDocument?: StoredWorkspaceDocument
+  private recoveryConflict?: StorageIssue
   private loading?: Promise<LoadResult<StoredWorkspaceDocument>>
+  private reloadChain: Promise<void> = Promise.resolve()
   private writeTimer?: ReturnType<typeof setTimeout>
   private writeChain: Promise<void> = Promise.resolve()
   private dirty = false
 
-  public constructor(filePath: string, writeDelayMs = defaultWriteDelayMs, onDiagnostic?: StorageDiagnosticSink) {
+  public constructor(filePath: string, writeDelayMs = defaultWriteDelayMs, private readonly onDiagnostic?: StorageDiagnosticSink) {
     this.store = new JsonStore({
       filePath,
       store: "workspace",
@@ -42,10 +46,12 @@ export class WorkspaceSnapshotStore {
   }
 
   public async loadWithStatus(options: { consumeHealth?: boolean; reload?: boolean } = {}): Promise<LoadResult<StoredWorkspaceDocument>> {
-    const result = await this.ensureLoaded(options.reload === true, true, options.consumeHealth === true)
+    const result = options.reload && this.document
+      ? await this.reloadDocument()
+      : await this.ensureLoaded(options.reload === true, true, options.consumeHealth === true)
     if (result.status === "blocked") return cloneLoadResult(result)
     const current = structuredClone(this.document ?? result.value)
-    if (options.consumeHealth && result.status !== "ok" && options.reload !== true) {
+    if (options.consumeHealth && result.status !== "ok") {
       const consumed = await this.store.load({ consumeHealth: true })
       if (consumed.status === "blocked") return cloneLoadResult(consumed)
     }
@@ -116,7 +122,7 @@ export class WorkspaceSnapshotStore {
   }
 
   private mutate(mutation: PendingMutation): void {
-    if (this.store.health().status === "blocked") return
+    if (this.recoveryConflict || this.store.health().status === "blocked") return
     if (this.document) mutation(this.document)
     else this.pendingMutations.push(mutation)
     this.dirty = true
@@ -139,7 +145,13 @@ export class WorkspaceSnapshotStore {
     this.dirty = false
     const nextWrite = this.writeChain.catch(() => undefined).then(() => this.store.write(document))
     this.writeChain = nextWrite
-    await nextWrite
+    try {
+      await nextWrite
+      this.persistedDocument = document
+    } catch (error) {
+      if (this.writeChain === nextWrite) this.dirty = true
+      throw error
+    }
   }
 
   private async ensureLoaded(
@@ -147,6 +159,7 @@ export class WorkspaceSnapshotStore {
     schedulePendingWrite = true,
     consumeHealth = false
   ): Promise<LoadResult<StoredWorkspaceDocument>> {
+    if (!reload && this.recoveryConflict) return { status: "blocked", issue: { ...this.recoveryConflict } }
     if (!reload && this.document) return loadResultFromHealth(this.store.health(), this.document)
     if (reload) this.loading = undefined
     if (!this.loading) this.loading = this.readDocument(reload, consumeHealth)
@@ -156,10 +169,62 @@ export class WorkspaceSnapshotStore {
       if (this.loading === loading) this.loading = undefined
       return result
     }
+    this.persistedDocument = structuredClone(result.value)
     this.document = structuredClone(result.value)
     for (const mutation of this.pendingMutations.splice(0)) mutation(this.document)
     if (schedulePendingWrite && this.dirty) this.scheduleWrite()
     return withValue(result, this.document)
+  }
+
+  private async reloadDocument(): Promise<LoadResult<StoredWorkspaceDocument>> {
+    const previous = this.reloadChain
+    let release!: () => void
+    this.reloadChain = new Promise<void>((resolve) => { release = resolve })
+    await previous
+    try {
+      return await this.reloadDocumentOnce()
+    } finally {
+      release()
+    }
+  }
+
+  private async reloadDocumentOnce(): Promise<LoadResult<StoredWorkspaceDocument>> {
+    let result: LoadResult<StoredWorkspaceDocument>
+    for (;;) {
+      const pending = this.writeChain
+      await pending.catch(() => undefined)
+      if (pending !== this.writeChain) continue
+      result = await this.readDocument(true, false)
+      if (pending === this.writeChain) break
+    }
+    if (result.status === "blocked") return cloneLoadResult(result)
+
+    if (this.dirty && this.document) {
+      if (!isDeepStrictEqual(result.value, this.persistedDocument) && !isDeepStrictEqual(result.value, this.document)) {
+        if (!this.recoveryConflict) {
+          try {
+            this.onDiagnostic?.({ store: "workspace", action: "recovery-failed", reason: "conflict", phase: "reload-conflict" })
+          } catch { /* Diagnostics must not change recovery behavior. */ }
+        }
+        this.recoveryConflict = { store: "workspace", reason: "conflict", message: "Workspace data changed while unsaved changes were pending." }
+        return { status: "blocked", issue: { ...this.recoveryConflict } }
+      }
+      this.recoveryConflict = undefined
+      this.persistedDocument = structuredClone(result.value)
+      try {
+        await this.flush()
+      } catch (error) {
+        const issue = error instanceof StorageBlockedError
+          ? error.issue
+          : { store: "workspace" as const, reason: "unavailable" as const, message: "Stored data is unavailable." }
+        return { status: "blocked", issue: { ...issue } }
+      }
+    } else {
+      this.recoveryConflict = undefined
+      this.persistedDocument = structuredClone(result.value)
+      this.document = structuredClone(result.value)
+    }
+    return withValue(result, this.document!)
   }
 
   private async readDocument(reload: boolean, consumeHealth: boolean): Promise<LoadResult<StoredWorkspaceDocument>> {

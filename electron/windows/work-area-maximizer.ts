@@ -34,17 +34,23 @@ export class WorkAreaMaximizer {
   }
 
   public maximize(window: WorkAreaWindow): void {
-    if (this.normalBounds.has(window)) return
-    const state: SavedWindowState = {
-      bounds: window.isMaximized() ? window.getNormalBounds() : window.getBounds(),
-      resizable: window.isResizable()
+    const nativeMaximized = window.isMaximized()
+    if (this.normalBounds.has(window) && !nativeMaximized) return
+    // A system maximize can move the window to a different monitor. Sample
+    // its destination before unmaximize restores the old monitor's position.
+    const current = window.getBounds()
+    const workArea = this.workAreaFor(current)
+    if (!this.normalBounds.has(window)) {
+      this.normalBounds.set(window, {
+        bounds: nativeMaximized ? window.getNormalBounds() : current,
+        resizable: window.isResizable()
+      })
     }
-    this.normalBounds.set(window, state)
-    if (window.isMaximized()) window.unmaximize()
+    if (nativeMaximized) window.unmaximize()
     // Electron's Windows frameless thick frame adds an invisible resize inset.
     // Disable it while maximized so the visible HWND stays inside workArea.
     window.setResizable(false)
-    window.setBounds(this.workAreaFor(state.bounds))
+    window.setBounds(workArea)
   }
 
   public toggle(window: WorkAreaWindow): void {
@@ -68,8 +74,21 @@ export class WorkAreaMaximizer {
   }
 
   public refreshWorkAreas(): void {
-    for (const [window] of this.normalBounds) {
-      window.setBounds(this.workAreaFor(window.getBounds()))
+    for (const [window, state] of this.normalBounds) {
+      const workArea = this.workAreaFor(window.getBounds())
+      state.bounds = visibleRestoreBounds(state.bounds, this.workAreaFor(state.bounds))
+      window.setBounds(workArea)
     }
+  }
+}
+
+function visibleRestoreBounds(bounds: WindowBounds, area: WindowBounds): WindowBounds {
+  const overlaps = bounds.x < area.x + area.width && bounds.x + bounds.width > area.x &&
+    bounds.y < area.y + area.height && bounds.y + bounds.height > area.y
+  if (overlaps) return bounds
+  return {
+    ...bounds,
+    x: Math.max(area.x, Math.min(bounds.x, area.x + Math.max(0, area.width - bounds.width))),
+    y: Math.max(area.y, Math.min(bounds.y, area.y + Math.max(0, area.height - bounds.height)))
   }
 }

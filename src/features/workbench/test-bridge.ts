@@ -1,7 +1,7 @@
 import { vi } from "vitest"
 import type { WorkbenchBridge, WorkbenchProfile, WorkbenchSnapshot } from "../../../electron/workbench/types"
 
-export const testProfile: WorkbenchProfile = { id: "project", name: "Rocker project", source: "local", cwd: "/work/rocker", executable: "codex" }
+export const testProfile: WorkbenchProfile = { id: "project", name: "Rocker project", source: "remote", hostId: "host", cwd: "/work/rocker", executable: "codex" }
 export function createWorkbenchTestBridge() {
   const listeners = new Set<(snapshot: WorkbenchSnapshot) => void>()
   const snapshots = new Map<string, WorkbenchSnapshot>()

@@ -34,10 +34,14 @@ import { ipcChannels } from "./bridge-contract"
 import { registerIpcHandlers, type IpcDependencies } from "./register"
 import { sameRuntimeOwner, type RuntimeOwner } from "../runtime/owner"
 import { HostStore } from "../storage/host-store"
+import { SettingsStore, defaultSettings } from "../storage/settings-store"
+import { DiagnosticLogger } from "../diagnostics/diagnostic-logger"
 import type { HostProfile } from "../storage/types"
 import type { AppSettings } from "../storage/types"
 import type { ForwardingProfile } from "../storage/types"
 import type { ForwardingInfo } from "../ports/types"
+import { SerializedOperationQueue } from "../storage/operation-queue"
+import { RendererReadinessError } from "../windows/workspace-window-manager"
 
 const sessionId = "11111111-1111-4111-8111-111111111111"
 const connectionId = "22222222-2222-4222-8222-222222222222"
@@ -474,6 +478,7 @@ describe("registerIpcHandlers", () => {
     registerIpcHandlers(harness.dependencies)
 
     await expect(invokeFrom(21, ipcChannels.hostsRemove, profile.hostId)).resolves.toBeUndefined()
+    expect(harness.forwarding.stopProfile).toHaveBeenCalledWith(profile.id)
     expect(harness.forwarding.stop).toHaveBeenCalledWith(runtime.id)
     expect(harness.forwardingProfiles.remove).toHaveBeenCalledWith(profile.id)
     expect(harness.hosts.remove).toHaveBeenCalledWith(profile.hostId)
@@ -499,6 +504,46 @@ describe("registerIpcHandlers", () => {
 
     await expect(invokeFrom(21, ipcChannels.portsStartProfile, profile.id)).resolves.toMatchObject({ profileId: profile.id })
     expect(harness.forwarding.startProfile).toHaveBeenCalledWith(profile, owner21)
+  })
+
+  it("allows profile removal to cancel a pending start without blocking the mutation queue", async () => {
+    const harness = createHarness()
+    harness.dependencies.mutations = new SerializedOperationQueue()
+    const profile = testForwardingProfile()
+    harness.forwardingProfiles.get.mockResolvedValue(profile)
+    harness.hosts.list.mockResolvedValue([{ id: profile.hostId, name: "Host A", host: "server.example", port: 22, username: "root", authMethod: "agent", favorite: false, notes: "" }])
+    let cancel!: () => void
+    harness.forwarding.startProfile.mockImplementation(() => new Promise((_resolve, reject) => { cancel = () => reject(new Error("cancelled")) }))
+    harness.forwarding.stopProfile.mockImplementation(async () => { cancel() })
+    registerIpcHandlers(harness.dependencies)
+
+    const start = invokeFrom(21, ipcChannels.portsStartProfile, profile.id).then(() => undefined, (error: unknown) => error)
+    await vi.waitFor(() => expect(harness.forwarding.startProfile).toHaveBeenCalledOnce())
+    await expect(invokeFrom(21, ipcChannels.portsRemoveProfile, profile.id)).resolves.toBeUndefined()
+    expect(await start).toMatchObject({ message: "cancelled" })
+    expect(harness.forwarding.stopProfile).toHaveBeenCalledWith(profile.id)
+    expect(harness.forwardingProfiles.remove).toHaveBeenCalledWith(profile.id)
+  })
+
+  it("does not start a profile removed while its start waits for the mutation queue", async () => {
+    const harness = createHarness()
+    harness.dependencies.mutations = new SerializedOperationQueue()
+    const profile = testForwardingProfile()
+    let present = true
+    let finish!: () => void
+    harness.forwardingProfiles.get.mockImplementation(async () => present ? profile : undefined)
+    harness.forwardingProfiles.remove.mockImplementation(async () => { present = false })
+    harness.forwarding.stopProfile.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve }))
+    registerIpcHandlers(harness.dependencies)
+
+    const removing = invokeFrom(21, ipcChannels.portsRemoveProfile, profile.id)
+    await vi.waitFor(() => expect(harness.forwarding.stopProfile).toHaveBeenCalledOnce())
+    const starting = invokeFrom(21, ipcChannels.portsStartProfile, profile.id)
+    const rejected = expect(starting).rejects.toThrow("Forwarding profile was not found")
+    finish()
+    await removing
+    await rejected
+    expect(harness.forwarding.startProfile).not.toHaveBeenCalled()
   })
 
   it("delivers forwarding events only to the owning window", () => {
@@ -547,6 +592,8 @@ describe("registerIpcHandlers", () => {
       defaultPath: expect.stringMatching(/^rocker-diagnostics-\d{8}-\d{6}\.json$/)
     }))
     expect(harness.diagnostics.snapshot).not.toHaveBeenCalled()
+    expect(harness.settings.loadWithStatus).not.toHaveBeenCalled()
+    expect(harness.settings.get).not.toHaveBeenCalled()
   })
 
   it("exports a non-sensitive configuration template without loading credentials", async () => {
@@ -665,6 +712,7 @@ describe("registerIpcHandlers", () => {
     try {
       const target = join(directory, "diagnostics.json")
       const harness = createHarness()
+      harness.settings.loadWithStatus.mockResolvedValue({ status: "ok", value: defaultSettings })
       electron.BrowserWindow.fromWebContents.mockReturnValue(harness.owner)
       electron.dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: target })
       registerIpcHandlers(harness.dependencies)
@@ -675,9 +723,191 @@ describe("registerIpcHandlers", () => {
       expect(payload.events).toHaveLength(1)
       expect(payload.buildChannel).toBe("release")
       expect(payload.runtimeMode).toBe("packaged")
+      expect(payload).toHaveProperty("settings.locale", "en")
+      expect(harness.settings.loadWithStatus).toHaveBeenCalledWith({ consumeHealth: false })
+      expect(harness.settings.get).not.toHaveBeenCalled()
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
+  })
+
+  it("exports diagnostics when the real Settings store cannot be read", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "rocker-ipc-diagnostics-"))
+    const logger = new DiagnosticLogger(join(directory, "logs"))
+    try {
+      const settingsPath = join(directory, "settings.json")
+      await mkdir(settingsPath)
+      const target = join(directory, "diagnostics.json")
+      const harness = createHarness()
+      harness.dependencies.settings = new SettingsStore(settingsPath)
+      harness.dependencies.diagnostics = logger
+      logger.record({ category: "session", action: "connected" })
+      electron.dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: target })
+      registerIpcHandlers(harness.dependencies)
+
+      await expect(invokeFrom(21, ipcChannels.diagnosticsExport)).resolves.toEqual({ canceled: false, path: target })
+
+      const serialized = await readFile(target, "utf8")
+      expect(JSON.parse(serialized).settings).toEqual({})
+      expect(JSON.parse(serialized)).toMatchObject({
+        schemaVersion: 1,
+        settings: {},
+        events: [
+          { category: "session", action: "connected" },
+          { category: "storage", action: "read-failed", reason: "unavailable", details: { store: "settings", phase: "diagnostic-export" } }
+        ]
+      })
+      expect(serialized).not.toContain(directory)
+      expect(await harness.dependencies.settings.loadWithStatus()).toMatchObject({ status: "blocked" })
+    } finally {
+      await logger.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it.each(["corrupt", "permission", "recovery-failed", "conflict"] as const)("keeps the Settings failure reason %s without exporting its message", async (reason) => {
+    const directory = await mkdtemp(join(tmpdir(), "rocker-ipc-diagnostics-"))
+    const logger = new DiagnosticLogger(join(directory, "logs"))
+    try {
+      const target = join(directory, "diagnostics.json")
+      const harness = createHarness()
+      harness.dependencies.diagnostics = logger
+      harness.settings.loadWithStatus.mockResolvedValue({ status: "blocked", issue: { store: "settings", reason, message: "private payload /home/user/settings.json password-value" } })
+      electron.dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: target })
+      registerIpcHandlers(harness.dependencies)
+
+      await expect(invokeFrom(21, ipcChannels.diagnosticsExport)).resolves.toEqual({ canceled: false, path: target })
+
+      const serialized = await readFile(target, "utf8")
+      expect(JSON.parse(serialized).settings).toEqual({})
+      expect(JSON.parse(serialized)).toMatchObject({ settings: {}, events: [{ reason, details: { store: "settings", phase: "diagnostic-export" } }] })
+      expect(serialized).not.toMatch(/private payload|\/home\/user|password-value/)
+    } finally {
+      await logger.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("exports without Settings when loading unexpectedly rejects", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "rocker-ipc-diagnostics-"))
+    const logger = new DiagnosticLogger(join(directory, "logs"))
+    try {
+      const target = join(directory, "diagnostics.json")
+      const harness = createHarness()
+      harness.dependencies.diagnostics = logger
+      harness.settings.loadWithStatus.mockRejectedValue(new Error("private payload /home/user/settings.json password-value"))
+      harness.settings.get.mockRejectedValue(new Error("private payload"))
+      electron.dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: target })
+      registerIpcHandlers(harness.dependencies)
+
+      await expect(invokeFrom(21, ipcChannels.diagnosticsExport)).resolves.toEqual({ canceled: false, path: target })
+
+      const serialized = await readFile(target, "utf8")
+      expect(JSON.parse(serialized).settings).toEqual({})
+      expect(JSON.parse(serialized)).toMatchObject({ settings: {}, events: [{ reason: "unavailable", details: { store: "settings" } }] })
+      expect(serialized).not.toMatch(/private payload|\/home\/user|password-value/)
+    } finally {
+      await logger.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("leaves the Settings recovery notice available after diagnostics export", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "rocker-ipc-diagnostics-"))
+    try {
+      const settingsPath = join(directory, "settings.json")
+      await writeFile(settingsPath, "{broken", "utf8")
+      await writeFile(`${settingsPath}.bak`, JSON.stringify({ ...defaultSettings, locale: "zh-CN" }), "utf8")
+      const target = join(directory, "diagnostics.json")
+      const harness = createHarness()
+      harness.dependencies.settings = new SettingsStore(settingsPath)
+      electron.dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: target })
+      registerIpcHandlers(harness.dependencies)
+
+      await invokeFrom(21, ipcChannels.diagnosticsExport)
+
+      expect(JSON.parse(await readFile(target, "utf8"))).toHaveProperty("settings.locale", "zh-CN")
+      await expect(harness.dependencies.settings.loadWithStatus({ consumeHealth: true })).resolves.toMatchObject({ status: "recovered", source: "backup" })
+      await expect(harness.dependencies.settings.loadWithStatus({ consumeHealth: true })).resolves.toMatchObject({ status: "ok" })
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("still rejects diagnostics exports when the selected destination cannot be written", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "rocker-ipc-diagnostics-"))
+    try {
+      const harness = createHarness()
+      harness.settings.loadWithStatus.mockResolvedValue({ status: "ok", value: defaultSettings })
+      electron.dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: directory })
+      registerIpcHandlers(harness.dependencies)
+
+      await expect(invokeFrom(21, ipcChannels.diagnosticsExport)).rejects.toThrow(/^Diagnostics export failed$/)
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("reads no bootstrap resources until the pending renderer identity is current", async () => {
+    const harness = createHarness()
+    harness.windows.currentOwnerForWebContents.mockReturnValue(undefined)
+    let ready!: (owner: RuntimeOwner) => void
+    harness.windows.waitForCurrentOwner.mockReturnValueOnce(new Promise((resolve) => { ready = resolve }))
+    registerIpcHandlers(harness.dependencies)
+    const event = bootstrapEvent()
+    const loading = Promise.resolve(electron.handlers.get(ipcChannels.bootstrapLoad)!(event))
+    expect(harness.settings.loadWithStatus).not.toHaveBeenCalled()
+    expect(harness.hosts.loadWithStatus).not.toHaveBeenCalled()
+    harness.windows.currentOwnerForWebContents.mockReturnValue(owner21)
+    ready(owner21)
+    await loading
+    expect(harness.settings.loadWithStatus).toHaveBeenCalledOnce()
+    expect(harness.windows.loadWorkspaceWithStatus).toHaveBeenCalledWith(owner21, { consumeHealth: true })
+  })
+
+  it.each(["missing", "subframe", "detached", "destroyed", "getter"] as const)("rejects a %s sender before waiting for bootstrap readiness", async (state) => {
+    const harness = createHarness()
+    harness.windows.currentOwnerForWebContents.mockReturnValue(undefined)
+    registerIpcHandlers(harness.dependencies)
+    const event = bootstrapEvent()
+    if (state === "missing") event.senderFrame = null
+    else if (state === "subframe") event.sender.mainFrame = { ...event.sender.mainFrame, routingId: 7 }
+    else if (state === "detached") event.sender.mainFrame.detached = true
+    else if (state === "destroyed") event.sender.mainFrame.isDestroyed.mockReturnValue(true)
+    else Object.defineProperty(event.sender.mainFrame, "frameToken", { get() { throw new Error("/private/frame secret") } })
+    await expect(Promise.resolve().then(() => electron.handlers.get(ipcChannels.bootstrapLoad)!(event))).rejects.toMatchObject({ reason: "cancelled" })
+    expect(harness.windows.waitForCurrentOwner).not.toHaveBeenCalled()
+    expect(harness.settings.loadWithStatus).not.toHaveBeenCalled()
+    expect(JSON.stringify(harness.diagnostics.record.mock.calls)).not.toMatch(/private|secret/)
+  })
+
+  it.each(["frame", "generation"] as const)("rejects a changed %s after readiness without loading protected resources", async (changed) => {
+    const harness = createHarness()
+    harness.windows.currentOwnerForWebContents.mockReturnValue(undefined)
+    let ready!: (owner: RuntimeOwner) => void
+    harness.windows.waitForCurrentOwner.mockReturnValueOnce(new Promise((resolve) => { ready = resolve }))
+    registerIpcHandlers(harness.dependencies)
+    const event = bootstrapEvent()
+    const loading = Promise.resolve(electron.handlers.get(ipcChannels.bootstrapLoad)!(event))
+    const rejected = expect(loading).rejects.toMatchObject({ reason: "cancelled" })
+    harness.windows.currentOwnerForWebContents.mockReturnValue(changed === "generation" ? owner21Generation2 : owner21)
+    if (changed === "frame") event.sender.mainFrame = { ...event.sender.mainFrame, frameToken: "new-frame" }
+    ready(owner21)
+    await rejected
+    expect(harness.settings.loadWithStatus).not.toHaveBeenCalled()
+    expect(harness.credentials.health).not.toHaveBeenCalled()
+    expect(harness.diagnostics.record).toHaveBeenCalledWith(expect.objectContaining({ action: "bootstrap-owner-unavailable", reason: "cancelled" }))
+  })
+
+  it.each(["timeout", "cancelled", "unexpected"] as const)("records safe bootstrap readiness failure %s", async (reason) => {
+    const harness = createHarness()
+    harness.windows.currentOwnerForWebContents.mockReturnValue(undefined)
+    harness.windows.waitForCurrentOwner.mockRejectedValueOnce(reason === "unexpected" ? new Error("/private/path secret") : new RendererReadinessError(reason))
+    registerIpcHandlers(harness.dependencies)
+    await expect(Promise.resolve().then(() => electron.handlers.get(ipcChannels.bootstrapLoad)!(bootstrapEvent()))).rejects.toBeInstanceOf(RendererReadinessError)
+    expect(harness.diagnostics.record).toHaveBeenCalledWith({ category: "window", action: "bootstrap-owner-unavailable", reason: reason === "unexpected" ? "unavailable" : reason, details: { webContentsId: 21 } })
+    expect(harness.hosts.loadWithStatus).not.toHaveBeenCalled()
+    expect(JSON.stringify(harness.diagnostics.record.mock.calls)).not.toMatch(/private|secret/)
   })
 
   it("returns all six bootstrap resources without protected values", async () => {
@@ -1056,6 +1286,20 @@ describe("registerIpcHandlers", () => {
     expect(harness.hostKeys.health).not.toHaveBeenCalled()
   })
 
+  it("preserves a workspace conflict on retry without exposing raw data", async () => {
+    const harness = createHarness()
+    harness.windows.loadWorkspaceWithStatus.mockResolvedValue({
+      health: { store: "workspace", status: "blocked", reason: "conflict", message: "/private/workspace.json secret" },
+      value: { secret: "unsaved content" }
+    })
+    registerIpcHandlers(harness.dependencies)
+    const result = await invokeFrom(21, ipcChannels.bootstrapRetry, ["workspace"])
+    expect(result).toEqual({ workspace: { health: {
+      store: "workspace", status: "blocked", reason: "conflict", message: "Stored data conflicts with unsaved changes."
+    } } })
+    expect(harness.windows.loadWorkspaceWithStatus).toHaveBeenCalledWith(owner21, { consumeHealth: true })
+  })
+
   it("rechecks the owner before returning a bootstrap retry", async () => {
     const harness = createHarness()
     let resolveHosts!: (result: unknown) => void
@@ -1089,6 +1333,11 @@ function invokeFrom(ownerWebContentsId: number, channel: string, ...args: unknow
   const handler = electron.handlers.get(channel)
   if (!handler) throw new Error(`IPC handler was not registered: ${channel}`)
   return Promise.resolve().then(() => handler({ sender: { id: ownerWebContentsId } }, ...args))
+}
+
+function bootstrapEvent() {
+  const frame = { processId: 123, routingId: 21, frameToken: "frame-21", detached: false, isDestroyed: vi.fn(() => false) }
+  return { sender: { id: 21, mainFrame: frame }, senderFrame: frame as typeof frame | null }
 }
 
 function createHarness() {
@@ -1133,7 +1382,7 @@ function createHarness() {
     disableVault: vi.fn()
   }
   const hostKeys = { health: vi.fn(), entries: vi.fn(), auditEntries: vi.fn(), remove: vi.fn() }
-  const diagnostics = { snapshot: vi.fn(() => [{ at: "2026-08-28T12:00:00.000Z", category: "session", action: "connected" }]) }
+  const diagnostics = { record: vi.fn(), snapshot: vi.fn(() => [{ at: "2026-08-28T12:00:00.000Z", category: "session", action: "connected" }]) }
   const mutations = { run: vi.fn(async <T>(operation: () => Promise<T> | T) => operation()) }
   const configuration = { preview: vi.fn(), import: vi.fn() }
   const createConfigurationExportSnapshot = vi.fn()
@@ -1158,6 +1407,7 @@ function createHarness() {
   })
   const windows = {
     currentOwnerForWebContents,
+    waitForCurrentOwner: vi.fn<(id: number) => Promise<RuntimeOwner>>(),
     windowForWebContents,
     sendToOwner,
     workspaceForWebContents: vi.fn(),
@@ -1165,7 +1415,7 @@ function createHarness() {
     loadWorkspace: vi.fn(),
     loadWorkspaceWithStatus: vi.fn()
   }
-  const forwarding = { start: vi.fn(), stop: vi.fn(), list: vi.fn(() => [] as ForwardingInfo[]), get: vi.fn(), resume: vi.fn(), ownerForForwarding: vi.fn(), releaseOwner: vi.fn(), onEvent: vi.fn(() => vi.fn()), startProfile: vi.fn() }
+  const forwarding = { start: vi.fn(), stop: vi.fn(), stopProfile: vi.fn(), list: vi.fn(() => [] as ForwardingInfo[]), get: vi.fn(), resume: vi.fn(), ownerForForwarding: vi.fn(), releaseOwner: vi.fn(), onEvent: vi.fn(() => vi.fn()), startProfile: vi.fn() }
   const sftp = {
     rename: vi.fn(),
     move: vi.fn(),
