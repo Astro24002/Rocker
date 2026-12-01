@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Release commit to verify and package
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -13,8 +18,12 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -52,8 +61,12 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -83,6 +96,8 @@ jobs:
 
   package:
     needs: verify
+    permissions:
+      contents: read
     strategy:
       matrix:
         include:
@@ -91,7 +106,7 @@ jobs:
             artifacts: |
               release/Rocker-v*-x64.exe
               release/Rocker-v*-arm64.exe
-          - os: macos-14
+          - os: macos-15
             command: npm run dist:mac
             artifacts: |
               release/Rocker-v*.dmg
@@ -99,6 +114,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24

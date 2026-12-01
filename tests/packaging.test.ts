@@ -152,7 +152,7 @@ describe("desktop packaging metadata", () => {
           artifacts: "release/Rocker-v*-x64.exe\nrelease/Rocker-v*-arm64.exe\n"
         },
         {
-          os: "macos-14",
+          os: "macos-15",
           command: "npm run dist:mac",
           artifacts: "release/Rocker-v*.dmg\nrelease/Rocker-v*.zip\n"
         }
