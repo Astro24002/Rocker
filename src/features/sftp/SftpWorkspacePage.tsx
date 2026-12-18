@@ -27,6 +27,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -42,6 +43,7 @@ import { useI18n } from "../../i18n"
 import type { SftpDirectoryEntry, SftpWorkspaceSession, WorkspaceSessionPatch } from "../terminal/session-state"
 
 interface SftpWorkspacePageProps {
+  active?: boolean
   hosts: readonly HostProfile[]
   selectedSession?: SftpWorkspaceSession
   bridge: RockerBridge
@@ -156,9 +158,10 @@ interface FilePaneProps {
   dropActive?: boolean
 }
 
-export function SftpWorkspacePage({ hosts, selectedSession, bridge, onOpen, onPatch, samplePreview = false }: SftpWorkspacePageProps): ReactElement {
+export function SftpWorkspacePage({ active = true, hosts, selectedSession, bridge, onOpen, onPatch, samplePreview = false }: SftpWorkspacePageProps): ReactElement {
   const { t } = useI18n()
   const localRootPath = useRef<string | undefined>(undefined)
+  const [requestedLocalPath, setRequestedLocalPath] = useState<string>()
   const [localDirectory, setLocalDirectory] = useState<{ path: string; entries: SftpDirectoryEntry[]; loading: boolean; error?: string }>({ path: "", entries: [], loading: true })
   const [selectedLocalId, setSelectedLocalId] = useState<string>()
   const [selectedRemoteId, setSelectedRemoteId] = useState<string>()
@@ -171,6 +174,11 @@ export function SftpWorkspacePage({ hosts, selectedSession, bridge, onOpen, onPa
   const [transfers, setTransfers] = useState<SftpTransferTask[]>([])
   const [propertiesEntry, setPropertiesEntry] = useState<SftpDirectoryEntry>()
   const closeProperties = useCallback((): void => setPropertiesEntry(undefined), [])
+  useEffect(() => {
+    if (active) return
+    closeProperties()
+    setDropActivePane(undefined)
+  }, [active, closeProperties])
 
   const remotePath = selectedSession?.browser.path || "."
   const selectedHost = hosts.find((host) => host.id === selectedSession?.hostId)
@@ -217,7 +225,7 @@ export function SftpWorkspacePage({ hosts, selectedSession, bridge, onOpen, onPa
   useEffect(() => {
     let active = true
     setLocalDirectory((current) => ({ ...current, loading: true, error: undefined }))
-    void bridge.sftp.listLocal(localDirectory.path || undefined).then((directory) => {
+    void bridge.sftp.listLocal(requestedLocalPath ?? localRootPath.current).then((directory) => {
       if (!active) return
       if (!localRootPath.current) localRootPath.current = directory.path
       setLocalDirectory({ path: directory.path, entries: directory.entries, loading: false })
@@ -226,7 +234,7 @@ export function SftpWorkspacePage({ hosts, selectedSession, bridge, onOpen, onPa
       setLocalDirectory((current) => ({ ...current, loading: false, error: reason instanceof Error ? reason.message : String(reason) }))
     })
     return () => { active = false }
-  }, [bridge, localDirectory.path, localRefreshNonce])
+  }, [bridge, requestedLocalPath, localRefreshNonce])
 
   const refreshRemote = useCallback(async (): Promise<void> => {
     if (!selectedSession) return
@@ -417,6 +425,7 @@ export function SftpWorkspacePage({ hosts, selectedSession, bridge, onOpen, onPa
 
   const navigateLocal = (path: string): void => {
     if (path === localDirectory.path) return
+    setRequestedLocalPath(path)
     setLocalDirectory((current) => ({ ...current, path, entries: [], loading: true, error: undefined }))
   }
 
@@ -681,7 +690,7 @@ export function SftpWorkspacePage({ hosts, selectedSession, bridge, onOpen, onPa
         onBreadcrumbSelect={(item) => navigateLocal(item.id)}
         onEntrySelect={(entry) => setSelectedLocalId(entry.id)}
         onPaneContextMenu={() => setSelectedLocalId(undefined)}
-        contextMenuEnabled
+        contextMenuEnabled={active}
         onEntryDragStart={handleLocalDragStart}
         canDragFolders
         onEntryDragOver={selectedSession ? handleLocalEntryDragOver : undefined}
@@ -721,7 +730,7 @@ export function SftpWorkspacePage({ hosts, selectedSession, bridge, onOpen, onPa
         onBreadcrumbSelect={(item) => { if (selectedSession) navigateRemote(item.id) }}
         onEntrySelect={(entry) => setSelectedRemoteId(entry.id)}
         onPaneContextMenu={() => setSelectedRemoteId(undefined)}
-        contextMenuEnabled={Boolean(selectedSession)}
+        contextMenuEnabled={active && Boolean(selectedSession)}
         onEntryOpen={(entry) => {
           if (!selectedSession) {
             const host = hosts.find((candidate) => candidate.id === entry.id)
@@ -747,16 +756,16 @@ export function SftpWorkspacePage({ hosts, selectedSession, bridge, onOpen, onPa
         dropActive={dropActivePane === "remote"}
       />
         </div>
-        <SftpTransferFooter
+        {active && <SftpTransferFooter
           transfers={transfers.filter(isTransferVisible)}
           bridge={bridge}
           remoteTitle={remoteTitle}
           onUpdate={rememberTransfer}
           onTaskError={(taskId, message) => setTransfers((current) => current.map((task) => task.id === taskId ? { ...task, error: message } : task))}
           onDismiss={(taskId) => setTransfers((current) => current.filter((task) => task.id !== taskId))}
-        />
+        />}
       </div>
-      {propertiesEntry ? <SftpPropertiesDialog entry={propertiesEntry} onClose={closeProperties} /> : null}
+      {active && propertiesEntry ? <SftpPropertiesDialog entry={propertiesEntry} onClose={closeProperties} /> : null}
     </section>
   )
 }
@@ -795,6 +804,7 @@ export function FilePane({
   dropActive = false
 }: FilePaneProps): ReactElement {
   const { t } = useI18n()
+  const titleId = useId()
   const [filter, setFilter] = useState("")
   const [uncontrolledShowHiddenFiles, setUncontrolledShowHiddenFiles] = useState(false)
   const showHiddenFilesValue = showHiddenFiles ?? uncontrolledShowHiddenFiles
@@ -841,6 +851,10 @@ export function FilePane({
 
   useEffect(() => {
     if (!contextMenu) return
+    if (!contextMenuEnabled) {
+      closeContextMenu(false)
+      return
+    }
     const focusFrame = window.requestAnimationFrame(() => {
       contextMenuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus()
     })
@@ -873,12 +887,12 @@ export function FilePane({
       window.removeEventListener("pointerdown", dismissOutside)
       window.removeEventListener("keydown", handleMenuKeys)
     }
-  }, [closeContextMenu, contextMenu])
+  }, [closeContextMenu, contextMenu, contextMenuEnabled])
 
   return (
-    <section className="sftp-file-pane" aria-labelledby={`sftp-${id}-title`} data-pane={id}>
+    <section className="sftp-file-pane" aria-labelledby={titleId} data-pane={id}>
       <PaneHeader
-        id={`sftp-${id}-title`}
+        id={titleId}
         title={title}
         subtitle={subtitle}
         icon={titleIcon}
@@ -913,7 +927,7 @@ export function FilePane({
         onBlankContextMenu={(event) => openContextMenu(event.currentTarget, { x: event.clientX, y: event.clientY })}
         onEntryContextMenu={(entry, trigger, point) => openContextMenu(trigger, point, entry)}
       />
-      {contextMenu ? createPortal(
+      {contextMenuEnabled && contextMenu ? createPortal(
         <div
           aria-label={`${title} ${t("workspace.sftp.actions")}`}
           className="terminal-context-menu sftp-context-menu"

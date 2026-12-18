@@ -272,7 +272,7 @@ describe("SshConnectionManager", () => {
     const newerOwner = { ...owner11, rendererGeneration: 2 }
     const cancelled = manager.acquire({ ...request, owner: owner11, kind: "forward" }).catch((error: unknown) => error)
     const newer = manager.acquire({ ...request, owner: newerOwner, kind: "sftp" })
-    const other = manager.acquire({ ...request, owner: owner12, kind: "codex" })
+    const other = manager.acquire({ ...request, owner: owner12, kind: "terminal" })
     try {
       await manager.releaseOwner(owner11)
       expect(signals.get("11:1")?.aborted).toBe(true)

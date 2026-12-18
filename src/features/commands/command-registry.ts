@@ -21,7 +21,6 @@ export type CommandId =
   | "session.sftp"
   | "session.port-forwarding"
   | "navigation.hosts"
-  | "navigation.workspaces"
   | "navigation.trust"
   | "navigation.history"
   | "navigation.ports"
@@ -29,7 +28,7 @@ export type CommandId =
   | "palette.open"
 
 export type CommandCategory = "terminal" | "session" | "navigation" | "palette"
-export type NavigationCommand = "hosts" | "trust" | "history" | "connections" | "port-forwarding" | "settings" | "sftp" | "terminal" | "workspaces"
+export type NavigationCommand = "hosts" | "trust" | "history" | "connections" | "port-forwarding" | "settings"
 
 export interface TerminalCommandSurface {
   hasSelection(): boolean
@@ -93,7 +92,7 @@ export interface CommandContext {
   terminal?: TerminalCommandSurface
   selection?: CommandSelection
   clipboard?: CommandClipboard
-  activeNavigation: NavigationCommand
+  activeNavigation: NavigationCommand | "sftp" | "terminal" | "host-port-forwarding"
   settingsAvailable: boolean
   settingsPersistenceAvailable?: boolean
   recentSessions: readonly RecentSessionCommand[]
@@ -124,7 +123,6 @@ export type CommandExecutionResult =
 const categoryOrder: readonly CommandCategory[] = ["terminal", "session", "navigation", "palette"]
 
 export const commandRegistry: readonly CommandDefinition[] = [
-  { id: "navigation.workspaces", label: "Open Workspace", labelKey: "nav.workspaces", category: "navigation", keywords: ["codex", "project", "workbench"], isEnabled: () => true, execute: ({ actions }) => actions.navigation.navigate("workspaces") },
   {
     id: "terminal.search",
     label: "Search terminal",
@@ -437,7 +435,6 @@ function canDuplicateSession(context: CommandContext): boolean {
 }
 
 function canDuplicateWindow(context: CommandContext): boolean {
-  if (context.activeSession?.kind === "codex") return false
   if (!hasSession(context)) return false
   return !isSshSession(context) || sessionState(context) === "connected"
 }

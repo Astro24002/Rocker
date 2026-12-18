@@ -177,19 +177,15 @@ describe("desktop packaging metadata", () => {
     expect(workflow).toContain("node scripts/audit-production.mjs")
     expect(workflow).toContain("https://api.osv.dev/v1/querybatch")
     expect(workflow).toContain("::error::")
-    expect(workflow).toContain("mkdir -p release-publish")
+    expect(workflow).toContain("node scripts/release-candidate.mjs record")
     expect(workflow).toContain("release/Rocker-v*-x64.exe")
     expect(workflow).toContain("release/Rocker-v*-arm64.exe")
     expect(workflow).not.toContain("release/Rocker-v*.exe")
     expect(releaseJob).toMatch(/steps:\s+- uses: actions\/checkout@v4/)
-    expect(workflow).toContain("cp \"$asset\" \"release-publish/$asset_name\"")
-    expect(workflow).toContain("node scripts/verify-release-assets.mjs \"$release_version\" release-publish")
-    expect(workflow).toContain("--jq '.assets | map(.name) | .[]' || true")
-    expect(workflow).toMatch(/gh release upload \"\$GITHUB_REF_NAME\" \"\$asset\"/)
-    expect(workflow).not.toMatch(/gh release (?:create|upload).*release\/\*/)
-    for (const asset of ["x64.exe", "arm64.exe", "x64.dmg", "arm64.dmg", "x64.zip", "arm64.zip"]) {
-      expect(workflow).toContain(`Rocker-v${"${release_version}"}-${asset}`)
-    }
+    expect(releaseJob).toContain("pattern: proof-*")
+    expect(releaseJob).toContain("node scripts/release-candidate.mjs publish")
+    expect(releaseJob).not.toMatch(/delete-asset|--clobber/)
+    expect(evaluateWorkflowCondition(workflowConfig.jobs?.release?.if, "refs/tags/v0.8.1", "workflow_dispatch")).toBe(false)
   })
 
   it("provides explicit cross-platform packaging checks", () => {

@@ -21,7 +21,7 @@ describe("Sidebar session actions", () => {
     expect(screen.queryByText("Current host")).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Rocker" })).not.toBeInTheDocument()
     expect(screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
-      "Hosts", "Workspace", "Port Forwarding", "Connections", "Settings"
+      "Hosts", "Port Forwarding", "Connections", "Settings"
     ])
     expect(onNavigate).not.toHaveBeenCalled()
     expect(container.querySelector(".sidebar-resizer")).toBeNull()
@@ -62,7 +62,7 @@ describe("Sidebar session actions", () => {
     const sessionButton = screen.getByRole("button", { name: "SSH G11" })
     fireEvent.click(sessionButton)
     expect(onSessionActivate).toHaveBeenCalledWith("session-1")
-    expect(onNavigate).toHaveBeenCalledWith("terminal")
+    expect(onNavigate).not.toHaveBeenCalled()
     expect(screen.queryByRole("button", { name: /Actions for G11/ })).not.toBeInTheDocument()
 
     fireEvent.contextMenu(sessionButton)

@@ -78,6 +78,9 @@ describe("SftpWorkspaceView", () => {
     expect(docsRow).toHaveAttribute("aria-selected", "true")
     fireEvent.doubleClick(docsRow)
     expect(onPatch).toHaveBeenCalledWith(session.id, expect.objectContaining({ kind: "sftp", browser: expect.objectContaining({ path: "/home/deploy/docs" }) }))
+    onPatch.mockClear()
+    fireEvent.keyDown(docsRow, { key: "Enter" })
+    expect(onPatch).toHaveBeenCalledWith(session.id, expect.objectContaining({ browser: expect.objectContaining({ path: "/home/deploy/docs" }) }))
 
     const remotePane = screen.getByRole("heading", { name: "G11" }).closest(".sftp-file-pane") as HTMLElement
     fireEvent.click(within(remotePane).getByRole("button", { name: "home" }))
@@ -261,6 +264,7 @@ describe("SftpWorkspaceView", () => {
     const row = await screen.findByRole("row", { name: /payload\.txt/ })
     fireEvent.contextMenu(row)
     fireEvent.click(screen.getByRole("menuitem", { name: "Copy to G11" }))
+    expect(bridge.sftp.listLocal).toHaveBeenCalledOnce()
     await waitFor(() => expect(bridge.sftp.chooseUpload).toHaveBeenCalledWith(session.id, "/", "/home/test/Desktop/payload.txt"))
     await waitFor(() => expect(bridge.sftp.upload).toHaveBeenCalledWith("selection-a"))
     expect(await screen.findByRole("contentinfo", { name: "Transfers" })).toBeInTheDocument()
@@ -656,6 +660,37 @@ describe("SftpWorkspaceView", () => {
     fireEvent.keyDown(window, { key: "Escape" })
     expect(row).toHaveFocus()
     expect(container.querySelectorAll(".sftp-file-pane")).toHaveLength(2)
+  })
+
+  it("dismisses background menus and properties without losing the selection used for rename", async () => {
+    const bridge = createBridge()
+    const file = { name: "before.txt", path: "/before.txt", type: "file" as const }
+    const selectedSession = { ...session, browser: { ...session.browser, entries: [file] } }
+    const onPatch = vi.fn()
+    const page = (active: boolean) => <I18nProvider><SftpWorkspaceView active={active} hosts={[host]} selectedSession={selectedSession} bridge={bridge} onOpen={vi.fn()} onPatch={onPatch} /></I18nProvider>
+    const view = render(page(true))
+    const row = await screen.findByRole("row", { name: /before\.txt/ })
+    fireEvent.contextMenu(row)
+    expect(screen.getByRole("menu")).toBeVisible()
+    view.rerender(page(false))
+    expect(screen.queryByRole("menu")).toBeNull()
+    view.rerender(page(true))
+    fireEvent.contextMenu(row)
+    fireEvent.click(screen.getByRole("menuitem", { name: "Properties" }))
+    expect(screen.getByRole("dialog")).toBeVisible()
+    view.rerender(page(false))
+    view.rerender(page(true))
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(row).toHaveAttribute("aria-selected", "true")
+    expect(bridge.sftp.open).toHaveBeenCalledOnce()
+    const prompt = vi.spyOn(window, "prompt").mockReturnValue("after.txt")
+    try {
+      fireEvent.contextMenu(row)
+      fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }))
+      await waitFor(() => expect(bridge.sftp.rename).toHaveBeenCalledWith(session.id, file.path, "/after.txt"))
+    } finally {
+      prompt.mockRestore()
+    }
   })
 
   it("requires two confirmations before deleting a remote item", async () => {

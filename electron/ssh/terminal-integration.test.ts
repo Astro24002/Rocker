@@ -175,12 +175,14 @@ describe("real SSH terminal integration", () => {
 
   it("detects ignored keepalives and recovers one terminal session", async () => {
     const fixture = await createSshTestServer(); fixtures.push(fixture)
-    const scheduler = new ManualScheduler(); const { terminal, events } = setup(fixture.port, request(fixture.port), scheduler, { intervalMs: 20, countMax: 1 })
-    fixture.setKeepaliveResponse(false)
+    const scheduler = new ManualScheduler(); const { terminal, events } = setup(fixture.port, request(fixture.port), scheduler, { intervalMs: 200, countMax: 1 })
     const opened = await terminal.open(openRequest("00000000-0000-4000-8000-00000000000d", fixture.port))
+    expect(opened.state).toBe("connected")
+    fixture.setKeepaliveResponse(false)
 
     await waitFor(() => events.some((event) => event.event.kind === "state" && event.event.state === "reconnecting"), 3_000)
+    fixture.setKeepaliveResponse(true)
     scheduler.flush()
     await waitFor(() => events.some((event) => event.event.kind === "state" && event.event.notice === "reconnected" && event.event.channelGeneration > opened.channelGeneration), 3_000)
-  })
+  }, 10_000)
 })

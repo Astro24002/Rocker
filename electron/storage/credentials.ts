@@ -60,8 +60,10 @@ export class CredentialVault {
     return this.run(async () => {
       const key = this.key(hostId, kind)
       if (await this.currentMode() === "vault") return this.requireUnlockedVault()[key]
-      this.assertKeychainAvailable()
       const stored = await this.read(key)
+      // An identity file can be used without a saved passphrase or a desktop keyring.
+      if (kind === "passphrase" && stored === undefined) return undefined
+      this.assertKeychainAvailable()
       return stored === undefined ? undefined : this.cipher.decrypt(stored)
     })
   }
@@ -95,6 +97,7 @@ export class CredentialVault {
         await this.writeVault(next)
         return
       }
+      if (await this.read(key) === undefined) return
       this.assertKeychainAvailable()
       if (this.values instanceof Map) {
         this.values.delete(key)

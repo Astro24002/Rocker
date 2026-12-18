@@ -1,14 +1,14 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { build } from "vite"
 
 // Source/JSON compatibility only. This never launches historical installers.
-const references = ["v0.7.2", "v0.8.0", "v0.8.1-rc.4"]
+const references = ["v0.7.2", "v0.8.0", "v0.8.1-rc.4", "v0.8.1-rc.5"]
 const repository = resolve(".")
 const directory = await mkdtemp(join(tmpdir(), "rocker-storage-compatibility-"))
 const results = []
@@ -21,10 +21,12 @@ try {
     execFileSync("tar", ["-xf", "-", "-C", source], { input: archive })
     const hasWorkbench = existsSync(join(source, "electron/workbench/profile-store.ts"))
     const previous = await loadStores(source, `${reference}-previous`, hasWorkbench)
-    const current = await loadStores(repository, `${reference}-current`, hasWorkbench)
+    const current = await loadStores(repository, `${reference}-current`, false)
     const data = join(directory, `${reference}-data`)
     await mkdir(data)
-    await previous.seed(data)
+    await previous.seed(data, reference === "v0.8.1-rc.4")
+    const legacyFile = join(data, "workbenches.json")
+    const legacyProfiles = hasWorkbench ? await readFile(legacyFile) : undefined
     const before = await previous.snapshot(data)
     assert.equal(before.workspace.windows[0].sessions.length, 3)
     assert.deepEqual(await current.snapshot(data), before, `${reference}: current readers must preserve legacy configuration`)
@@ -50,8 +52,10 @@ try {
     assert.deepEqual(await previous.snapshot(backup), before, `${reference}: independent backup remains unchanged`)
     await current.verifyImportRecovery(data, false)
     await current.verifyImportRecovery(data, true)
-    results.push({ reference, commit, verdict: "PASS", stores: 8 + Number(hasWorkbench),
-      workbench: hasWorkbench ? "local/remote/cloud preserved" : "not present in historical version",
+    if (legacyProfiles) assert.deepEqual(await readFile(legacyFile), legacyProfiles, `${reference}: legacy profiles changed`)
+    else assert.equal(existsSync(legacyFile), false)
+    results.push({ reference, commit, verdict: "PASS", stores: 8,
+      workbench: hasWorkbench ? "preserved byte-for-byte" : "not created",
       interruptedImport: "PASS", conflictingImport: "PASS" })
   }
   process.stdout.write(`ROCKER_STORAGE_COMPATIBILITY=${JSON.stringify({
@@ -97,7 +101,7 @@ function stores(directory) {
   }
 }
 
-export async function seed(directory) {
+export async function seed(directory, includeLocal) {
   const s = stores(directory)
   await s.hosts.save({ id: "host-a", name: "G11", host: "fixture.example.test", port: 2222, username: "root", authMethod: "privateKey", identityFile: "/fixture/id_ed25519", favorite: true, notes: "fixture notes", charset: "gb18030", themeColor: "amber" })
   await s.settings.update({ locale: "zh-CN", terminalFont: "Consolas", terminalFontSize: 18, sidebarWidth: 260, globalThemeId: "paper", hostThemeOverrides: { "host-a": "dracula" }, hostSort: "recent", hostFavoritesOnly: true, connectionsTab: "trust", autoReconnect: false, connectionTimeout: 30 })
@@ -116,7 +120,7 @@ export async function seed(directory) {
     ], layout: { kind: "leaf", sessionId: "22222222-2222-4222-8222-222222222222" }
   })
   await s.workspace.flush()
-  ${hasWorkbench ? `for (const source of ["local", "remote", "cloud"]) await s.workbench.save({ id: source, name: source, source, cwd: "/fixture/project", executable: "codex", ...(source === "local" ? {} : { hostId: "host-a" }) })` : ""}
+  ${hasWorkbench ? `for (const source of includeLocal ? ["local", "remote", "cloud"] : ["remote", "cloud"]) await s.workbench.save({ id: source, name: source, source, cwd: "/fixture/project", executable: "codex", ...(source === "local" ? {} : { hostId: "host-a" }) })` : ""}
 }
 
 export async function snapshot(directory) {
@@ -133,8 +137,7 @@ export async function snapshot(directory) {
     credentialDigest: digest(await s.credentials.entries()),
     vaultDigest: digest(await openVault("fixture-vault-password", await s.vault.get())),
     trust: await s.trust.entries(), trustAudit: await s.trust.auditEntries(),
-    history: await s.history.list(), workspace: await s.workspace.load(),
-    workbenches: ${hasWorkbench ? "await s.workbench.list()" : "[]"}
+    history: await s.history.list(), workspace: await s.workspace.load()
   }
 }
 
@@ -151,7 +154,6 @@ export async function rewrite(directory, coldStart) {
     for (const window of (await s.workspace.load()).windows) s.workspace.saveWindow(window)
     await s.workspace.flush()
   }
-  ${hasWorkbench ? 'for (const profile of await s.workbench.list()) if (profile.source !== "local") await s.workbench.save(profile)' : ""}
 }
 
 export async function verifyImportRecovery(directory, conflict) {

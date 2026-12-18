@@ -89,8 +89,8 @@ describe("ssh test server fixture", () => {
       })
     })
 
-    await waitFor(() => fixture.ptyRequests.length === 1)
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await waitFor(() => fixture.pendingShellCount === 1)
+    expect(fixture.ptyRequests).toHaveLength(1)
     expect(settled).toBe(false)
     fixture.releaseNextShell()
     await shell

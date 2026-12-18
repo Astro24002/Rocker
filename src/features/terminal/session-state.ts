@@ -2,7 +2,7 @@ import type { ForwardingProfileView, PortStatus } from "../../../electron/ports/
 import type { TerminalDimensions, TerminalFailureReason, TerminalSessionInfo, TerminalSessionState, TerminalStateEvent } from "../../../electron/ssh/types"
 import { removeSessionFromLayout, type TerminalLayout } from "./layout"
 
-export type SessionKind = "ssh" | "sftp" | "pf" | "codex"
+export type SessionKind = "ssh" | "sftp" | "pf"
 
 /** Explicit application protocol for PF preview. Never inferred from a port number. */
 export type ApplicationProtocol = "http" | "https"
@@ -60,13 +60,7 @@ export interface PortForwardingWorkspaceSession extends WorkspaceSessionBase {
   applicationProtocol?: ApplicationProtocol
 }
 
-export interface CodexWorkspaceSession extends WorkspaceSessionBase {
-  kind: "codex"
-  workbenchProfileId: string
-  running?: boolean
-  waitingApproval?: boolean
-}
-export type WorkspaceSession = SshWorkspaceSession | SftpWorkspaceSession | PortForwardingWorkspaceSession | CodexWorkspaceSession
+export type WorkspaceSession = SshWorkspaceSession | SftpWorkspaceSession | PortForwardingWorkspaceSession
 
 export interface TerminalWorkspaceState {
   sessions: WorkspaceSession[]
@@ -81,7 +75,6 @@ interface OpenSessionBase {
 }
 
 export type OpenSessionInput = OpenSessionBase & (
-  | { kind: "codex"; workbenchProfileId: string }
   | {
       kind?: "ssh"
       dimensions?: TerminalDimensions
@@ -100,7 +93,6 @@ export type OpenSessionInput = OpenSessionBase & (
 )
 
 export type WorkspaceSessionPatch =
-  | { kind: "codex"; state?: TerminalSessionState; running?: boolean; waitingApproval?: boolean }
   | {
       kind: "ssh"
       hasUnreadActivity: boolean
@@ -126,7 +118,7 @@ export function sessionKind(session: Pick<WorkspaceSession, "kind"> | undefined)
 }
 
 export function isSshSession(session: WorkspaceSession | undefined): session is SshWorkspaceSession {
-  return sessionKind(session) === "ssh"
+  return session !== undefined && sessionKind(session) === "ssh"
 }
 
 export function isSftpSession(session: WorkspaceSession | undefined): session is SftpWorkspaceSession {
@@ -156,7 +148,6 @@ export function openSession(
 }
 
 function createSession(input: OpenSessionInput): WorkspaceSession {
-  if (input.kind === "codex") return { id: input.id, hostId: input.hostId, label: input.label, kind: "codex", workbenchProfileId: input.workbenchProfileId, state: "idle" }
   if (input.kind === "sftp") {
     return {
       id: input.id,
@@ -224,11 +215,6 @@ export function patchSession(
   if (!state.sessions.some((session) => session.id === sessionId)) return state
   let changed = false
   const sessions: WorkspaceSession[] = state.sessions.map((session): WorkspaceSession => {
-    if (session.id === sessionId && session.kind === "codex" && patch.kind === "codex") {
-      if (session.state === (patch.state ?? session.state) && session.running === (patch.running ?? session.running) && session.waitingApproval === (patch.waitingApproval ?? session.waitingApproval)) return session
-      changed = true
-      return { ...session, ...patch }
-    }
     if (session.id !== sessionId) return session
     if (patch.kind === "ssh" && isSshSession(session)) {
       if (patch.hasUnreadActivity === true) {

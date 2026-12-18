@@ -25,11 +25,11 @@ it("continues owner cleanup after a timeout without interrupting another window'
     const otherLease = await connections.acquire({ hostId: "host", owner: otherOwner, kind: "terminal" })
     const forward = await forwarding.start(otherLease.connectionId, { localAddress: "127.0.0.1", localPort: 0, remoteAddress: "127.0.0.1", remotePort: 3000 }, otherOwner)
     const result = await releaseResources([
-      { name: "workbench", release: () => stuck },
+      { name: "ports", release: () => stuck },
       { name: "forwarding", release: () => forwarding.releaseOwner(owner) },
       { name: "connections", release: () => connections.releaseOwner(owner) }
     ], () => undefined, { timeoutMs: 30 })
-    expect(result.failures).toEqual([{ name: "workbench", reason: "timeout" }])
+    expect(result.failures).toEqual([{ name: "ports", reason: "timeout" }])
     expect(connections.resourceSnapshot()).toMatchObject({ connections: 1, leases: 2 })
     expect(forwarding.get(forward.id)?.status).toBe("forwarding")
     socket = connect(forward.localPort, "127.0.0.1")

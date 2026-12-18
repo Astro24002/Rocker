@@ -39,12 +39,8 @@ import {
 } from "./windows/workspace-window-manager"
 import { WorkAreaMaximizer } from "./windows/work-area-maximizer"
 import { loadWindowRenderer } from "./windows/renderer-loader"
-import { WorkbenchService } from "./workbench/service"
-import { WorkbenchProfileStore } from "./workbench/profile-store"
-import { createCodexTransport } from "./workbench/transport"
 
 interface ApplicationRuntime {
-  workbench: WorkbenchService
   connections: SshConnectionManager
   sessions: TerminalSessionManager
   forwarding: ForwardingManager
@@ -88,25 +84,6 @@ function createNativeWindow(options: WorkspaceWindowOptions, diagnostics: Diagno
   })
   window.webContents.on("preload-error", () => {
     diagnostics.record({ category: "window", action: "preload-error", reason: "configuration", details: { webContentsId: window.webContents.id } })
-  })
-  let closeApproved = false
-  let closePrompt = false
-  window.on("close", (event) => {
-    const count = runtime?.workbench.activeTaskCount(window.webContents.id) ?? 0
-    if (shutdown || closeApproved || count === 0) return
-    event.preventDefault()
-    if (closePrompt) return
-    closePrompt = true
-    void dialog.showMessageBox(window, {
-      type: "question", title: "Active Codex tasks",
-      message: `${count} Codex task(s) are still running in this window.`,
-      detail: "Keep the window open to continue working, or close it and stop these tasks.",
-      buttons: ["Keep open", "Stop tasks and close"], defaultId: 0, cancelId: 0
-    }).then(result => {
-      if (result.response !== 1 || window.isDestroyed()) return
-      closeApproved = true
-      window.close()
-    }).catch(() => undefined).finally(() => { closePrompt = false })
   })
   windowMaximizer?.track(window)
   const rendererUrl = process.env.ELECTRON_RENDERER_URL
@@ -229,7 +206,6 @@ async function startApplication(): Promise<void> {
     journal: importJournal
   })
   const ports = new PortService(connections)
-  const workbench = new WorkbenchService(new WorkbenchProfileStore(join(resolvedUserDataPath, "workbenches.json"), onStorageDiagnostic), (profile, owner, signal) => createCodexTransport(profile, owner, connections, signal))
   windows = new WorkspaceWindowManager({
     snapshots,
     createWindow: (options) => createNativeWindow(options ?? {}, diagnostics),
@@ -241,11 +217,10 @@ async function startApplication(): Promise<void> {
     preserveLastWindowWorkspace: process.platform !== "darwin",
     workspacePersistenceBlocked: initialWorkspaceResult.status === "blocked",
     onWindowClosed: async (ownerWebContentsId) => {
-      await releaseWebContentsResources({ workbench, ports, sftp, forwarding, sessions, connections }, ownerWebContentsId, diagnostics)
+      await releaseWebContentsResources({ ports, sftp, forwarding, sessions, connections }, ownerWebContentsId, diagnostics)
     },
     onRendererReleased: async (owner) => {
       await releaseResources([
-        { name: "workbench", release: () => workbench.releaseOwner(owner) },
         { name: "ports", release: () => ports.releaseOwner(owner) },
         { name: "sftp", release: () => sftp.releaseOwner(owner) },
         { name: "forwarding", release: () => forwarding.releaseOwner(owner) },
@@ -256,7 +231,6 @@ async function startApplication(): Promise<void> {
     onLifecycle: (event) => recordWindowDiagnostic(diagnostics, event)
   })
   const dependencies: IpcDependencies = {
-    workbench,
     hosts,
     credentials,
     hostKeys,
@@ -318,7 +292,7 @@ async function startApplication(): Promise<void> {
   app.on("activate", () => {
     if (windows.ownerWebContentsIds().length === 0) windows.createNew()
   })
-  runtime = { connections, sessions, forwarding, sftp, snapshots, windows, diagnostics, forwardingProfiles, history, ports, workbench }
+  runtime = { connections, sessions, forwarding, sftp, snapshots, windows, diagnostics, forwardingProfiles, history, ports }
   if (pendingFocus) {
     pendingFocus = false
     windows.focusMostRecentOrCreate()
@@ -399,12 +373,11 @@ async function shutdownApplication(applicationRuntime: ApplicationRuntime): Prom
 }
 
 async function releaseWebContentsResources(
-  resources: Pick<ApplicationRuntime, "workbench" | "ports" | "sftp" | "forwarding" | "sessions" | "connections">,
+  resources: Pick<ApplicationRuntime, "ports" | "sftp" | "forwarding" | "sessions" | "connections">,
   webContentsId: number,
   diagnostics: DiagnosticLogger
 ): Promise<void> {
   await releaseResources([
-    { name: "workbench", release: () => resources.workbench.releaseWebContents(webContentsId) },
     { name: "ports", release: () => resources.ports.releaseWebContents(webContentsId) },
     { name: "sftp", release: () => resources.sftp.releaseWebContents(webContentsId) },
     { name: "forwarding", release: () => resources.forwarding.releaseWebContents(webContentsId) },
@@ -581,14 +554,13 @@ app.on("before-quit", (event) => {
   if (shutdown || !runtime) return
   const currentRuntime = runtime
   const activeTransfers = currentRuntime.sftp.activeTransferCount()
-  const activeCodexTasks = currentRuntime.workbench.activeTaskCount()
-  if (activeTransfers > 0 || activeCodexTasks > 0) {
+  if (activeTransfers > 0) {
     event.preventDefault()
     if (quitPrompt) return
     quitPrompt = dialog.showMessageBox({
       type: "question",
       title: "Active tasks",
-      message: `${activeTransfers} SFTP transfer(s) and ${activeCodexTasks} Codex task(s) are still running.`,
+      message: `${activeTransfers} SFTP transfer(s) are still running.`,
       detail: "Cancel to keep Rocker open, or quit and stop the active tasks.",
       buttons: ["Cancel", "Quit and stop tasks"],
       defaultId: 0,

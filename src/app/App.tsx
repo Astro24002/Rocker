@@ -8,9 +8,6 @@ import { HostList } from "../features/hosts/HostList"
 import { hostForSshTarget, parseSshCommand, upsertHost } from "../features/hosts/host-state"
 import { HistoryView } from "../features/history/HistoryView"
 import { PortsView } from "../features/ports/PortsView"
-import { WorkspacesView } from "../features/workbench/WorkspacesView"
-import { CodexWorkbench } from "../features/workbench/CodexWorkbench"
-import type { WorkbenchProfile } from "../../electron/workbench/types"
 import { SettingsView } from "../features/settings/SettingsView"
 import { TrustView } from "../features/trust/TrustView"
 import { ConnectionsView } from "../features/connections/ConnectionsView"
@@ -42,7 +39,6 @@ import {
 } from "../features/terminal/session-state"
 import { recentSessionIds, recordSessionFocus, removeRecentSession, type RecentSessionState } from "../features/sessions/recent-sessions"
 import { TerminalWorkspace } from "../features/terminal/TerminalWorkspace"
-import { SessionContentView } from "../features/sessions/SessionContentView"
 import { type TerminalController, type TerminalPreferences } from "../features/terminal/terminal-controller"
 import type { TerminalSearchController } from "../features/terminal/terminal-search"
 import { I18nProvider, useI18n } from "../i18n"
@@ -529,18 +525,6 @@ function Workspace() {
     setWorkspace((current) => patchSession(current, sessionId, patch))
   }, [])
 
-  const openWorkbench = (profile: WorkbenchProfile, fresh = false): void => {
-    setWorkspace(current => {
-      const existing = current.sessions.find(s => s.kind === "codex" && s.workbenchProfileId === profile.id)
-      if (existing && !fresh) return activateSession(current, existing.id)
-      const names = new Set(current.sessions.filter(s => s.kind === "codex").map(s => s.label))
-      let label = profile.name, suffix = 1
-      while (names.has(label)) label = `${profile.name} (${suffix++})`
-      return openSession(current, { id: crypto.randomUUID(), hostId: profile.hostId ?? "local-workbench", label, kind: "codex", workbenchProfileId: profile.id })
-    })
-    setActiveNav("workbench")
-  }
-
   useEffect(() => {
     const unsubscribeSession = bridge.events.onSessionEvent(handleSessionEvent)
     return unsubscribeSession
@@ -886,7 +870,9 @@ function Workspace() {
               void bridge.sessions.completeRestore().catch(() => undefined)
               return
             }
-            restoreAdmission.current = { pendingSessionIds: new Set(pendingRestoreEntries.map(([sessionId]) => sessionId)) }
+            const remaining = new Set(pendingRestoreEntries.map(([id]) => id).filter(id => pendingOpens.current.has(id)))
+            if (remaining.size) restoreAdmission.current = { pendingSessionIds: remaining }
+            else void bridge.sessions.completeRestore().catch(() => undefined)
           } catch {
             if (!isActive()) return
             // Individual session opens still retain their ordering if admission is unavailable.
@@ -1067,9 +1053,7 @@ function Workspace() {
     if (!session) return
     setWorkspace((current) => activateSession(current, sessionId))
     setRecentSessionState((current) => recordSessionFocus(current, sessionId))
-    if (session.kind === "codex") {
-      setActiveNav("workbench")
-    } else if (isSftpSession(session)) {
+    if (isSftpSession(session)) {
       setActiveNav("sftp")
     } else if (isPortForwardingSession(session)) {
       setHostForwardingHostId(session.hostId)
@@ -1141,14 +1125,6 @@ function Workspace() {
 
   const closeTerminalSession = async (session: WorkspaceSession): Promise<void> => {
     const kind = sessionKind(session)
-    if (kind === "codex" && bridge.workbench) {
-      const status = await bridge.workbench.read(session.id).catch(() => undefined)
-      if (status?.status === "running" && !window.confirm(locale === "zh-CN" ? "任务正在运行。确定将停止任务并关闭；取消则保留后台运行。" : "A task is running. OK stops it and closes the session. Cancel keeps it running in the background.")) {
-        if (workspaceRef.current.activeSessionId === session.id && activeNavigationRef.current === "workbench") setActiveNav("workspaces")
-        return
-      }
-      await bridge.workbench.close(session.id, true)
-    }
     if (kind === "sftp") {
       const transfers = await bridge.sftp.listTransfers(session.id).catch(() => [])
       const activeTransfers = transfers.filter((transfer) => transfer.status === "queued" || transfer.status === "running")
@@ -1174,25 +1150,15 @@ function Workspace() {
     const currentWorkspace = workspaceRef.current
     const nextWorkspace = closeSession(currentWorkspace, session.id)
     setWorkspace((current) => closeSession(current, session.id))
-    const remaining = nextWorkspace.sessions
-    const anotherPfForHost = remaining.some((candidate) => candidate.hostId === session.hostId && isPortForwardingSession(candidate))
-    const anotherSshForHost = remaining.some((candidate) => candidate.hostId === session.hostId && isSshSession(candidate))
-    const leavingHostForwarding = hostForwardingHostId === session.hostId && !anotherPfForHost && (
-      kind === "pf" || (kind === "ssh" && !anotherSshForHost)
-    )
-    if (leavingHostForwarding) {
+    if (currentWorkspace.activeSessionId !== session.id) return
+    const destination = activeNavigationRef.current
+    if (destination === "host-port-forwarding") {
       setHostForwardingHostId(undefined)
       setActiveNav("port-forwarding")
-    }
-    if (currentWorkspace.activeSessionId === session.id && (activeNavigationRef.current === "sftp" || activeNavigationRef.current === "workbench")) {
-      const nextActive = nextWorkspace.sessions.find((candidate) => candidate.id === nextWorkspace.activeSessionId)
-      if (isPortForwardingSession(nextActive)) setHostForwardingHostId(nextActive.hostId)
-      setActiveNav(nextActive ? (nextActive.kind === "codex" ? "workbench" : isSftpSession(nextActive) ? "sftp" : isPortForwardingSession(nextActive) ? "host-port-forwarding" : "terminal") : kind === "codex" ? "workspaces" : "hosts")
-    }
-    if (currentWorkspace.activeSessionId === session.id && nextWorkspace.sessions.find(s => s.id === nextWorkspace.activeSessionId)?.kind === "codex" && ["terminal", "host-port-forwarding"].includes(activeNavigationRef.current)) setActiveNav("workbench")
-    if (remaining.length === 0 && (activeNavigationRef.current === "terminal" || activeNavigationRef.current === "sftp")) {
-      setHostForwardingHostId(undefined)
-      setActiveNav(leavingHostForwarding ? "port-forwarding" : "hosts")
+    } else if (destination === "terminal" || destination === "sftp") {
+      const next = nextWorkspace.sessions.find(candidate => candidate.id === nextWorkspace.activeSessionId)
+      setHostForwardingHostId(isPortForwardingSession(next) ? next.hostId : undefined)
+      setActiveNav(!next ? "hosts" : isPortForwardingSession(next) ? "host-port-forwarding" : isSftpSession(next) ? "sftp" : "terminal")
     }
   }
 
@@ -1290,7 +1256,7 @@ function Workspace() {
       reconnect: (session) => capabilities.sshAvailable && sessionKind(session) === "ssh" ? bridge.sessions.reconnect(session.id) : undefined,
       rename: renameTerminalSession,
       duplicate: (session) => duplicateSession(session),
-      duplicateWindow: (session) => capabilities.sshAvailable && session.kind !== "codex" ? bridge.sessions.duplicateInNewWindow({
+      duplicateWindow: (session) => capabilities.sshAvailable ? bridge.sessions.duplicateInNewWindow({
         hostId: session.hostId,
         kind: session.kind ?? "ssh",
         label: session.label,
@@ -1324,7 +1290,7 @@ function Workspace() {
     terminal: activeTerminalSurface,
     selection: { hasSelection: activeTerminalSurface?.hasSelection() ?? false },
     clipboard: { canPaste: activeSession?.state === "connected" },
-    activeNavigation: activeNav === "host-port-forwarding" ? "port-forwarding" : activeNav === "workbench" ? "workspaces" : activeNav,
+    activeNavigation: activeNav,
     settingsAvailable: true,
     settingsPersistenceAvailable: settingsMutationsAvailable,
     recentSessions: recentSessionCommands,
@@ -1568,22 +1534,14 @@ function Workspace() {
               />
             </div>
           )}
-          {workspace.sessions.filter((session) => isSftpSession(session) && activeNav !== "sftp").map((session) => (
-            <div
-              className="session-content-host"
-              data-session-id={session.id}
-              data-theme={themeForHost(session.hostId)}
-              hidden={activeNav !== "terminal" || workspace.activeSessionId !== session.id}
-              key={session.id}
-            >
-              <SessionContentView
-                session={session}
-                host={hosts.find((candidate) => candidate.id === session.hostId)}
-                bridge={bridge}
-                onPatch={patchWorkspaceSession}
-              />
+          {workspace.sessions.filter(isSftpSession).map((session) => {
+            const active = activeNav === "sftp" && workspace.activeSessionId === session.id
+            return <div className="session-content-host" data-session-id={session.id} key={session.id}
+              data-theme={themeForHost(session.hostId)} hidden={!active}>
+              <SftpWorkspaceView active={active} hosts={hosts} selectedSession={session} bridge={bridge}
+                onOpen={openSftpSession} onPatch={patchWorkspaceSession} />
             </div>
-          ))}
+          })}
           <div className="workspace-destination" data-destination="hosts" hidden={activeNav !== "hosts" && !(activeNav === "terminal" && workspace.sessions.length === 0)}>
             {hostList}
           </div>
@@ -1594,10 +1552,7 @@ function Workspace() {
               <PortsView mode="host" bridge={bridge} hostId={session.hostId} hostName={host?.name} hosts={hosts} session={session} username={host?.username} bindAddress={settings.bindAddress} onOpenSession={openPfSession} />
             </div>
           })}
-          {workspace.sessions.map(session => session.kind === "codex" ? <div className="session-content-host" key={session.id} hidden={activeNav !== "workbench" || workspace.activeSessionId !== session.id}>
-            <CodexWorkbench session={session} bridge={bridge.workbench} active={activeNav === "workbench" && workspace.activeSessionId === session.id} onNew={openWorkbench} onPatch={patchWorkspaceSession} />
-          </div> : null)}
-          {activeNav === "workspaces" ? <WorkspacesView bridge={bridge.workbench} hosts={hosts} sessions={workspace.sessions} onOpen={openWorkbench} /> : activeNav === "workbench" ? null : activeNav === "settings" ? (
+          {activeNav === "settings" ? (
             <SettingsView locale={locale} settings={settings} hosts={hosts} bridge={hasDataProtectionBridge(bridge) ? bridge : undefined} onConfigurationImported={refreshConfigurationAfterImport} disabled={!settingsMutationsAvailable} terminalAppearanceDisabled={false} persistenceUnavailable={!settingsMutationsAvailable || settingsPersistenceFailed} onLocaleChange={(next) => {
               if (!settingsMutationsAvailable) return
               setLocale(next)
@@ -1629,14 +1584,6 @@ function Workspace() {
                 ? patchSession(next, session.id, { kind: "pf", profileId: undefined, forwardingId: undefined, forwardingStatus: "stopped", state: "disconnected" })
                 : next, current))
             }} />
-          ) : activeNav === "sftp" ? (
-            <SftpWorkspaceView
-              hosts={hosts}
-              selectedSession={isSftpSession(activeSession) ? activeSession : undefined}
-              bridge={bridge}
-              onOpen={openSftpSession}
-              onPatch={patchWorkspaceSession}
-            />
           ) : null}
           </div>
       </main>

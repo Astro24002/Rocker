@@ -171,8 +171,7 @@
 .history-view,
 .trust-view,
 .terminal-workspace,
-.ports-view,
-.session-content-view {
+.ports-view {
   display: flex;
   flex-direction: column;
   width: 100%;
