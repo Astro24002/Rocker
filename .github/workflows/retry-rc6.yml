@@ -1,0 +1,30 @@
+name: Retry RC6 failed checks
+
+on:
+  push:
+    branches: ['release/v0.8.1-rc.6']
+    paths: ['.github/workflows/retry-rc6.yml']
+
+permissions: {}
+
+jobs:
+  rerun:
+    if: github.repository == 'Astro24002/Rocker' && github.event.before == '138f794ad0fb8f340afcfc6717831896e6b92c85'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Retry only the failed jobs of the original RC6 tag build once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          run=repos/Astro24002/Rocker/actions/runs/50257127094
+          gh api "$run" | jq -e '
+            .head_sha == "138f794ad0fb8f340afcfc6717831896e6b92c85" and
+            .head_branch == "v0.8.1-rc.6" and .event == "push" and
+            .path == ".github/workflows/build.yml" and
+            .run_attempt == 1 and .conclusion == "failure"'
+          gh api --method POST "$run/rerun-failed-jobs"
