@@ -9,7 +9,7 @@ permissions: {}
 
 jobs:
   recover:
-    if: github.repository == 'Astro24002/Rocker' && github.event.before == '6b8a60c702179f9e13fa2949f080bd7fb8d380ca'
+    if: github.repository == 'Astro24002/Rocker' && github.event.before == 'f7cd635b070c3439bab77f33bb3209da1a81a520'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency: publish-refs/tags/v0.8.1-rc.6
@@ -51,6 +51,8 @@ jobs:
         run: |
           gh api "repos/$GH_REPO/actions/jobs/155148244335/logs" | node -e '
             const logs = require("node:fs").readFileSync(0,"utf8")
+            const error = logs.match(/(?:^|\s)(?:Error|TypeError|SyntaxError): ([a-zA-Z0-9_./:() -]{3,150})/)
+            if (error) console.log("::notice::Publisher reported " + error[1])
             for (const reason of ["ENOENT", "Source mismatch", "Package digest mismatch", "Release asset allow-list failed", "Release tag moved", "Release missing", "Draft changed", "HTTP 422", "HTTP 403", "Unexpected or conflicting remote asset"]) {
               if (logs.includes("Error: " + reason) || logs.includes("(" + reason + ")")) console.log("::notice::Original job reported " + reason)
             }'
@@ -63,9 +65,10 @@ jobs:
           set -euo pipefail
           fetch_artifact() {
             local archive="$RUNNER_TEMP/$1.zip"
+            mkdir -p "$3"
             gh api "repos/$GH_REPO/actions/artifacts/$1/zip" > "$archive"
             echo "$2  $archive" | sha256sum -c -
-            unzip -q "$archive" -d "$3"
+            unzip -q "$archive" -d "$3" || { echo "::error::Could not extract verified archive $1"; exit 1; }
           }
           fetch_artifact 17227701893 526a2f35e160953b47c38bbaf2be30446c7e46b716e190a6a29af62621c4a48b evidence
           test "$(head -n1 evidence/soak-source.txt)" = "$SOURCE"
