@@ -1,4 +1,4 @@
-name: Retry RC6 failed checks
+name: Recover verified RC6 pre-release
 
 on:
   push:
@@ -8,23 +8,95 @@ on:
 permissions: {}
 
 jobs:
-  rerun:
-    if: github.repository == 'Astro24002/Rocker' && github.event.before == '138f794ad0fb8f340afcfc6717831896e6b92c85'
+  recover:
+    if: github.repository == 'Astro24002/Rocker' && github.event.before == '6b8a60c702179f9e13fa2949f080bd7fb8d380ca'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 15
+    concurrency: publish-refs/tags/v0.8.1-rc.6
     permissions:
-      actions: write
+      actions: read
+      contents: write
+    env:
+      GH_REPO: Astro24002/Rocker
+      SOURCE: 138f794ad0fb8f340afcfc6717831896e6b92c85
+      BUILD_ID: '50257127094'
     steps:
-      - name: Retry only the failed jobs of the original RC6 tag build once
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check original tag build and successful jobs
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          run=repos/Astro24002/Rocker/actions/runs/50257127094
-          gh api "$run" | jq -e '
-            .head_sha == "138f794ad0fb8f340afcfc6717831896e6b92c85" and
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          run="repos/$GH_REPO/actions/runs/$BUILD_ID"
+          gh api "$run" | jq -e --arg source "$SOURCE" '
+            .head_sha == $source and
             .head_branch == "v0.8.1-rc.6" and .event == "push" and
             .path == ".github/workflows/build.yml" and
-            .run_attempt == 1 and .conclusion == "failure"'
-          gh api --method POST "$run/rerun-failed-jobs"
+            .run_attempt == 2 and .conclusion == "failure"'
+          gh api "$run/attempts/1/jobs" | jq -e '
+            [.jobs[] | select(.conclusion == "success") | .name] as $ok |
+            any($ok[]; . == "verify") and any($ok[]; startswith("package (windows-")) and any($ok[]; startswith("package (macos-"))'
+          gh api "$run/attempts/2/jobs" | jq -e 'any(.jobs[]; .id == 155131709399 and .name == "soak" and .conclusion == "success")'
+      - name: Identify the original publication failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GH_REPO/actions/jobs/155148244335/logs" | node -e '
+            const logs = require("node:fs").readFileSync(0,"utf8")
+            for (const reason of ["ENOENT", "Source mismatch", "Package digest mismatch", "Release asset allow-list failed", "Release tag moved", "Release missing", "Draft changed", "HTTP 422", "HTTP 403", "Unexpected or conflicting remote asset"]) {
+              if (logs.includes("Error: " + reason) || logs.includes("(" + reason + ")")) console.log("::notice::Original job reported " + reason)
+            }'
+        continue-on-error: true
+      - name: Retrieve immutable packages, proofs and successful soak evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fetch_artifact() {
+            local archive="$RUNNER_TEMP/$1.zip"
+            gh api "repos/$GH_REPO/actions/artifacts/$1/zip" > "$archive"
+            echo "$2  $archive" | sha256sum -c -
+            unzip -q "$archive" -d "$3"
+          }
+          fetch_artifact 17227701893 526a2f35e160953b47c38bbaf2be30446c7e46b716e190a6a29af62621c4a48b evidence
+          test "$(head -n1 evidence/soak-source.txt)" = "$SOURCE"
+          tail -n1 evidence/soak-source.txt | sha256sum -c -
+          sed -n 's/^.*ROCKER_SOAK_SUMMARY=//p' evidence/soak.log | jq -es '
+            length == 1 and (.[0] | .durationMs == 1800000 and .failures == 0 and .reconnects > 0 and
+            .finalResourcesAtBaseline == true and .finalRssGrowthRatio > 0 and .finalRssGrowthRatio <= 1.25)'
+          sed -n 's/^.*ROCKER_SOAK_SUMMARY=//p' evidence/soak.log | jq -r '"::notice::SSH cycles \(.iterations), reconnects \(.reconnects), RSS ratio \(.finalRssGrowthRatio)"'
+          fetch_artifact 17209340864 fddb571f236a92a26cc7b1ad4266188178ec859102a86269886c25d82baeb751 proofs
+          fetch_artifact 17208717897 cdedbfec940aae3aea1efb7564e517193e92d53432b707371f05ff04c0b4fa5f proofs
+          fetch_artifact 17208124211 7f278c81629a93533edb290de415db6ded81146ca930ee3f0ccc18b1d9d4233c release/Windows
+          fetch_artifact 17209051673 c2bf5ba4105a528c70111a241b9239a4b4677008750e5d8262e2de18002f6117 release/macOS
+      - name: Verify all six installers and publish only the tagged pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs'
+          import { verifyCandidate } from './scripts/release-candidate.mjs'
+          import { publishCandidate } from './scripts/publish-candidate.mjs'
+          const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
+          if (version !== '0.8.1-rc.6') throw Error('Unexpected candidate version')
+          const proofs = ['Windows', 'macOS'].map(os => JSON.parse(readFileSync(`proofs/proof-${os}.json`, 'utf8')))
+          const source = { version, commit: process.env.SOURCE, runId: process.env.BUILD_ID }
+          const candidate = await verifyCandidate('release', proofs, source)
+          if (candidate.size !== 6) throw Error('Expected six assets')
+          try {
+            publishCandidate(candidate, `v${version}`, source.commit)
+          } catch (error) {
+            const summary = error.message.split('\n')[0].replaceAll('%', '%25').slice(0, 180)
+            console.log(`::error::${summary}`)
+            throw error
+          }
+          JS
