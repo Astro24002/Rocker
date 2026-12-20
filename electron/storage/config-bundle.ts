@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { connectionRoute, trustAddress, validateRoutes } from "../ssh/route-plan"
 import { normalizeForwardingProfile } from "./forwarding-profile-store"
 import { normalizeHostProfile, uniqueHostName } from "./host-store"
 import { normalizeSettings } from "./settings-store"
@@ -11,6 +12,9 @@ const templateFormat = "rocker-config" as const
 const bundleFormat = "rocker-config-bundle" as const
 const payloadFormat = "rocker-config-payload" as const
 const currentVersion = 1 as const
+function bundleVersion(hosts: HostProfile[]): 1 | 2 {
+  return hosts.some(host => host.ssh) ? 2 : 1
+}
 const maximumBundleBytes = 12 * 1024 * 1024
 const maximumHosts = 10_000
 const maximumHostKeys = 10_000
@@ -40,7 +44,7 @@ export interface ExportSnapshot {
 
 export interface ConfigTemplate {
   format: typeof templateFormat
-  version: typeof currentVersion
+  version: 1 | 2
   containsSecrets: false
   createdAt: string
   hosts: HostProfile[]
@@ -50,7 +54,7 @@ export interface ConfigTemplate {
 
 export interface EncryptedConfigBundle {
   format: typeof bundleFormat
-  version: typeof currentVersion
+  version: 1 | 2
   encrypted: true
   vault: EncryptedVault
 }
@@ -156,7 +160,7 @@ export interface ConfigurationImportJournalStore {
 }
 
 export interface ConfigurationImportJournal {
-  version: 1
+  version: 1 | 2
   state: "pending" | "committed"
   hosts: ConfigurationImportHostRollback[]
   hostKeys: ConfigurationImportHostKeyRollback[]
@@ -180,7 +184,7 @@ export type ConfigurationImportHostKeyRollback =
 
 interface ConfigPayload {
   format: typeof payloadFormat
-  version: typeof currentVersion
+  version: 1 | 2
   createdAt: string
   hosts: HostProfile[]
   settings: AppSettings
@@ -222,7 +226,7 @@ export function exportTemplate(input: ExportSnapshot): ConfigTemplate {
   const snapshot = normalizeExportSnapshot(input)
   return {
     format: templateFormat,
-    version: currentVersion,
+    version: bundleVersion(snapshot.hosts),
     containsSecrets: false,
     createdAt: snapshot.createdAt,
     hosts: snapshot.hosts,
@@ -235,7 +239,7 @@ export async function exportEncryptedBundle(input: ExportSnapshot, password: str
   const snapshot = normalizeExportSnapshot(input)
   const payload: ConfigPayload = {
     format: payloadFormat,
-    version: currentVersion,
+    version: bundleVersion(snapshot.hosts),
     createdAt: snapshot.createdAt,
     hosts: snapshot.hosts,
     settings: snapshot.settings,
@@ -244,7 +248,7 @@ export async function exportEncryptedBundle(input: ExportSnapshot, password: str
     profiles: snapshot.profiles
   }
   const vault = await createVault(password, { payload: JSON.stringify(payload) })
-  return encode({ format: bundleFormat, version: currentVersion, encrypted: true, vault })
+  return encode({ format: bundleFormat, version: payload.version, encrypted: true, vault })
 }
 
 export function credentialsForHosts(hosts: HostProfile[], values: Record<string, string>): BundleCredential[] {
@@ -259,8 +263,28 @@ export function credentialsForHosts(hosts: HostProfile[], values: Record<string,
 }
 
 export function hostKeysForHosts(hosts: HostProfile[], values: HostKeyRecord[]): HostKeyRecord[] {
-  const endpoints = new Set(hosts.map((host) => hostKeyId(host)))
+  const endpoints = trustEndpoints(hosts)
   return values.filter((value) => endpoints.has(hostKeyId(value)))
+}
+
+// A jump may have a different upstream chain when used in another host's route.
+// Include each prefix, and recompute its trust scope if a copied jump received a new ID.
+function trustEndpoints(hosts: HostProfile[], plans?: HostPlan[]): Map<string, string> {
+  const applied = plans && new Map(plans.map(plan => [plan.imported.id, plan.profile]))
+  const endpoints = new Map<string, string>()
+  for (const target of hosts) {
+    if (applied && !applied.get(target.id)) continue
+    const route = target.ssh?.jumpHostIds?.length ? connectionRoute(hosts, target.id) : [target]
+    const upstream: HostProfile[] = []
+    for (const [index, step] of route.entries()) {
+      const mapped = applied ? applied.get(step.id) : step
+      if (!mapped) throw new Error("Import requires the referenced jump host")
+      const host = trustAddress(step, route.slice(0, index))
+      endpoints.set(hostKeyId({ host, port: step.port }), applied ? trustAddress(mapped, upstream) : host)
+      upstream.push(mapped)
+    }
+  }
+  return endpoints
 }
 
 export async function inspectBundle(input: Uint8Array, password?: string): Promise<ImportPreview> {
@@ -286,7 +310,7 @@ export class ConfigBundleService {
     const decoded = await decodeDocument(document, password)
     const localHosts = await this.target.listHosts()
     const hostPlans = planHosts(decoded.payload.hosts, localHosts, {}, this.nextHostId, false)
-    const hostKeyPlans = await this.planHostKeys(decoded.payload.hostKeys, {}, false)
+    const hostKeyPlans = await this.planHostKeys(decoded.payload.hostKeys, {})
     const localForwardingProfiles = this.target.listForwardingProfiles ? await this.target.listForwardingProfiles() : []
     const forwardingPlans = planForwardingProfiles(decoded.payload.profiles, localForwardingProfiles, hostPlans, {}, this.nextHostId, false)
     return {
@@ -311,7 +335,7 @@ export class ConfigBundleService {
     const localHosts = await this.target.listHosts()
     const hostPlans = planHosts(decoded.payload.hosts, localHosts, resolution.hosts ?? {}, this.nextHostId, true)
     const hostKeyPlans = resolution.importHostKeys === true
-      ? await this.planHostKeys(decoded.payload.hostKeys, resolution.hostKeys ?? {}, true)
+      ? await this.planHostKeys(decoded.payload.hostKeys, resolution.hostKeys ?? {}, trustEndpoints(decoded.payload.hosts, hostPlans))
       : []
     const localForwardingProfiles = this.target.listForwardingProfiles ? await this.target.listForwardingProfiles() : []
     const forwardingPlans = this.target.replaceForwardingProfiles
@@ -430,10 +454,18 @@ export class ConfigBundleService {
   private async planHostKeys(
     imported: HostKeyRecord[],
     resolutions: Record<string, HostKeyConflictResolution>,
-    requireResolution: boolean
+    endpoints?: ReadonlyMap<string, string>
   ): Promise<HostKeyPlan[]> {
     const plans: HostKeyPlan[] = []
-    for (const record of imported) {
+    for (const source of imported) {
+      const id = hostKeyId(source)
+      const host = endpoints ? endpoints.get(id) : source.host
+      const resolution = resolutions[id]
+      if (!host || resolution === "skip" || resolution === "keep-local") {
+        plans.push({ imported: source, action: "skip" })
+        continue
+      }
+      const record = { ...source, host }
       const existing = await this.target.getHostKey(record.host, record.port)
       if (existing === undefined) {
         plans.push({ imported: record, action: "new" })
@@ -443,8 +475,8 @@ export class ConfigBundleService {
         plans.push({ imported: record, action: "matching" })
         continue
       }
-      const resolution = resolutions[hostKeyId(record)]
-      if (requireResolution && resolution === undefined) throw new Error("Import conflict requires resolution")
+      // Approval to replace a previewed key does not authorize replacing a different scope.
+      if (endpoints && (resolution === undefined || host !== source.host)) throw new Error("Import conflict requires resolution")
       plans.push({
         imported: record,
         expectedFingerprint: existing,
@@ -496,7 +528,7 @@ function createConfigurationImportJournal(
     : { expected: importedForwardingProfiles, restore: originalForwardingProfiles }
   if (hosts.length === 0 && hostKeys.length === 0 && !originalSettings && !forwardingProfiles) return undefined
   return {
-    version: 1,
+    version: hosts.some(entry => entry.expected.ssh || (entry.kind === "restore-replaced" && entry.restore.ssh)) ? 2 : 1,
     state: "pending",
     hosts,
     hostKeys,
@@ -544,7 +576,7 @@ async function decodeDocument(document: ConfigTemplate | EncryptedConfigBundle, 
     const values = await openVault(password, document.vault)
     if (typeof values.payload !== "string") throw new Error("invalid payload")
     const payload = normalizePayload(JSON.parse(values.payload))
-    if (!payload) throw new Error("invalid payload")
+    if (!payload || payload.version !== document.version) throw new Error("invalid payload")
     return { encrypted: true, payload }
   } catch {
     throw new Error("Bundle could not be opened")
@@ -563,23 +595,24 @@ function normalizeExportSnapshot(value: ExportSnapshot): Required<ExportSnapshot
 }
 
 function normalizeTemplate(value: unknown): ConfigTemplate | undefined {
-  if (!isRecord(value) || value.format !== templateFormat || value.version !== currentVersion || value.containsSecrets !== false) return undefined
+  if (!isRecord(value) || value.format !== templateFormat || (value.version !== currentVersion && value.version !== 2) || value.containsSecrets !== false) return undefined
   const createdAt = normalizeTimestamp(value.createdAt)
   const hosts = normalizeHosts(value.hosts)
   const settings = normalizeSettings(value.settings)
   const profiles = normalizeForwardingProfiles(value.profiles ?? [], hosts)
   if (!createdAt || !settings) return undefined
-  return { format: templateFormat, version: currentVersion, containsSecrets: false, createdAt, hosts, settings, profiles }
+  if (value.version !== bundleVersion(hosts)) return undefined
+  return { format: templateFormat, version: value.version, containsSecrets: false, createdAt, hosts, settings, profiles }
 }
 
 function normalizeEncryptedBundle(value: unknown): EncryptedConfigBundle | undefined {
-  if (!isRecord(value) || value.format !== bundleFormat || value.version !== currentVersion || value.encrypted !== true) return undefined
+  if (!isRecord(value) || value.format !== bundleFormat || (value.version !== currentVersion && value.version !== 2) || value.encrypted !== true) return undefined
   const vault = validateEncryptedVault(value.vault)
-  return vault ? { format: bundleFormat, version: currentVersion, encrypted: true, vault } : undefined
+  return vault ? { format: bundleFormat, version: value.version, encrypted: true, vault } : undefined
 }
 
 function normalizePayload(value: unknown): ConfigPayload | undefined {
-  if (!isRecord(value) || value.format !== payloadFormat || value.version !== currentVersion) return undefined
+  if (!isRecord(value) || value.format !== payloadFormat || (value.version !== currentVersion && value.version !== 2)) return undefined
   const createdAt = normalizeTimestamp(value.createdAt)
   const hosts = normalizeHosts(value.hosts)
   const settings = normalizeSettings(value.settings)
@@ -592,7 +625,8 @@ function normalizePayload(value: unknown): ConfigPayload | undefined {
   } catch {
     return undefined
   }
-  return { format: payloadFormat, version: currentVersion, createdAt, hosts, settings, hostKeys, credentials, profiles }
+  if (value.version !== bundleVersion(hosts)) return undefined
+  return { format: payloadFormat, version: value.version, createdAt, hosts, settings, hostKeys, credentials, profiles }
 }
 
 function normalizeHosts(value: unknown): HostProfile[] {
@@ -606,6 +640,7 @@ function normalizeHosts(value: unknown): HostProfile[] {
     ids.add(host.id)
     hosts.push(host)
   }
+  validateRoutes(hosts)
   return hosts
 }
 
@@ -629,7 +664,7 @@ function normalizeForwardingProfiles(value: unknown, hosts: HostProfile[]): Forw
 
 function normalizeHostKeys(value: unknown, hosts: HostProfile[]): HostKeyRecord[] {
   if (!Array.isArray(value) || value.length > maximumHostKeys) throw new Error("Configuration Host Keys are invalid")
-  const hostEndpoints = new Set(hosts.map((host) => hostKeyId(host)))
+  const hostEndpoints = trustEndpoints(hosts)
   const keys: HostKeyRecord[] = []
   const ids = new Set<string>()
   for (const item of value) {
@@ -695,7 +730,7 @@ function planHosts(
     reserved.push(planned)
     return planned
   }
-  return imported.map((profile) => {
+  const plans: HostPlan[] = imported.map((profile) => {
     const existing = localById.get(profile.id)
     if (!existing) return { imported: profile, profile: reserve(profile), action: "new" }
     if (sameHost(existing, profile)) return { imported: profile, profile: existing, original: existing, action: "matching" }
@@ -708,6 +743,21 @@ function planHosts(
     }
     return { imported: profile, action: "skip" }
   })
+  if (!requireResolution || !imported.some(host => host.ssh?.jumpHostIds?.length)) return plans
+  const mapping = new Map(plans.map(plan => [plan.imported.id, plan.profile?.id]))
+  for (const plan of plans) {
+    const jumps = plan.profile?.ssh?.jumpHostIds
+    if (!plan.profile?.ssh || !jumps) continue
+    const ids = jumps.map(id => {
+      const mapped = mapping.get(id)
+      if (!mapped) throw new Error("Import requires the referenced jump host")
+      return mapped
+    })
+    if (plan.action === "matching" && ids.some((id, i) => jumps[i] !== id)) throw new Error("Existing route conflicts with imported jump host")
+    plan.profile = { ...plan.profile, ssh: { ...plan.profile.ssh, jumpHostIds: ids } }
+  }
+  const depth = new Map(imported.map(host => [host.id, connectionRoute(imported, host.id).length]))
+  return plans.sort((a, b) => depth.get(a.imported.id)! - depth.get(b.imported.id)!)
 }
 
 function remapCredentials(credentials: BundleCredential[], plans: HostPlan[]): Record<string, string> {

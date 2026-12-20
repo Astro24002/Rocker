@@ -1,18 +1,18 @@
 # Rocker
 
 Rocker is a local-first SSH desktop client for Windows and macOS. It combines
-host management, multiple terminal sessions, and a
-TRAE-style Ports view where remote services are checked only when requested
-and forwarded only after an explicit user action.
+host management, SSH terminals, two-pane SFTP and local port forwarding.
+Each host can have multiple terminals alongside independent file browsing
+and forwarding sessions. Closing the forwarding page leaves active rules running.
 
 The implementation is independent of Tabby source code. Rocker uses Electron,
 React, xterm.js, and `ssh2`.
 
 ## Current development roadmap
 
-The [current product roadmap](docs/product-roadmap.md), updated 2026-11-03,
-assigns **v0.8.x to reliability closure (P0)** and **v0.9.x to SSH compatibility
-and migration (P1)**. It links the requirements, repair designs, acceptance
+The [current product roadmap](docs/product-roadmap.md), updated 2026-12-17,
+prioritizes v0.8.1 reliability, [v0.8.2 internal architecture](docs/superpowers/specs/2026-12-17-rocker-v0.8.2-architecture.md),
+then v0.9.x SSH compatibility and migration. It links the requirements, repair designs, acceptance
 criteria and ordered delivery plan. These are planned completion gates, not
 claims that native installation, external-host testing or the new compatibility
 features have already passed. Historical release summaries below retain their

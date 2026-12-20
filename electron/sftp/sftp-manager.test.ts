@@ -12,6 +12,36 @@ const directories: string[] = []
 afterEach(async () => { await Promise.all(directories.splice(0).map((path) => rm(path, { force: true, recursive: true }))) })
 
 describe("SFTP cancellation ownership", () => {
+  it("expires completed transfers after one minute without closing the workspace", async () => {
+    const manager = new SftpManager({
+      acquire: async request => ({ id: "lease", connectionId: "transport", owner: request.owner, kind: "sftp" }),
+      release: async () => undefined,
+      onEvent: () => () => undefined,
+      getClientForConnection: () => ({
+        sftp: (done: (err: null, value: SFTPWrapper) => void) => {
+          const channel = Object.assign(new EventEmitter(), {
+            stat: (_path: string, cb: (err: Error) => void) => cb(Object.assign(new Error("missing"), { code: 2 })),
+            rename: (_source: string, _dest: string, cb: () => void) => cb(),
+            end: () => channel.emit("close")
+          })
+          done(null, channel as unknown as SFTPWrapper)
+        }
+      }) as unknown as Client
+    })
+    vi.useFakeTimers()
+    try {
+      await manager.open("workspace", "host-a", owner)
+      await manager.move("workspace", "/a", "/b", "file", owner)
+      await vi.advanceTimersByTimeAsync(59999)
+      expect(manager.listTransfers(owner)).toMatchObject([{ status: "completed" }])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(manager.resourceSnapshot()).toMatchObject({ transfers: 0, workspaces: 1 })
+    } finally {
+      await manager.releaseOwner(owner)
+      vi.useRealTimers()
+    }
+  })
+
   it.each(["close", "releaseOwner"] as const)("cancels a stalled directory request on %s without releasing another workspace", async (action) => {
     const other = { webContentsId: 2, rendererGeneration: 1 }
     const channel = Object.assign(new EventEmitter(), {
@@ -325,12 +355,22 @@ async function setup() {
   } = {}
   const channel = Object.assign(new EventEmitter(), {
     end: vi.fn(), destroy: vi.fn(),
+    lstat: (_path: string, done: (error: Error) => void) => done(Object.assign(new Error("missing"), { code: 2 })),
+    open: (_path: string, _flags: string, _mode: number, done: (error: null, handle: Buffer) => void) => done(null, Buffer.from("handle")),
+    close: (_handle: Buffer, done: () => void) => done(),
     fastPut: vi.fn((_local: string, _remote: string, options: { step: (total: number, chunk: number, size: number) => void }, done: (error: Error | null) => void) => {
       harness.progress = options.step
       harness.complete = done
     })
   })
   const client = { sftp: (done: (error: Error | null, channel: SFTPWrapper) => void) => {
+    if (harness.openChannel) {
+      const cleanup = Object.assign(new EventEmitter(), {
+        unlink: (_path: string, complete: () => void) => complete(),
+        destroy: () => cleanup.emit("close")
+      })
+      return done(null, cleanup as unknown as SFTPWrapper)
+    }
     harness.openChannel = () => done(null, channel as unknown as SFTPWrapper)
   } } as unknown as Client
   const connections: SftpConnectionAccess = {

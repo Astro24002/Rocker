@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { failureReasonFor } from "./App"
+import { failureReasonFor } from "./failure-reason"
 
 describe("renderer failure reason mapping", () => {
   it("preserves a typed reason attached by the main process", () => {

@@ -56,6 +56,28 @@ describe("registerIpcHandlers", () => {
     electron.app.getPath.mockReturnValue("/tmp")
   })
 
+  it("registers each request once and never removes events or handlers from a later registration", () => {
+    const events = new Set<string>([ipcChannels.authPrompt, ipcChannels.sessionEvent, ipcChannels.sessionLaunch, ipcChannels.sftpEvent, ipcChannels.portsEvent])
+    const requests = Object.values(ipcChannels).filter(channel => !events.has(channel)).sort()
+    const dispose = registerIpcHandlers(createHarness().dependencies)
+    expect(electron.ipcMain.handle.mock.calls.map(([channel]) => channel).sort()).toEqual(requests)
+    dispose()
+    expect(electron.ipcMain.removeHandler.mock.calls.map(([channel]) => channel).sort()).toEqual(requests)
+    const disposeAgain = registerIpcHandlers(createHarness().dependencies)
+    dispose()
+    expect([...electron.handlers.keys()].sort()).toEqual(requests)
+    disposeAgain()
+    expect(electron.handlers.size).toBe(0)
+  })
+
+  it("rolls back only installed handlers if domain registration fails", () => {
+    electron.ipcMain.handle.mockImplementationOnce((channel, handler) => { electron.handlers.set(channel, handler) })
+      .mockImplementationOnce(() => { throw new Error("channel already registered") })
+    expect(() => registerIpcHandlers(createHarness().dependencies)).toThrow("channel already registered")
+    expect(electron.handlers.size).toBe(0)
+    expect(electron.ipcMain.removeHandler).toHaveBeenCalledTimes(1)
+  })
+
   it("routes output only to the session owner", () => {
     const harness = createHarness()
     registerIpcHandlers(harness.dependencies)
@@ -521,8 +543,19 @@ describe("registerIpcHandlers", () => {
     await vi.waitFor(() => expect(harness.forwarding.startProfile).toHaveBeenCalledOnce())
     await expect(invokeFrom(21, ipcChannels.portsRemoveProfile, profile.id)).resolves.toBeUndefined()
     expect(await start).toMatchObject({ message: "cancelled" })
-    expect(harness.forwarding.stopProfile).toHaveBeenCalledWith(profile.id)
+    expect(harness.forwarding.stopProfile).toHaveBeenCalledWith(profile.id, owner21)
     expect(harness.forwardingProfiles.remove).toHaveBeenCalledWith(profile.id)
+  })
+
+  it("preserves the saved profile when its listener belongs to another window", async () => {
+    const harness = createHarness()
+    const profile = testForwardingProfile()
+    harness.forwardingProfiles.get.mockResolvedValue(profile)
+    harness.forwarding.stopProfile.mockRejectedValue(new Error("Port forwarding is owned by another window"))
+    registerIpcHandlers(harness.dependencies)
+    await expect(invokeFrom(22, ipcChannels.portsRemoveProfile, profile.id)).rejects.toThrow("another window")
+    expect(harness.forwarding.stopProfile).toHaveBeenCalledWith(profile.id, owner22)
+    expect(harness.forwardingProfiles.remove).not.toHaveBeenCalled()
   })
 
   it("does not start a profile removed while its start waits for the mutation queue", async () => {
@@ -1016,7 +1049,76 @@ describe("registerIpcHandlers", () => {
     expect(harness.hosts.duplicate).toHaveBeenCalledWith("host-a")
   })
 
-  it("returns a selected SSH private-key path without reading key contents", async () => {
+  it.each(["confirm", "cancel", "changed", "concurrent", "blocked", "stale"] as const)("previews SSH config before writes: %s", async mode => {
+    const directory = await mkdtemp(join(tmpdir(), "rocker-ssh-preview-"))
+    try {
+      const input = join(directory, "config")
+      await writeFile(input, "Host box\nUser dev\nIdentityFile ~/.ssh/secret" + (mode === "blocked" ? "\nProxyJump box" : ""))
+      const harness = createHarness()
+      const hosts = new HostStore(join(directory, "hosts.json"))
+      harness.dependencies.hosts = hosts
+      harness.settings.get.mockResolvedValue(settingsSnapshot())
+      electron.BrowserWindow.fromWebContents.mockReturnValue(harness.owner)
+      electron.dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [input] })
+      electron.dialog.showMessageBox.mockResolvedValue({ response: 0 }).mockImplementationOnce(async () => {
+        if (mode === "changed") await writeFile(input, "Host changed")
+        if (mode === "concurrent") await hosts.importOpenSSHConfig("Host other")
+        if (mode === "stale") harness.windows.currentOwnerForWebContents.mockReturnValue(owner21Generation2)
+        return { response: mode === "cancel" ? 0 : 1 }
+      })
+      registerIpcHandlers(harness.dependencies)
+      const result = invokeFrom(21, ipcChannels.hostsImport)
+      if (mode === "stale") await expect(result).rejects.toThrow("replaced")
+      else await result
+      expect((await hosts.list()).map(host => host.name)).toEqual(mode === "confirm" ? ["box"] : mode === "concurrent" ? ["other"] : [])
+      const options = electron.dialog.showMessageBox.mock.calls[0][1]
+      expect(options.detail).not.toContain("secret")
+      expect(options.detail).toContain(mode === "blocked" ? "line 4" : "dev@box:22")
+      if (mode === "confirm") {
+        await invokeFrom(21, ipcChannels.hostsImport)
+        expect(await hosts.list()).toHaveLength(1)
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it.for([false, true])("reviews required jumps for selected hosts and rechecks every included file (changed=%s)", async (changed, { onTestFinished }) => {
+    const directory = await mkdtemp(join(tmpdir(), "rocker-ssh-selection-"))
+    onTestFinished(() => rm(directory, { recursive: true, force: true }))
+    const input = join(directory, "config")
+    const included = join(directory, "fragment")
+    const text = "Host jump\nHost app\nProxyJump jump\nHost skip"
+    await writeFile(input, 'Include "' + included + '"')
+    await writeFile(included, text)
+    const harness = createHarness()
+    const hosts = new HostStore(join(directory, "hosts.json"))
+    harness.dependencies.hosts = hosts
+    harness.settings.get.mockResolvedValue(settingsSnapshot())
+    electron.BrowserWindow.fromWebContents.mockReturnValue(harness.owner)
+    electron.dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [input] })
+    for (const response of [2, 2, 1, 2]) electron.dialog.showMessageBox.mockResolvedValueOnce({ response })
+    electron.dialog.showMessageBox.mockImplementationOnce(async () => {
+      if (changed) await writeFile(included, text + "\n# edit")
+      return { response: 1 }
+    })
+    registerIpcHandlers(harness.dependencies)
+    await invokeFrom(21, ipcChannels.hostsImport)
+    const detail = electron.dialog.showMessageBox.mock.calls[4][1].detail
+    expect(detail).toContain("via jump")
+    expect(detail).not.toContain("skip")
+    const profiles = await hosts.list()
+    expect(profiles.map(profile => profile.name)).toEqual(changed ? [] : ["jump", "app"])
+    if (!changed) expect(profiles[1].ssh?.jumpHostIds).toEqual([profiles[0].id])
+  })
+
+  it.for(["directory", "missing", "file"])("starts the private-key picker in .ssh only when it is a directory (%s)", async (kind, { onTestFinished }) => {
+    const home = await mkdtemp(join(tmpdir(), "rocker-picker-"))
+    onTestFinished(() => rm(home, { recursive: true, force: true }))
+    const sshDirectory = join(home, ".ssh")
+    if (kind === "directory") await mkdir(sshDirectory)
+    if (kind === "file") await writeFile(sshDirectory, "")
+    electron.app.getPath.mockReturnValue(home)
     const harness = createHarness()
     electron.BrowserWindow.fromWebContents.mockReturnValue(harness.owner)
     electron.dialog.showOpenDialog
@@ -1025,8 +1127,10 @@ describe("registerIpcHandlers", () => {
     registerIpcHandlers(harness.dependencies)
 
     await expect(invokeFrom(21, ipcChannels.hostsChooseIdentityFile)).resolves.toBe("/home/rock/.ssh/id_ed25519")
+    expect(electron.app.getPath).toHaveBeenCalledWith("home")
     expect(electron.dialog.showOpenDialog).toHaveBeenNthCalledWith(1, harness.owner, {
       title: "Choose SSH private key",
+      defaultPath: kind === "directory" ? sshDirectory : home,
       properties: ["openFile"]
     })
     await expect(invokeFrom(21, ipcChannels.hostsChooseIdentityFile)).resolves.toBeUndefined()
@@ -1386,7 +1490,7 @@ function createHarness() {
   const mutations = { run: vi.fn(async <T>(operation: () => Promise<T> | T) => operation()) }
   const configuration = { preview: vi.fn(), import: vi.fn() }
   const createConfigurationExportSnapshot = vi.fn()
-  const hosts = { list: vi.fn(), save: vi.fn(), saveRedacted: vi.fn(), duplicate: vi.fn(), setFavorite: vi.fn(), remove: vi.fn(), importOpenSSHConfig: vi.fn(), loadWithStatus: vi.fn() }
+  const hosts = { list: vi.fn().mockResolvedValue([]), save: vi.fn(), saveRedacted: vi.fn(), duplicate: vi.fn(), setFavorite: vi.fn(), remove: vi.fn(), importOpenSSHConfig: vi.fn(), loadWithStatus: vi.fn() }
   const forwardingProfiles = {
     list: vi.fn(async (_hostId?: string) => [] as ForwardingProfile[]),
     get: vi.fn(async (_id: string) => undefined as ForwardingProfile | undefined),

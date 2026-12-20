@@ -75,30 +75,16 @@ describe("Sidebar session actions", () => {
     expect(screen.getByRole("menuitem", { name: "Close" })).toBeInTheDocument()
   })
 
-  it("keeps a Host-level PF session on its Host forwarding detail route", () => {
+  it.each(["host-port-forwarding", "port-forwarding"] as const)("selects the PF feature alone for %s", activeNav => {
     const onNavigate = vi.fn()
-    const onSessionActivate = vi.fn()
-    const pfSession = { id: "pf-1", hostId: "host-1", label: "G11", state: "disconnected" as const, kind: "pf" as const, forwardingStatus: "stopped" as const }
-    render(<I18nProvider><Sidebar width={220} activeNav="host-port-forwarding" sessions={[pfSession]} activeSessionId={pfSession.id} onNavigate={onNavigate} onSessionActivate={onSessionActivate} /></I18nProvider>)
-
-    const sessionButton = screen.getByRole("button", { name: "PF G11" })
-    expect(sessionButton).toHaveAttribute("aria-current", "page")
-    expect(screen.getByRole("button", { name: "Port Forwarding" })).not.toHaveAttribute("aria-current")
-    fireEvent.click(sessionButton)
-
-    expect(onSessionActivate).toHaveBeenCalledWith(pfSession.id)
-    expect(onNavigate).not.toHaveBeenCalled()
-  })
-
-  it("does not override the Host forwarding route for a rule-backed PF session", () => {
-    const onNavigate = vi.fn()
-    const onSessionActivate = vi.fn()
-    const pfSession = { id: "pf-rule", hostId: "host-1", label: "G11", state: "connected" as const, kind: "pf" as const, profileId: "profile-1", forwardingStatus: "forwarding" as const }
-    render(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[pfSession]} onNavigate={onNavigate} onSessionActivate={onSessionActivate} /></I18nProvider>)
-
-    fireEvent.click(screen.getByRole("button", { name: "PF G11" }))
-    expect(onSessionActivate).toHaveBeenCalledWith(pfSession.id)
-    expect(onNavigate).not.toHaveBeenCalled()
+    render(<I18nProvider><Sidebar width={220} activeNav={activeNav} forwardingCount={5} sessions={[session]}
+      activeSessionId={session.id} onNavigate={onNavigate} /></I18nProvider>)
+    const feature = screen.getByRole("button", { name: "Port Forwarding" })
+    expect(feature).toHaveAttribute("aria-current", "page")
+    expect(feature).toHaveAttribute("aria-description", "5 Forwarding")
+    expect(screen.getByRole("button", { name: "SSH G11" })).not.toHaveAttribute("aria-current")
+    fireEvent.click(feature)
+    expect(onNavigate).toHaveBeenCalledWith("port-forwarding")
   })
 
   it("dispatches the shared Close command from the row close button without activating the session", () => {
@@ -121,7 +107,7 @@ describe("Sidebar session actions", () => {
     const { container } = render(<I18nProvider><Sidebar width={58} activeNav="terminal" sessions={[session]} activeSessionId={session.id} onNavigate={vi.fn()} onSessionCommand={onSessionCommand} /></I18nProvider>)
 
     const row = screen.getByRole("button", { name: "SSH G11" })
-    expect(container.querySelector(".session-type-icon")).toHaveTextContent("SSH")
+    expect(container.querySelector(".session-type-icon svg")).toHaveAttribute("width", "14")
     expect(screen.queryByRole("button", { name: "Close G11" })).not.toBeInTheDocument()
     fireEvent.contextMenu(row)
     fireEvent.click(screen.getByRole("menuitem", { name: "Close" }))
@@ -311,23 +297,21 @@ describe("Sidebar session actions", () => {
 
     expect(screen.getByRole("button", { name: "SSH G11" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "SFTP G11 files" })).toHaveAttribute("data-active", "true")
-    expect(screen.getByRole("button", { name: "PF G11 forward" })).toBeInTheDocument()
-    for (const [type, label] of [["SSH", "G11"], ["SFTP", "G11 files"], ["PF", "G11 forward"]]) {
+    expect(screen.queryByRole("button", { name: "PF G11 forward" })).toBeNull()
+    for (const [type, label] of [["SSH", "G11"], ["SFTP", "G11 files"]]) {
       const icon = screen.getByRole("button", { name: `${type} ${label}` }).querySelector(".session-type-icon")
       expect(icon).toHaveAttribute("title", type)
-      expect(icon).toHaveAttribute("data-label-length", String(type.length))
-      expect(icon).toHaveTextContent(type)
-      expect(icon?.querySelector("svg")).toBeNull()
+      expect(icon?.querySelector("svg")).toHaveAttribute("width", "14")
     }
     expect(screen.queryByText("10.0.0.11")).not.toBeInTheDocument()
     expect(screen.queryByText("connected")).not.toBeInTheDocument()
   })
 
-  it("shows activity dots for unread SSH output and real running PF or SFTP work", () => {
+  it("distinguishes unread SSH output from SFTP transfers without PF badges", () => {
     const sessions: WorkspaceSession[] = [
       { ...session, id: "ssh-unread", label: "SSH unread", hasUnreadActivity: true },
       { ...session, id: "ssh-connected", label: "SSH connected" },
-      { id: "sftp-running", hostId: "host-1", label: "SFTP running", state: "connected", kind: "sftp", activeTransferCount: 1, browser: { path: "/", entries: [], loading: false } },
+      { id: "sftp-running", hostId: "host-1", label: "SFTP running", state: "connected", kind: "sftp", activeTransferCount: 1, transferBadge: { kind: "upload", percent: 42 }, browser: { path: "/", entries: [], loading: false } },
       { id: "pf-running", hostId: "host-1", label: "PF running", state: "connected", kind: "pf", profileId: "profile-1", forwardingStatus: "forwarding" },
       { id: "pf-stopped", hostId: "host-1", label: "PF stopped", state: "disconnected", kind: "pf", profileId: "profile-2", forwardingStatus: "stopped" }
     ]
@@ -337,15 +321,13 @@ describe("Sidebar session actions", () => {
     expect(screen.getByRole("button", { name: "SSH SSH unread" }).querySelector(".session-activity-dot")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "SSH SSH connected" })).not.toHaveAttribute("aria-description")
     expect(screen.getByRole("button", { name: "SSH SSH connected" }).querySelector(".session-activity-dot")).toBeNull()
-    expect(screen.getByRole("button", { name: "SFTP SFTP running" })).toHaveAttribute("aria-description", "Running")
-    expect(screen.getByRole("button", { name: "SFTP SFTP running" }).querySelector(".session-activity-dot")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "PF PF running" }).querySelector(".session-activity-dot")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "PF PF stopped" }).querySelector(".session-activity-dot")).toBeNull()
+    expect(screen.getByRole("button", { name: "SFTP SFTP running" })).toHaveAttribute("aria-description", "SFTP: Uploading 42%")
+    expect(screen.getByRole("button", { name: "SFTP SFTP running" }).querySelector(".session-transfer-ring")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^PF / })).toBeNull()
   })
 
   it.each([
     ["sftp", "SFTP G11", { id: "sftp-1", hostId: "host-1", label: "G11", state: "connected" as const, kind: "sftp" as const, browser: { path: "/", entries: [], loading: false } }],
-    ["pf", "PF G11", { id: "pf-1", hostId: "host-1", label: "G11", state: "disconnected" as const, kind: "pf" as const, profileId: "profile-1", forwardingStatus: "stopped" as const }]
   ] satisfies Array<[string, string, WorkspaceSession]>)("shows only cross-window duplication, rename, and close for %s sessions", (_kind, accessibleName, typedSession) => {
     const onSessionCommand = vi.fn()
     render(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[typedSession]} onNavigate={vi.fn()} onSessionCommand={onSessionCommand} /></I18nProvider>)

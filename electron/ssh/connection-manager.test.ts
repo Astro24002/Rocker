@@ -970,6 +970,44 @@ describe("SshConnectionManager", () => {
     expect(events.at(-1)).toMatchObject({ kind: "failed", reason: "cancelled" })
   })
 
+  it("cancels a retry handshake without cancelling a first handshake or accepting late ready", async () => {
+    const { manager, clients, request, scheduler, events, releaseReady } = createConnectionHarness({ deferReady: true })
+    const first = manager.acquire({ ...request, owner: owner11, kind: "terminal" })
+    await waitFor(() => clients.length === 1)
+    clients[0].emitter.emit("ready")
+    const lease = await first
+    clients[0].emitter.emit("close")
+    await scheduler.runNext()
+    const sibling = manager.acquire({ ...request, owner: owner11, kind: "sftp", forceNewConnection: true })
+    await waitFor(() => clients.length === 3)
+    manager.updateRetryPolicy({ autoReconnect: false, reconnectMode: "limited" })
+    releaseReady()
+    const live = await sibling
+    expect(clients[1].end).toHaveBeenCalledOnce()
+    expect(clients[2].end).not.toHaveBeenCalled()
+    expect(events.filter(event => event.connectionId === lease.connectionId).map(event => event.kind))
+      .toEqual(["ready", "lost", "retrying", "failed"])
+    expect(manager.resourceSnapshot()).toMatchObject({ connections: 1, leases: 1, retryTimers: 0 })
+    await manager.release(live.id)
+  })
+
+  it("resolves the remaining lease kind on retry when the terminal is gone", async () => {
+    const kinds: string[] = []
+    const { manager, clients, request, scheduler } = createConnectionHarness({
+      resolve: async request => {
+        kinds.push(request.kind)
+        return { host: "localhost", port: 22, username: "rock", authMethod: "agent", readyTimeoutMs: 1000, securityContextKey: "a" }
+      }
+    })
+    const first = await manager.acquire({ ...request, owner: owner11, kind: "terminal" })
+    const forward = manager.retain(first.connectionId, owner11, "forward")
+    await manager.release(first.id)
+    clients[0].emitter.emit("close")
+    await scheduler.runNext()
+    expect(kinds).toEqual(["terminal", "forward"])
+    await manager.release(forward.id)
+  })
+
   it("ignores stale transport callbacks after a retry succeeds", async () => {
     const { clients, events, manager, request, scheduler } = createConnectionHarness({})
     await manager.acquire({ ...request, owner: owner11, kind: "terminal" })

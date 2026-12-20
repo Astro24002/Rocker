@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
@@ -21,6 +21,56 @@ describe("host profile platform metadata", () => {
     favorite: false,
     notes: ""
   }
+
+  it("keeps versioned routes across restart and never falls back to a direct backup for a future version", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "rocker-host-routes-"))
+    temporaryPaths.push(directory)
+    const path = join(directory, "hosts.json")
+    const store = new HostStore(path)
+    await store.save(profile)
+    const routed = { ...profile, name: "leaf", id: "leaf", ssh: { version: 1 as const, jumpHostIds: [profile.id] } }
+    await store.save(routed)
+    expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ version: 2 })
+    expect((await new HostStore(path).list())[1].ssh).toEqual(routed.ssh)
+    await expect(store.remove(profile.id)).rejects.toThrow("jump host")
+    await expect(store.save({ ...profile, ssh: { version: 1, jumpHostIds: ["leaf"] } })).rejects.toThrow()
+    const future = JSON.stringify({ version: 3, profiles: [routed] })
+    await writeFile(path, future)
+    await expect(store.list()).rejects.toThrow()
+    expect(await readFile(path, "utf8")).toBe(future)
+  })
+
+  it("recovers a truncated primary without reverting the newly required jump to a direct connection", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "rocker-route-recovery-"))
+    temporaryPaths.push(directory)
+    const path = join(directory, "hosts.json")
+    const store = new HostStore(path)
+    await store.save({ ...profile, id: "jump", name: "jump", host: "jump.example" })
+    await store.save(profile)
+    const ssh = { version: 1 as const, jumpHostIds: ["jump"] }
+    await store.save({ ...profile, ssh })
+    await writeFile(path, '{"version":2,"profiles":[')
+    const fresh = new HostStore(path)
+    expect(await fresh.loadWithStatus()).toMatchObject({ status: "recovered", value: [{ id: "jump" }, { id: profile.id, ssh }] })
+    expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ version: 2 })
+  })
+
+  it.each(["missing", "cycle", "no profiles", "unversioned route"])("blocks %s without restoring an old direct route", async scenario => {
+    const directory = await mkdtemp(join(tmpdir(), "rocker-invalid-route-"))
+    temporaryPaths.push(directory)
+    const path = join(directory, "hosts.json")
+    const profiles = [{ ...profile, ssh: { version: 1, jumpHostIds: [scenario === "cycle" ? profile.id : "missing"] } }]
+    const raw = JSON.stringify(scenario === "unversioned route" ? { hosts: profiles } :
+      { version: 2, profiles: scenario === "no profiles" ? undefined : profiles })
+    const backup = JSON.stringify({ hosts: [profile] })
+    await writeFile(path, raw)
+    await writeFile(`${path}.bak`, backup)
+    const store = new HostStore(path)
+    expect(await store.loadWithStatus()).toMatchObject({ status: "blocked" })
+    await expect(store.save(profile)).rejects.toThrow()
+    expect(await readFile(path, "utf8")).toBe(raw)
+    expect(await readFile(`${path}.bak`, "utf8")).toBe(backup)
+  })
 
   it("keeps known platform values and ignores unknown values for compatibility", () => {
     expect(normalizeHostProfile({ ...profile, platform: "ubuntu" })).toMatchObject({ platform: "ubuntu" })
@@ -168,7 +218,7 @@ describe("host profile mutations", () => {
       host: "g11.example.test",
       port: 22,
       username: "root",
-      authMethod: "agent",
+      authMethod: "password",
       platform: "ubuntu",
       charset: "gb18030",
       themeColor: "amber",
@@ -182,6 +232,20 @@ describe("host profile mutations", () => {
     expect(duplicate).not.toHaveProperty("tags")
     expect(duplicate.publicKeyEnabled).toBe(false)
     expect(secondDuplicate.name).toBe("G11 copy (2)")
+  })
+
+  it("keeps interactive settings without copying the agent source", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "rocker-duplicate-agent-"))
+    temporaryPaths.push(directory)
+    const store = new HostStore(join(directory, "rocker.json"))
+    await store.save({
+      id: "host-a", name: "G11", host: "g11.example.test", port: 22, username: "root", favorite: false, notes: "",
+      authMethod: "agent", ssh: { version: 1, agent: "openssh", interactive: "after-primary" }
+    })
+    const copy = await store.duplicate("host-a")
+    expect(copy.authMethod).toBe("password")
+    expect(copy.ssh).toEqual({ version: 1, interactive: "after-primary" })
+    expect((await store.list()).find(host => host.id === "host-a")?.ssh?.agent).toBe("openssh")
   })
 
   it("enforces trimmed case-insensitive unique names while allowing the same Host to be edited", async () => {

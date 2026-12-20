@@ -390,6 +390,7 @@ describe("ForwardingManager", () => {
     const third = forwards.createProfileRuntime(profile, connectionId, owner)
     await expect(forwards.startProfile(profile, otherOwner)).rejects.toThrow("owned by another window")
     await expect(forwards.createProfileRuntime(profile, connectionId, otherOwner)).rejects.toThrow("owned by another window")
+    await expect(forwards.stopProfile(profile.id, otherOwner)).rejects.toThrow("owned by another window")
     expect(connections.acquire).toHaveBeenCalledOnce()
     const lease: ConnectionLease = { id: "profile-pending", connectionId, owner, kind: "forward" }
     connections.addLease(lease)
@@ -398,7 +399,9 @@ describe("ForwardingManager", () => {
     expect(duplicate.id).toBe(started.id)
     expect(retained.id).toBe(started.id)
     expect(listeners.created).toHaveLength(1)
-    await forwards.stop(started.id)
+    await expect(forwards.stopProfile(profile.id, otherOwner)).rejects.toThrow("owned by another window")
+    expect(forwards.get(started.id)?.status).toBe("forwarding")
+    await forwards.stopProfile(profile.id, owner)
   })
 
   it("stops a restarting profile before a delayed lease can activate it", async () => {

@@ -1,5 +1,8 @@
-import { randomUUID } from "node:crypto"
-import { lstat as lstatLocal, mkdir as mkdirLocal, readdir as readdirLocal, stat as statLocal } from "node:fs/promises"
+import { createHash, randomUUID } from "node:crypto"
+import { lstat as lstatLocal, mkdir as mkdirLocal, readdir as readdirLocal } from "node:fs/promises"
+import { commitDownload, commitUpload, localVersion, remoteVersion, verifyCommittedFile, type FileVersion } from "./file-commit"
+import { TransferQueue } from "./transfer-queue"
+import { verifyCopy } from "./integrity"
 import { basename, dirname as dirnameLocal, join as joinLocal, posix } from "node:path"
 import type { Client, FileEntryWithStats, SFTPWrapper } from "ssh2"
 import { SftpCleanupError, sftpOperation, trackSftpClosure } from "./sftp-operation"
@@ -45,6 +48,7 @@ interface SftpWorkspaceRecord {
 }
 
 interface SftpSelectionRecord {
+  confirmedTarget?: FileVersion
   selectionId: string
   workspaceId: string
   owner: RuntimeOwner
@@ -57,6 +61,11 @@ interface SftpSelectionRecord {
 }
 
 interface SftpTransferRecord {
+  confirmedTarget?: FileVersion
+  expiry?: ReturnType<typeof setTimeout>
+  releasing?: boolean
+  overwrite: boolean
+  directoryProgress?: { source: string; committed: Map<string, FileVersion> }
   task: SftpTransferTask
   owner: RuntimeOwner
   localPath?: string
@@ -67,6 +76,7 @@ interface SftpTransferRecord {
 }
 
 interface TransferManifestFile {
+  modified: number
   pathSegments: string[]
   size: number
   sourcePath: string
@@ -82,6 +92,7 @@ const MAX_REMOTE_PATH_BYTES = 4_096
 const MAX_LOCAL_PATH_BYTES = 4_096
 
 export class SftpManager {
+  private readonly transferQueue = new TransferQueue(3)
   private readonly workspaces = new Map<string, SftpWorkspaceRecord>()
   private readonly opening = new Map<string, { hostId: string; owner: RuntimeOwner; controller: AbortController; promise: Promise<SftpWorkspaceInfo> }>()
   private readonly closing = new Set<string>()
@@ -320,30 +331,43 @@ export class SftpManager {
     return { selectionId, workspaceId, name, entryType, remotePath: normalizedRemotePath }
   }
 
-  public async upload(selectionId: string, overwrite: boolean, owner: RuntimeOwner): Promise<SftpTransferStartResult> {
+  public async upload(selectionId: string, overwrite: boolean | "copy" | "skip", owner: RuntimeOwner, verify = false): Promise<SftpTransferStartResult> {
     const selection = this.requireSelection(selectionId, owner, "upload")
+    if (overwrite === "skip") { this.selections.delete(selectionId); return { kind: "skipped" } }
     const workspace = this.requireWorkspace(selection.workspaceId, owner)
-    const destinationExists = !overwrite && await this.remotePathExists(workspace, selection.remotePath)
+    if (overwrite === "copy") {
+      selection.name = await copyName(selection.name, selection.entryType, name => this.remotePathExists(workspace, posix.join(posix.dirname(selection.remotePath), name)))
+      selection.remotePath = posix.join(posix.dirname(selection.remotePath), selection.name)
+    }
+    const destination = !overwrite && await this.withSftp(workspace, sftp => remoteVersion(sftp, selection.remotePath, workspace.controller.signal))
     this.assertWorkspaceCurrent(workspace)
     this.assertSelectionCurrent(selection)
-    if (destinationExists) {
+    if (destination) {
+      if (selection.entryType === "file") selection.confirmedTarget = destination
       return { kind: "overwrite-required", selectionId, path: selection.remotePath }
     }
     this.selections.delete(selectionId)
-    return this.enqueueTransfer(selection, workspace.info.hostId, owner)
+    return this.enqueueTransfer(selection, workspace.info.hostId, owner, overwrite === true, verify)
   }
 
-  public async download(selectionId: string, overwrite: boolean, owner: RuntimeOwner): Promise<SftpTransferStartResult> {
+  public async download(selectionId: string, overwrite: boolean | "copy" | "skip", owner: RuntimeOwner, verify = false): Promise<SftpTransferStartResult> {
     const selection = this.requireSelection(selectionId, owner, "download")
+    if (overwrite === "skip") { this.selections.delete(selectionId); return { kind: "skipped" } }
     const workspace = this.requireWorkspace(selection.workspaceId, owner)
-    const destinationExists = !overwrite && await localPathExists(selection.localPath)
+    if (overwrite === "copy") {
+      const dir = dirnameLocal(selection.localPath)
+      const name = await copyName(basename(selection.localPath), selection.entryType, name => localPathExists(joinLocal(dir, name)))
+      selection.localPath = joinLocal(dir, name)
+    }
+    const destination = !overwrite && await localVersion(selection.localPath)
     this.assertWorkspaceCurrent(workspace)
     this.assertSelectionCurrent(selection)
-    if (destinationExists) {
+    if (destination) {
+      if (selection.entryType === "file") selection.confirmedTarget = destination
       return { kind: "overwrite-required", selectionId, path: selection.localPath }
     }
     this.selections.delete(selectionId)
-    return this.enqueueTransfer(selection, workspace.info.hostId, owner)
+    return this.enqueueTransfer(selection, workspace.info.hostId, owner, overwrite === true, verify)
   }
 
   public listTransfers(owner: RuntimeOwner, workspaceId?: string): SftpTransferTask[] {
@@ -370,7 +394,10 @@ export class SftpManager {
       throw new Error("Only failed or cancelled transfers can be retried")
     }
     await record.runPromise
+    if (record.releasing || this.transfers.get(taskId) !== record) throw new Error("SFTP transfer was released")
     if (record.task.status !== "failed" && record.task.status !== "cancelled") throw new Error("SFTP transfer is already retrying")
+    record.overwrite = false
+    record.confirmedTarget = undefined
     record.controller = new AbortController()
     this.updateTask(record, {
       status: "queued",
@@ -414,6 +441,8 @@ export class SftpManager {
     const transfers = [...this.transfers.values()].filter((record) => predicate(record.owner))
     const transferRuns = transfers.map((record) => record.runPromise)
     for (const record of transfers) {
+      record.releasing = true
+      clearTimeout(record.expiry)
       if (record.task.status === "queued" || record.task.status === "running") {
         record.controller.abort()
         try {
@@ -504,13 +533,14 @@ export class SftpManager {
     }
   }
 
-  private enqueueTransfer(selection: SftpSelectionRecord, hostId: string, owner: RuntimeOwner): SftpTransferStartResult {
+  private enqueueTransfer(selection: SftpSelectionRecord, hostId: string, owner: RuntimeOwner, overwrite: boolean, verify: boolean): SftpTransferStartResult {
     const now = new Date().toISOString()
     const task: SftpTransferTask = {
       id: randomUUID(),
       workspaceId: selection.workspaceId,
       hostId,
       direction: selection.direction,
+      ...(verify ? { verify } : {}),
       name: selection.name,
       remotePath: selection.remotePath,
       ...(selection.direction === "upload" ? { sourcePath: selection.localPath } : {}),
@@ -524,6 +554,8 @@ export class SftpManager {
       updatedAt: now
     }
     const record: SftpTransferRecord = {
+      overwrite,
+      confirmedTarget: overwrite ? selection.confirmedTarget : undefined,
       task,
       owner,
       localPath: selection.localPath,
@@ -562,6 +594,7 @@ export class SftpManager {
       updatedAt: now
     }
     const record: SftpTransferRecord = {
+      overwrite: false,
       task,
       owner,
       controller: new AbortController()
@@ -574,6 +607,15 @@ export class SftpManager {
   }
 
   private async runTransfer(record: SftpTransferRecord): Promise<void> {
+    await this.transferQueue.run(record.controller.signal, () => this.performTransfer(record))
+    if (record.task.status === "completed" && !record.releasing) {
+      // The footer keeps successful tasks visible for one minute. Failed tasks retain retry state.
+      record.expiry = setTimeout(() => this.transfers.delete(record.task.id), 60_000)
+      record.expiry.unref()
+    }
+  }
+
+  private async performTransfer(record: SftpTransferRecord): Promise<void> {
     if (record.controller.signal.aborted || record.task.status === "cancelled") return
     this.updateTask(record, { status: "running", error: undefined })
     try {
@@ -594,7 +636,8 @@ export class SftpManager {
         if (record.task.direction === "upload") {
           if (record.task.entryType === "directory") await this.uploadDirectory(sftp, record)
           else {
-            const local = await statLocal(record.localPath)
+            const local = await lstatLocal(record.localPath)
+            if (!local.isFile()) throw new Error("The upload source is no longer a file")
             this.updateTask(record, { totalBytes: local.size })
             await this.transferFile(sftp, record, "upload", record.localPath, record.task.remotePath, 0, local.size, local.size)
           }
@@ -607,6 +650,7 @@ export class SftpManager {
         }
       }, record.controller.signal)
       if (!record.controller.signal.aborted && !isTransferCancelled(record)) {
+        record.directoryProgress = undefined
         this.updateTask(record, { status: "completed", error: undefined })
       }
     } catch (error) {
@@ -624,7 +668,7 @@ export class SftpManager {
   }
 
   private async remoteFileSize(sftp: SFTPWrapper, path: string, signal: AbortSignal): Promise<number> {
-    const stats = await sftpOperation<import("ssh2").Stats>(sftp, signal, (done) => sftp.stat(path, done))
+    const stats = await sftpOperation<import("ssh2").Stats>(sftp, signal, (done) => sftp.lstat(path, done))
     if (!stats.isFile()) throw new Error("Only files can be downloaded")
     return stats.size
   }
@@ -633,6 +677,7 @@ export class SftpManager {
     const sourcePath = record.localPath
     if (!sourcePath) throw new Error("The local upload source is missing")
     const manifest = await collectLocalDirectory(sourcePath, record.controller.signal)
+    prepareDirectoryRetry(record, manifest)
     this.updateTask(record, { totalBytes: manifest.totalBytes })
     await ensureRemoteDirectory(sftp, record.task.remotePath, record.controller.signal)
     for (const segments of manifest.directories.slice(1)) {
@@ -651,6 +696,7 @@ export class SftpManager {
     const destinationPath = record.localPath
     if (!destinationPath) throw new Error("The local download destination is missing")
     const manifest = await collectRemoteDirectory(sftp, record.task.remotePath, record.controller.signal)
+    prepareDirectoryRetry(record, manifest)
     this.updateTask(record, { totalBytes: manifest.totalBytes })
     await ensureLocalDirectory(destinationPath)
     for (const segments of manifest.directories.slice(1)) {
@@ -676,9 +722,44 @@ export class SftpManager {
     totalBytes: number,
     fileSize: number
   ): Promise<number> {
-    await runFastTransfer(sftp, direction, localPath, remotePath, record.controller.signal, (bytesTransferred) => {
+    const signal = record.controller.signal
+    const progress = (bytesTransferred: number) => {
       this.updateTask(record, { bytesTransferred: completedBytes + bytesTransferred, totalBytes })
-    })
+    }
+    const options = { signal, size: fileSize, overwrite: record.overwrite, confirmedTarget: record.confirmedTarget }
+    const verify = async (local: string, remote: string) => {
+      if (!record.task.verify) return
+      this.updateTask(record, { verifying: true })
+      try { await verifyCopy(sftp, local, remote, fileSize, signal) }
+      finally { this.updateTask(record, { verifying: false }) }
+    }
+    const committed = record.directoryProgress?.committed
+    const previous = committed?.get(remotePath)
+    if (previous) {
+      const upload = direction === "upload"
+      await verifyCommittedFile(sftp, signal, upload ? remotePath : localPath, upload, previous)
+      await verify(localPath, remotePath)
+    } else if (direction === "upload") {
+      if (!record.lease) throw new Error("SFTP transfer lease was released")
+      const client = this.connections.getClientForConnection(record.lease.connectionId)
+      const written = await commitUpload(sftp, remotePath, {
+        ...options,
+        write: async path => {
+          await runFastTransfer(sftp, direction, localPath, path, signal, progress)
+          await verify(localPath, path)
+        },
+        cleanupCancelled: path => cleanupCancelledUpload(client, path)
+      })
+      committed?.set(remotePath, written)
+    } else {
+      const written = await commitDownload(localPath, {
+        ...options, write: async path => {
+          await runFastTransfer(sftp, direction, path, remotePath, signal, progress)
+          await verify(path, remotePath)
+        }
+      })
+      committed?.set(remotePath, written)
+    }
     assertTransferActive(record.controller.signal)
     const nextCompletedBytes = completedBytes + fileSize
     this.updateTask(record, { bytesTransferred: nextCompletedBytes, totalBytes })
@@ -737,6 +818,7 @@ export class SftpManager {
     record.task = {
       ...record.task,
       ...patch,
+      ...(patch.status === "cancelled" && record.task.verifying ? { verifying: false } : {}),
       updatedAt: new Date().toISOString()
     }
     this.emit(record.owner, { kind: "transfer", task: { ...record.task } })
@@ -759,6 +841,32 @@ export class SftpManager {
     const payload: OwnedSftpRuntimeEvent = { owner, event }
     for (const listener of this.listeners) listener(payload)
   }
+}
+
+// Cancellation destroys the data channel. Use the same transport only, never reconnect for cleanup.
+function cleanupCancelledUpload(client: Client, path: string): Promise<void> {
+  return new Promise<void>(resolve => {
+    let expired = false
+    let channel: SFTPWrapper | undefined
+    const finish = (): void => {
+      if (expired) return
+      expired = true
+      clearTimeout(timer)
+      if (channel) closeLateSftp(channel)
+      resolve()
+    }
+    const timer = setTimeout(finish, 1000)
+    try {
+      client.sftp((error, sftp) => {
+        if (error) return finish()
+        if (expired) return closeLateSftp(sftp)
+        channel = sftp
+        void sftpOperation<void>(sftp, undefined, done => sftp.unlink(path, err => done(err, undefined))).then(finish, finish)
+      })
+    } catch {
+      finish()
+    }
+  })
 }
 
 function openSftp(client: Client, signal?: AbortSignal): Promise<SFTPWrapper> {
@@ -833,6 +941,20 @@ async function runFastTransfer(
   }
 }
 
+function prepareDirectoryRetry(record: SftpTransferRecord, manifest: TransferManifest): void {
+  // Directory ordering is server-dependent. A retry must not silently include new source files.
+  const entries = [
+    ...manifest.directories.map(path => JSON.stringify([path])),
+    ...manifest.files.map(file => JSON.stringify([file.pathSegments, file.size, file.modified]))
+  ].sort()
+  const source = createHash("sha256").update(entries.join("\n")).digest("hex")
+  if (!record.directoryProgress) {
+    record.directoryProgress = { source, committed: new Map() }
+  } else if (record.directoryProgress.source !== source || manifest.files.some(file => !Number.isFinite(file.modified))) {
+    throw new Error("Source directory changed or cannot be verified. Select it again.")
+  }
+}
+
 async function collectLocalDirectory(rootPath: string, signal: AbortSignal): Promise<TransferManifest> {
   const manifest: TransferManifest = { directories: [[]], files: [], totalBytes: 0 }
   const visit = async (directoryPath: string, pathSegments: string[]): Promise<void> => {
@@ -848,7 +970,7 @@ async function collectLocalDirectory(rootPath: string, signal: AbortSignal): Pro
         manifest.directories.push(nextSegments)
         await visit(sourcePath, nextSegments)
       } else if (metadata.isFile()) {
-        manifest.files.push({ pathSegments: nextSegments, size: metadata.size, sourcePath })
+        manifest.files.push({ pathSegments: nextSegments, size: metadata.size, modified: metadata.mtimeMs, sourcePath })
         manifest.totalBytes += metadata.size
       } else {
         throw new Error(`Unsupported entry in folder: ${entry.name}`)
@@ -862,6 +984,8 @@ async function collectLocalDirectory(rootPath: string, signal: AbortSignal): Pro
 }
 
 async function collectRemoteDirectory(sftp: SFTPWrapper, rootPath: string, signal: AbortSignal): Promise<TransferManifest> {
+  const root = await sftpOperation<import("ssh2").Stats>(sftp, signal, done => sftp.lstat(rootPath, done))
+  if (!root.isDirectory()) throw new Error("The download source is no longer a directory")
   const manifest: TransferManifest = { directories: [[]], files: [], totalBytes: 0 }
   const visit = async (directoryPath: string, pathSegments: string[]): Promise<void> => {
     assertTransferActive(signal)
@@ -876,7 +1000,7 @@ async function collectRemoteDirectory(sftp: SFTPWrapper, rootPath: string, signa
         manifest.directories.push(nextSegments)
         await visit(sourcePath, nextSegments)
       } else if (entry.attrs.isFile()) {
-        manifest.files.push({ pathSegments: nextSegments, size: entry.attrs.size, sourcePath })
+        manifest.files.push({ pathSegments: nextSegments, size: entry.attrs.size, modified: entry.attrs.mtime, sourcePath })
         manifest.totalBytes += entry.attrs.size
       } else {
         throw new Error(`Unsupported remote entry in folder: ${entry.filename}`)
@@ -892,7 +1016,7 @@ function readRemoteDirectory(sftp: SFTPWrapper, path: string, signal: AbortSigna
 }
 
 async function ensureRemoteDirectory(sftp: SFTPWrapper, path: string, signal: AbortSignal): Promise<void> {
-  const metadata = () => sftpOperation<import("ssh2").Stats>(sftp, signal, (done) => sftp.stat(path, done))
+  const metadata = () => sftpOperation<import("ssh2").Stats>(sftp, signal, (done) => sftp.lstat(path, done))
   try {
     if (!(await metadata()).isDirectory()) throw new Error(`Remote destination is not a directory: ${path}`)
     return
@@ -973,12 +1097,21 @@ function normalizeLocalPath(value: string): string {
 
 async function localPathExists(path: string): Promise<boolean> {
   try {
-    await statLocal(path)
+    await lstatLocal(path)
     return true
   } catch (error) {
     if (isMissingLocal(error)) return false
     throw error
   }
+}
+
+async function copyName(name: string, type: "file" | "directory", exists: (name: string) => Promise<boolean>): Promise<string> {
+  const ext = type === "file" ? posix.extname(name) : ""
+  for (let i = 1; i <= 100; i++) {
+    const candidate = name.slice(0, name.length - ext.length) + " (" + i + ")" + ext
+    if (!await exists(candidate)) return candidate
+  }
+  throw new Error("No copy name available")
 }
 
 function isMissingLocal(error: unknown): boolean {

@@ -53,7 +53,7 @@ describe("release asset allow-list", () => {
 })
 
 describe("release candidate retry", () => {
-  const tag = "v0.8.1-rc.6"
+  const tag = "v0.8.1-rc.7"
   const source = { version: tag.slice(1), runId: "567", commit: "a".repeat(40) }
   const load = (name: string) => import(pathToFileURL(resolve("scripts", `${name}.mjs`)).href)
 
@@ -85,11 +85,13 @@ describe("release candidate retry", () => {
     const release = { id: 1, draft: true, prerelease: true, assets: [] as Array<typeof files[number] & { state: string }> }
     let commit = source.commit
     let created = false
+    let staleReads = 2
+    const waits: number[] = []
     let fail = true
     const writes: string[] = []
     function execute(command: string, ...args: string[]) {
       if (command === "git") return `${commit}\trefs/tags/${tag}`
-      if (args[0] === "api") return created ? JSON.stringify(release) : ""
+      if (args[0] === "api") return created && staleReads-- <= 0 ? JSON.stringify(release) : ""
       expect(args[0]).toBe("release")
       expect(args).not.toContain("--clobber")
       if (args[1] === "create") {
@@ -110,21 +112,25 @@ describe("release candidate retry", () => {
       writes.push(args[1])
       return ""
     }
-    const publish = () => publishCandidate(candidate, tag, source.commit, execute)
-    expect(publish).toThrow("upload interrupted")
+    const publish = () => publishCandidate(candidate, tag, source.commit, execute, async (ms: number) => { waits.push(ms) })
+    await expect(publish()).rejects.toThrow("upload interrupted")
+    expect(waits).toEqual([1000, 2000])
     expect(release.draft).toBe(true)
     fail = false
     commit = "b".repeat(40)
-    expect(publish).toThrow("tag moved")
+    await expect(publish()).rejects.toThrow("tag moved")
     commit = source.commit
+    release.prerelease = false
+    await expect(publish()).rejects.toThrow("prerelease flag mismatch")
+    release.prerelease = true
     release.assets[0].digest = "changed"
-    expect(publish).toThrow("conflicting")
+    await expect(publish()).rejects.toThrow("conflicting")
     expect(writes).toEqual(["create", "upload", "upload"])
     release.assets[0].digest = files[0].digest
-    publish()
-    publish()
+    await publish()
+    await publish()
     expect(writes).toEqual(["create", ...assetSuffixes.map(() => "upload"), "edit"])
     release.assets.pop()
-    expect(publish).toThrow("incomplete")
+    await expect(publish()).rejects.toThrow("incomplete")
   })
 })

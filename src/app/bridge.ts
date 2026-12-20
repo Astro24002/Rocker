@@ -127,7 +127,7 @@ function createBrowserPreviewBridge(): RockerBridge {
           host: source.host,
           port: source.port,
           username: source.username,
-          authMethod: "agent",
+          authMethod: "password",
           ...(source.platform ? { platform: source.platform } : {}),
           ...(source.group ? { group: source.group } : {}),
           ...(source.environment ? { environment: source.environment } : {}),

@@ -133,6 +133,10 @@ export interface AppBootstrapSnapshot {
 }
 
 export interface RockerBridge {
+  authentication?: {
+    subscribe(listener: (event: import("../ssh/auth-prompts").AuthEvent) => void): () => void
+    answer(id: string, values?: string[]): Promise<boolean>
+  }
   app: {
     platform: NodeJS.Platform
     minimize(): Promise<void>
@@ -189,8 +193,8 @@ export interface RockerBridge {
     remove(workspaceId: string, path: string, kind: "file" | "directory"): Promise<void>
     chooseUpload(workspaceId: string, remoteDirectory: string, localPath?: string): Promise<SftpUploadSelection | undefined>
     chooseDownload(workspaceId: string, remotePath: string, suggestedName: string, localDirectory?: string): Promise<SftpDownloadSelection | undefined>
-    upload(selectionId: string, overwrite?: boolean): Promise<SftpTransferStartResult>
-    download(selectionId: string, overwrite?: boolean): Promise<SftpTransferStartResult>
+    upload(selectionId: string, overwrite?: boolean | "copy" | "skip", verify?: boolean): Promise<SftpTransferStartResult>
+    download(selectionId: string, overwrite?: boolean | "copy" | "skip", verify?: boolean): Promise<SftpTransferStartResult>
     listTransfers(workspaceId?: string): Promise<SftpTransferTask[]>
     cancelTransfer(taskId: string): Promise<void>
     retryTransfer(taskId: string): Promise<SftpTransferStartResult>
@@ -241,6 +245,8 @@ export interface RockerBridge {
 }
 
 export const ipcChannels = {
+  authPrompt: "rocker:authentication:prompt",
+  authAnswer: "rocker:authentication:answer",
   hostsList: "rocker:hosts:list",
   hostsChooseIdentityFile: "rocker:hosts:choose-identity-file",
   hostsSave: "rocker:hosts:save",

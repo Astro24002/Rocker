@@ -21,6 +21,7 @@ export class JsonHostKeyStore implements HostKeyStore {
       defaultValue: { fingerprints: {}, history: [] },
       recovery: "blocked",
       normalize: normalizeHostKeyDocument,
+      backupLatest: () => true,
       sensitive: true,
       onDiagnostic
     })

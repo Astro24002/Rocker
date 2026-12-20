@@ -230,6 +230,37 @@ describe("SftpWorkspaceView", () => {
     expect(onPatch).not.toHaveBeenCalledWith(session.id, expect.objectContaining({ browser: expect.objectContaining({ path: "/Users/test/Documents" }) }))
   })
 
+  it("keeps verification enabled when resolving an upload conflict with Keep both", async () => {
+    const bridge = createBridge()
+    vi.mocked(bridge.sftp.listLocal).mockResolvedValue({
+      path: "/tmp", entries: [{ name: "file.txt", type: "file", path: "/tmp/file.txt" }]
+    })
+    vi.mocked(bridge.sftp.chooseUpload).mockResolvedValue({
+      selectionId: "choose", workspaceId: session.id, name: "file.txt", entryType: "file", remotePath: "/file.txt"
+    })
+    vi.mocked(bridge.sftp.upload)
+      .mockResolvedValueOnce({ kind: "overwrite-required", path: "/file.txt", selectionId: "choose" })
+      .mockResolvedValue({ kind: "skipped" })
+    // jsdom has the dialog element but lacks its modal methods.
+    const proto = HTMLDialogElement.prototype
+    const { showModal, close } = proto
+    proto.showModal = function () { this.open = true }
+    proto.close = function () { this.open = false }
+    try {
+      render(<I18nProvider><SftpWorkspaceView hosts={[host]} selectedSession={session} bridge={bridge} onOpen={vi.fn()} onPatch={vi.fn()} /></I18nProvider>)
+      fireEvent.click(screen.getByRole("checkbox", { name: "Verify SHA-256" }))
+      fireEvent.contextMenu(await screen.findByRole("row", { name: /file\.txt/ }))
+      fireEvent.click(screen.getByRole("menuitem", { name: "Copy to G11" }))
+      const dialog = await screen.findByRole("dialog")
+      expect(bridge.sftp.upload).toHaveBeenCalledWith("choose", false, true)
+      fireEvent.click(within(dialog).getByRole("button", { name: "Keep both" }))
+      await waitFor(() => expect(bridge.sftp.upload).toHaveBeenCalledWith("choose", "copy", true))
+      expect(screen.queryByRole("dialog")).toBeNull()
+    } finally {
+      Object.assign(proto, { showModal, close })
+    }
+  })
+
   it("copies a real Local file through the SFTP bridge and locks it while copying", async () => {
     const bridge = createBridge()
     const localFile = { name: "payload.txt", path: "/home/test/Desktop/payload.txt", type: "file" as const, size: 7 }

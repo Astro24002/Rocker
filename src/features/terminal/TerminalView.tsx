@@ -107,6 +107,10 @@ export function TerminalView(props: TerminalViewProps) {
     controller.setChannelGeneration(propsRef.current.session.channelGeneration)
     controller.setConnected(propsRef.current.session.state === "connected")
     controller.attach()
+    const directoryHandler = terminal.parser?.registerOscHandler(7, uri => {
+      controller.reportDirectory(uri)
+      return true
+    })
     terminalRef.current = terminal
     controllerRef.current = controller
     propsRef.current.onController(props.session.id, controller)
@@ -149,6 +153,7 @@ export function TerminalView(props: TerminalViewProps) {
 
     return () => {
       observer?.disconnect()
+      directoryHandler?.dispose()
       dataDisposable.dispose()
       if (frameRef.current !== undefined && frameRef.current !== 0 && typeof window.cancelAnimationFrame === "function") {
         window.cancelAnimationFrame(frameRef.current)

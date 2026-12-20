@@ -24,6 +24,8 @@ export interface SshWorkspaceSession extends WorkspaceSessionBase {
   nextRetryAt?: string
   /** Runtime-only activity raised by terminal output received while this session is not visible. */
   hasUnreadActivity?: boolean
+  /** Per-PTY file view. Never persisted as a second session. */
+  files?: SftpWorkspaceSession
 }
 
 export interface SftpDirectoryEntry {
@@ -38,6 +40,7 @@ export interface SftpDirectoryEntry {
 }
 
 export interface SftpBrowserState {
+  locationRevision?: number
   path: string
   entries: SftpDirectoryEntry[]
   loading: boolean
@@ -46,10 +49,14 @@ export interface SftpBrowserState {
 
 export interface SftpWorkspaceSession extends WorkspaceSessionBase {
   kind: "sftp"
+  detached?: boolean
   browser: SftpBrowserState
   /** Runtime-only count sourced from active SFTP transfer tasks. */
   activeTransferCount?: number
+  transferBadge?: TransferBadge
 }
+
+export type TransferBadge = { kind: "upload" | "download" | "completed" | "failed"; percent?: number }
 
 export interface PortForwardingWorkspaceSession extends WorkspaceSessionBase {
   kind: "pf"
@@ -102,6 +109,7 @@ export type WorkspaceSessionPatch =
       state?: TerminalSessionState
       browser?: Partial<SftpBrowserState>
       activeTransferCount?: number
+      transferBadge?: TransferBadge
     }
   | {
       kind: "pf"
@@ -123,6 +131,24 @@ export function isSshSession(session: WorkspaceSession | undefined): session is 
 
 export function isSftpSession(session: WorkspaceSession | undefined): session is SftpWorkspaceSession {
   return session?.kind === "sftp"
+}
+
+export function filesFor(session: WorkspaceSession | undefined): SftpWorkspaceSession | undefined {
+  return isSftpSession(session) ? session : isSshSession(session) ? session.files : undefined
+}
+
+export function attachFiles(state: TerminalWorkspaceState, ownerId: string, id: string, path: string): TerminalWorkspaceState {
+  const owner = state.sessions.find(session => session.id === ownerId)
+  if (!isSshSession(owner) || owner.state === "closing") return state
+  const files: SftpWorkspaceSession = owner.files ?? {
+    id, hostId: owner.hostId, label: owner.label, kind: "sftp", state: "idle",
+    browser: { path, entries: [], loading: true }
+  }
+  const next = files.browser.path === path && !files.browser.error ? files : {
+    ...files, browser: { path, entries: [], loading: true, locationRevision: (files.browser.locationRevision ?? 0) + 1 }
+  }
+  return { ...state, activeSessionId: owner.id, sessions: state.sessions.map(session =>
+    session === owner ? { ...owner, files: next } : session) }
 }
 
 export function isPortForwardingSession(session: WorkspaceSession | undefined): session is PortForwardingWorkspaceSession {
@@ -212,9 +238,14 @@ export function patchSession(
   sessionId: string,
   patch: WorkspaceSessionPatch
 ): TerminalWorkspaceState {
-  if (!state.sessions.some((session) => session.id === sessionId)) return state
   let changed = false
   const sessions: WorkspaceSession[] = state.sessions.map((session): WorkspaceSession => {
+    if (patch.kind === "sftp" && isSshSession(session) && session.files?.id === sessionId) {
+      const files = patchFiles(session.files, patch)
+      if (files === session.files) return session
+      changed = true
+      return { ...session, files }
+    }
     if (session.id !== sessionId) return session
     if (patch.kind === "ssh" && isSshSession(session)) {
       if (patch.hasUnreadActivity === true) {
@@ -229,20 +260,9 @@ export function patchSession(
       return clearedSession
     }
     if (patch.kind === "sftp" && isSftpSession(session)) {
-      const requestedActiveTransferCount = patch.activeTransferCount === undefined
-        ? session.activeTransferCount
-        : Math.max(0, patch.activeTransferCount)
-      const activeTransferCount = requestedActiveTransferCount === 0 ? undefined : requestedActiveTransferCount
-      if (patch.state === undefined && patch.browser === undefined && activeTransferCount === session.activeTransferCount) return session
-      changed = true
-      const updatedSession: SftpWorkspaceSession = {
-        ...session,
-        ...(patch.state ? { state: patch.state } : {}),
-        browser: patch.browser ? { ...session.browser, ...patch.browser } : session.browser
-      }
-      if (activeTransferCount === undefined) delete updatedSession.activeTransferCount
-      else updatedSession.activeTransferCount = activeTransferCount
-      return updatedSession
+      const files = patchFiles(session, patch)
+      if (files !== session) changed = true
+      return files
     }
     if (patch.kind === "pf" && isPortForwardingSession(session)) {
       changed = true
@@ -251,6 +271,20 @@ export function patchSession(
     return session
   })
   return changed ? { ...state, sessions } : state
+}
+
+function patchFiles(session: SftpWorkspaceSession, patch: Extract<WorkspaceSessionPatch, { kind: "sftp" }>): SftpWorkspaceSession {
+  const count = Math.max(0, patch.activeTransferCount ?? session.activeTransferCount ?? 0) || undefined
+  const badge = "transferBadge" in patch ? patch.transferBadge : session.transferBadge
+  if (!patch.state && !patch.browser && count === session.activeTransferCount &&
+    badge?.kind === session.transferBadge?.kind && badge?.percent === session.transferBadge?.percent) return session
+  const next = { ...session, state: patch.state ?? session.state,
+    browser: patch.browser ? { ...session.browser, ...patch.browser } : session.browser }
+  if (count) next.activeTransferCount = count
+  else delete next.activeTransferCount
+  if (badge) next.transferBadge = badge
+  else delete next.transferBadge
+  return next
 }
 
 export function applyTerminalState(state: TerminalWorkspaceState, event: TerminalStateEvent): TerminalWorkspaceState {

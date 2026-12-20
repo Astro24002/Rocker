@@ -6,22 +6,22 @@ import { isCommandEnabled, type CommandContext, type CommandId } from "../featur
 import { NavItem } from "./NavItem"
 import { isCompactSidebar, normalizeSidebarWidth } from "../shared/sidebar-width"
 import rockerMark from "../../build/icon.svg"
-import { isPortForwardingSession, isSftpSession, isSshSession, sessionKind, type SessionKind, type WorkspaceSession } from "../features/terminal/session-state"
+import { filesFor, isSftpSession, isSshSession, sessionKind, type SessionKind, type TransferBadge, type WorkspaceSession } from "../features/terminal/session-state"
+import { sessionRoute, type NavKey, type WorkspaceNavKey } from "../app/navigation/workspace-navigation"
 
-export type NavKey = "hosts" | "port-forwarding" | "connections" | "settings"
-export type WorkspaceNavKey = NavKey | "sftp" | "terminal" | "history" | "trust" | "host-port-forwarding"
 export type SessionCommandId = Extract<CommandId, `session.${string}`>
 export type ContextMenuOwner = "sidebar" | "terminal"
 
 interface SidebarProps {
   width: number
-  activeNav: WorkspaceNavKey
+  activeNav: WorkspaceNavKey | "history" | "trust"
   sessions?: WorkspaceSession[]
   activeSessionId?: string
+  forwardingCount?: number
   themeForHost?(hostId: string): string
   commandPaletteOpen?: boolean
   contextMenuOwner?: ContextMenuOwner
-  onNavigate(nav: WorkspaceNavKey): void
+  onNavigate(nav: NavKey): void
   onSessionActivate?(id: string): void
   onSessionCommand?(commandId: SessionCommandId, session: WorkspaceSession): void
   onContextMenuOwnerChange?(owner: ContextMenuOwner | undefined): void
@@ -37,7 +37,8 @@ const navItems: Array<{ key: NavKey; icon: typeof Server }> = [
 
 export const clampSidebarWidth = normalizeSidebarWidth
 
-export function Sidebar({ width, activeNav, sessions = [], activeSessionId, themeForHost, commandPaletteOpen = false, contextMenuOwner, onNavigate, onSessionActivate, onSessionCommand, onContextMenuOwnerChange, onRestoreFocus, commandContext }: SidebarProps) {
+export function Sidebar({ width, activeNav, sessions: entries = [], forwardingCount, activeSessionId, themeForHost, commandPaletteOpen = false, contextMenuOwner, onNavigate, onSessionActivate, onSessionCommand, onContextMenuOwnerChange, onRestoreFocus, commandContext }: SidebarProps) {
+  const sessions = entries.filter(entry => entry.kind !== "pf")
   const { t } = useI18n()
   const [menuSessionId, setMenuSessionId] = useState<string>()
   const [menuPosition, setMenuPosition] = useState<{ left: number; top: number }>()
@@ -46,7 +47,7 @@ export function Sidebar({ width, activeNav, sessions = [], activeSessionId, them
   const menuRef = useRef<HTMLDivElement>(null)
   const menuTriggerRef = useRef<HTMLButtonElement>(null)
   const pendingRestoreSessionId = useRef<string | undefined>(undefined)
-  const previousActiveNav = useRef<WorkspaceNavKey>(activeNav)
+  const previousActiveNav = useRef<SidebarProps["activeNav"]>(activeNav)
 
   const positionSessionMenu = useCallback((): void => {
     const trigger = menuTriggerRef.current
@@ -138,16 +139,12 @@ export function Sidebar({ width, activeNav, sessions = [], activeSessionId, them
             key={key}
             icon={icon}
             label={t(`nav.${key === "port-forwarding" ? "portForwarding" : key}`)}
-            active={activeNav === key || (key === "connections" && (activeNav === "history" || activeNav === "trust"))}
+            active={activeNav === key || (key === "port-forwarding" && activeNav === "host-port-forwarding") || (key === "connections" && (activeNav === "history" || activeNav === "trust"))}
+            count={key === "port-forwarding" ? forwardingCount : undefined}
+            description={key === "port-forwarding" && forwardingCount ? `${forwardingCount} ${t("ports.status.forwarding")}` : undefined}
             onClick={() => onNavigate(key)}
           />
         ))}
-        <NavItem
-          icon={Settings}
-          label={t("nav.settings")}
-          active={activeNav === "settings"}
-          onClick={() => onNavigate("settings")}
-        />
       </nav>
 
       <section className="session-section" aria-label={t("sidebar.workspaceSessions")}>
@@ -163,7 +160,7 @@ export function Sidebar({ width, activeNav, sessions = [], activeSessionId, them
                   openSessionMenu(session.id, event.currentTarget)
                 }} onClick={() => onSessionActivate?.(session.id)}>
                   <SessionKindIcon session={session} />
-                  <span className="session-name">{session.label}</span>
+                  <SessionName label={session.label} />
                 </button>
                 {!isCompactSidebar(width) && <button
                   aria-label={`${t("sidebar.close")} ${session.label}`}
@@ -191,7 +188,9 @@ export function Sidebar({ width, activeNav, sessions = [], activeSessionId, them
           </div>
         )}
       </section>
-
+      <div className="sidebar-settings">
+        <NavItem icon={Settings} label={t("nav.settings")} active={activeNav === "settings"} onClick={() => onNavigate("settings")} />
+      </div>
     </aside>
   )
 }
@@ -216,31 +215,51 @@ function kindBadge(kind: SessionKind): string {
   return "SSH"
 }
 
-function isSessionDestinationActive(session: WorkspaceSession, activeNav: WorkspaceNavKey): boolean {
-  if (sessionKind(session) === "sftp") return activeNav === "sftp"
-  if (isPortForwardingSession(session)) return activeNav === "host-port-forwarding"
-  return activeNav === "terminal"
+function isSessionDestinationActive(session: WorkspaceSession, activeNav: SidebarProps["activeNav"]): boolean {
+  return activeNav === sessionRoute(session) || (activeNav === "sftp" && isSshSession(session) && !!session.files)
+}
+
+function SessionName({ label }: { label: string }) {
+  const suffix = label.match(/ ?\(\d+\)$/)?.[0]
+  return <span className="session-name" title={label}><span>{suffix ? label.slice(0, -suffix.length) : label}</span>{suffix}</span>
 }
 
 function SessionKindIcon({ session }: { session: WorkspaceSession }): ReactElement {
   const kind = sessionKind(session)
   const label = kindBadge(kind)
-  const active = hasSessionActivity(session)
-  return <span aria-hidden="true" className="session-type-icon" data-activity={active ? "true" : undefined} data-label-length={label.length} title={label}>
-    {label}
-    {active ? <span className="session-activity-dot" /> : null}
+  const unread = isSshSession(session) && session.hasUnreadActivity
+  const badge = filesFor(session)?.transferBadge
+  const Icon = isSftpSession(session) ? FolderClosed : Server
+  return <span aria-hidden="true" className="session-type-icon" data-activity={unread || badge ? "true" : undefined} title={label}>
+    <Icon size={14} />
+    {badge && <TransferRing badge={badge} />}
+    {unread && <span className="session-activity-dot" />}
   </span>
 }
 
-function hasSessionActivity(session: WorkspaceSession): boolean {
-  if (isSshSession(session)) return session.hasUnreadActivity === true
-  if (isSftpSession(session)) return (session.activeTransferCount ?? 0) > 0
-  return session.forwardingStatus === "forwarding"
+function TransferRing({ badge: { kind, percent } }: { badge: TransferBadge }) {
+  const paths = {
+    upload: "M6 8.5V3.5M4 5.5l2-2 2 2", download: "M6 3.5v5M4 6.5l2 2 2-2",
+    completed: "M3.5 6l1.7 1.8L8.6 4.3", failed: "M6 3.4v3M6 8.5v.1"
+  }
+  const progress = kind === "completed" || kind === "failed" ? 100 : percent ?? 65
+  return <svg className="session-transfer-ring" data-state={kind} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="6" cy="6" r="5" opacity=".25" />
+    <circle cx="6" cy="6" r="5" pathLength="100" strokeDasharray={`${progress} 100`} transform="rotate(-90 6 6)" />
+    <path d={paths[kind]} />
+  </svg>
 }
 
 function sessionActivityDescription(session: WorkspaceSession, t: ReturnType<typeof useI18n>["t"]): string | undefined {
-  if (!hasSessionActivity(session)) return undefined
-  return isSshSession(session) ? t("sidebar.newActivity") : t("sidebar.running")
+  const descriptions: string[] = []
+  if (isSshSession(session) && session.hasUnreadActivity) descriptions.push(t("sidebar.newActivity"))
+  const badge = filesFor(session)?.transferBadge
+  if (badge) {
+    const label = badge.kind === "completed" || badge.kind === "failed"
+      ? t(`session.sftp.transferStatus.${badge.kind}`) : t(`sidebar.${badge.kind}`)
+    descriptions.push(`SFTP: ${label}${badge.percent === undefined ? "" : ` ${badge.percent}%`}`)
+  }
+  return descriptions.join(", ") || undefined
 }
 
 function isSessionCommandEnabled(commandId: SessionCommandId, session: WorkspaceSession, commandContext: CommandContext | undefined): boolean {

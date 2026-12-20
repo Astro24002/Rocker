@@ -14,7 +14,15 @@ export type HostEnvironment = "production" | "staging" | "development" | "person
 
 export type CredentialKind = "password" | "passphrase"
 
+export interface HostSshOptions {
+  version: 1
+  jumpHostIds?: string[]
+  agent?: "auto" | "openssh" | "pageant"
+  interactive?: "after-primary" | "only"
+}
+
 export interface HostProfile {
+  ssh?: HostSshOptions
   id: string
   name: string
   host: string

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { describe, expect, it, vi } from "vitest"
 import {
   ConfigBundleService,
@@ -29,6 +30,25 @@ const settings: AppSettings = {
 }
 
 describe("configuration bundles", () => {
+  it("requires v2 for jump routes and remaps copied dependencies before saving the target", async () => {
+    const source = snapshot()
+    source.hosts.unshift({ ...source.hosts[0], id: "app", name: "app", ssh: { version: 1, jumpHostIds: ["host-a"] } })
+    const template = exportTemplate(source)
+    expect(template.version).toBe(2)
+    const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value))
+    await expect(inspectBundle(encode({ ...template, version: 1 }))).rejects.toThrow()
+    const target = createTarget()
+    const begin = vi.fn(async () => {})
+    target.journal = { begin, commit: async () => {}, clear: async () => {} }
+    const service = new ConfigBundleService(target, () => "copy")
+    await service.import(encode(template), undefined, { hosts: { "host-a": "create-copy" } })
+    expect(begin).toHaveBeenCalledWith(expect.objectContaining({ version: 2 }))
+    expect(target.hosts.map(host => host.id)).toEqual(["host-a", "copy", "app"])
+    expect(target.hosts[2].ssh?.jumpHostIds).toEqual(["copy"])
+    const encrypted = await exportEncryptedBundle(source, "migration password")
+    expect(JSON.parse(new TextDecoder().decode(encrypted)).version).toBe(2)
+    await expect(inspectBundle(encrypted, "migration password")).resolves.toMatchObject({ encrypted: true })
+  })
   it("exports a non-sensitive template without credentials or host keys", () => {
     const template = exportTemplate(snapshot())
 
@@ -81,6 +101,51 @@ describe("configuration bundles", () => {
     ])).toEqual([
       { host: "server.example", port: 22, fingerprint: "host-fingerprint" }
     ])
+  })
+
+  it("round-trips every scoped key of a multi-hop route and re-scopes copied jump IDs", async () => {
+    const source = snapshot()
+    source.hosts.push(
+      { ...source.hosts[0], id: "jump", host: "jump.example", name: "jump" },
+      { ...source.hosts[0], id: "app", host: "internal", name: "app", ssh: { version: 1, jumpHostIds: ["host-a", "jump"] } }
+    )
+    const keys = (id: string) => {
+      const first = [id, "server.example", 22, "root"]
+      const hash = (route: (string | number)[][]) => createHash("sha256").update(JSON.stringify(route)).digest("hex")
+      return [
+        { host: `jump.example via server.example [${hash([first])}]`, port: 22, fingerprint: "jump-key" },
+        { host: `internal via server.example → jump.example [${hash([first, ["jump", "jump.example", 22, "root"]])}]`, port: 22, fingerprint: "app-key" }
+      ]
+    }
+    const direct = { host: "internal", port: 22, fingerprint: "direct-key" }
+    expect(hostKeysForHosts(source.hosts, [direct, ...keys("host-a")])).toEqual(keys("host-a"))
+    await expect(exportEncryptedBundle({ ...source, hostKeys: [direct] }, "migration password")).rejects.toThrow("Host Keys")
+    const bundle = await exportEncryptedBundle({ ...source, hostKeys: keys("host-a") }, "migration password")
+    const conflicting = createTarget()
+    const existingKey = `${keys("copy")[1].host}:22`
+    conflicting.hostKeys.set(existingKey, "unrelated")
+    await expect(new ConfigBundleService(conflicting, () => "copy").import(bundle, "migration password", {
+      importHostKeys: true, hosts: { "host-a": "create-copy" },
+      hostKeys: { [`${keys("host-a")[1].host}:22`]: "replace-host-key" }
+    })).rejects.toThrow("requires resolution")
+    expect(conflicting.hostKeys.get(existingKey)).toBe("unrelated")
+    expect(conflicting.hosts).toHaveLength(1)
+    const target = createTarget()
+    const service = new ConfigBundleService(target, () => "copy")
+    await expect(service.import(bundle, "migration password", {
+      importHostKeys: true, hosts: { "host-a": "create-copy" }
+    })).resolves.toMatchObject({ importedHostKeys: 2 })
+    for (const key of keys("copy")) expect(target.hostKeys.get(`${key.host}:22`)).toBe(key.fingerprint)
+    expect(target.hostKeys.size).toBe(3)
+  })
+
+  it("does not replace trust for a skipped host even when the key resolution requests replacement", async () => {
+    const target = createTarget()
+    const bundle = await exportEncryptedBundle(snapshot(), "migration password")
+    await expect(new ConfigBundleService(target).import(bundle, "migration password", {
+      importHostKeys: true, hosts: { "host-a": "skip" }, hostKeys: { "server.example:22": "replace-host-key" }
+    })).resolves.toMatchObject({ skippedHostKeys: 1, replacedHostKeys: 0 })
+    expect(target.hostKeys.get("server.example:22")).toBe("old-fingerprint")
   })
 
   it("requires explicit resolutions for host and Host Key conflicts", async () => {

@@ -9,6 +9,7 @@ import { releaseResources, type CleanupFailureReason } from "./application/relea
 import { finishShutdown } from "./application/shutdown"
 import { registerIpcHandlers, type IpcDependencies } from "./ipc/register"
 import { ipcChannels } from "./ipc/bridge-contract"
+import { AuthPrompts } from "./ssh/auth-prompts"
 import { ForwardingManager, type ForwardingEvent } from "./ports/forwarding-manager"
 import { PortService } from "./ports/port-service"
 import { CredentialVault } from "./storage/credentials"
@@ -160,7 +161,9 @@ async function startApplication(): Promise<void> {
     recordUnexpectedStorageFailure(diagnostics, "workspace", phase, error)
   })
   let windows: WorkspaceWindowManager
+  const authPrompts = new AuthPrompts((owner, event) => windows.sendToOwner(owner, ipcChannels.authPrompt, event))
   const connections = new SshConnectionManager({
+    promptForAuth: authPrompts.ask,
     resolve: createConnectionResolver({ hosts, credentials, settings, hostKeys }),
     hostKeys,
     maxRetryAttempts: retryLimit(initialSettings),
@@ -231,6 +234,7 @@ async function startApplication(): Promise<void> {
     onLifecycle: (event) => recordWindowDiagnostic(diagnostics, event)
   })
   const dependencies: IpcDependencies = {
+    authPrompts,
     hosts,
     credentials,
     hostKeys,

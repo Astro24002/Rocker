@@ -60,6 +60,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const proofs = await Promise.all(["Windows", "macOS"].map(async platform =>
       JSON.parse(await readFile(`proofs/proof-${platform}.json`, "utf8"))))
     const candidate = await verifyCandidate("release", proofs, source)
-    publishCandidate(candidate, tag, commit)
+    await publishCandidate(candidate, tag, commit)
   } else throw new Error("Expected record or publish")
 }

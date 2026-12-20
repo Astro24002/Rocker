@@ -1,6 +1,6 @@
 import { execFile as execFileCallback, execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { appendFile, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { createConnection, createServer } from "node:net"
 import { tmpdir, userInfo } from "node:os"
 import { join, resolve } from "node:path"
@@ -10,10 +10,15 @@ import { build } from "vite"
 // An isolated loopback OpenSSH check, never an external-host acceptance result.
 const execFile = promisify(execFileCallback)
 const repository = resolve(".")
+const mixedMs = process.argv.includes("--mixed") ? 7_200_000 : process.argv.includes("--mixed-smoke") ? 60_000 : 0
+const stressRounds = process.argv.includes("--mixed-stress") ? 720 : 0
+if (mixedMs && stressRounds) throw new Error("Use either a time-based run or a fixed round count")
 const directory = await mkdtemp(join(tmpdir(), "rocker-openssh-local-"))
 let daemon
 let daemonExit
 let daemonError
+let agent
+const agentSocket = join(directory, "agent.sock")
 try {
   const username = userInfo().username
   if (!/^[a-zA-Z0-9_.-]+$/.test(username)) throw new Error("Unsupported local test account name")
@@ -43,20 +48,30 @@ try {
   // Consume daemon logs without exporting account or temporary key details.
   daemon.stderr.resume()
   await waitForDaemon(port)
+  if (process.argv.includes("--agent")) {
+    const identity = join(directory, "agent-key")
+    await execFile("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", identity])
+    await appendFile(join(directory, "identity.pub"), await readFile(identity + ".pub"))
+    agent = spawn("ssh-agent", ["-D", "-a", agentSocket], { stdio: ["ignore", "pipe", "ignore"] })
+    await once(agent.stdout, "data", { signal: AbortSignal.timeout(5000) })
+    await execFile("ssh-add", [identity], { env: { ...process.env, SSH_AUTH_SOCK: agentSocket } })
+  }
   await symlink(join(repository, "node_modules"), join(directory, "node_modules"), "dir")
   const entry = join(directory, "verify.ts")
   const source = path => JSON.stringify(join(repository, path))
   await writeFile(entry, `
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises"
 import { createConnection, createServer } from "node:net"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { once } from "node:events"
 import { SshConnectionManager } from ${source("electron/ssh/connection-manager.ts")}
+import { createConnectionResolver } from ${source("electron/ssh/connection-resolver.ts")}
 import { TerminalSessionManager } from ${source("electron/ssh/terminal-session-manager.ts")}
 import { JsonHostKeyStore } from ${source("electron/ssh/host-key-store.ts")}
+import { hostKeysForHosts } from ${source("electron/storage/config-bundle.ts")}
 import { SftpManager } from ${source("electron/sftp/sftp-manager.ts")}
 import { ForwardingManager } from ${source("electron/ports/forwarding-manager.ts")}
 
@@ -70,6 +85,38 @@ const firstId = "11111111-1111-4111-8111-111111111111"
 const secondId = "22222222-2222-4222-8222-222222222222"
 const hostKeys = new JsonHostKeyStore(join(directory, "host-keys.json"))
 await hostKeys.trust("127.0.0.1", port, fingerprint)
+if (process.argv[6] === "agent") {
+  const hosts = Array.from({ length: 4 }, (_, i) => ({
+    id: "hop" + i, host: "127.0.0.1", port, username, authMethod: "agent",
+    ssh: { version: 1, agent: "openssh", jumpHostIds: i ? ["hop" + (i - 1)] : [] }
+  }))
+  let approve = true
+  const routes = new SshConnectionManager({
+    resolve: createConnectionResolver({ hosts: { list: async () => hosts }, hostKeys, settings: { get: async () => ({ connectionTimeout: 5 }) } }),
+    hostKeys, promptForHostKey: async ({ inspection }) => approve && inspection.status === "unknown" && inspection.fingerprint === fingerprint
+  })
+  try {
+    for (const profile of hosts) {
+      const request = { hostId: profile.id, owner }
+      assert.equal((await routes.testConnection(request)).status, "reachable")
+      const lease = await routes.acquire({ ...request, kind: "terminal" })
+      assert.equal(await routes.execOnConnection(lease.connectionId, "printf verified"), "verified")
+      if (profile === hosts[0]) {
+        await hostKeys.remove(profile.host, port, fingerprint)
+        approve = false
+        await assert.rejects(routes.acquire({ ...request, kind: "sftp" }), { reason: "host-key-rejected" })
+        assert.equal(await routes.execOnConnection(lease.connectionId, "printf alive"), "alive")
+        await hostKeys.trust(profile.host, port, fingerprint)
+        approve = true
+      }
+      await routes.release(lease.id)
+    }
+    const entries = await hostKeys.entries()
+    assert.equal(entries.length, 4)
+    assert.deepEqual(hostKeysForHosts(hosts, entries), entries)
+    process.stdout.write("ROCKER_AGENT=PASS direct,one-hop,two-hop,three-hop,scoped-trust,trust-removal,export-scope\\n")
+  } finally { await routes.releaseOwner(owner) }
+}
 const connections = new SshConnectionManager({
   resolve: async () => ({ host: "127.0.0.1", port, username, authMethod: "privateKey", identityFile: join(directory, "identity"), passphrase: "fixture-passphrase", readyTimeoutMs: 5000, securityContextKey: "openssh-local" }),
   hostKeys, promptForHostKey: async () => { throw new Error("Pinned test Host Key must not prompt") }
@@ -81,7 +128,7 @@ const received = new Map()
 terminal.onEvent(({ event }) => {
   if (event.kind !== "output") return
   terminal.ackOutput(event.packet.sessionId, event.packet.channelGeneration, event.packet.sequence)
-  received.set(event.packet.sessionId, (received.get(event.packet.sessionId) ?? "") + new TextDecoder().decode(event.packet.bytes))
+  received.set(event.packet.sessionId, ((received.get(event.packet.sessionId) ?? "") + new TextDecoder().decode(event.packet.bytes)).slice(-4096))
 })
 let echo = createServer(socket => socket.pipe(socket))
 let echoPort = 0
@@ -136,15 +183,33 @@ try {
   await writeFile(join(upload, "nested", "payload.bin"), content)
   await writeFile(join(upload, ".hidden"), "hidden fixture")
   const selection = await sftp.selectUpload("files", remote, upload, owner)
-  await completed(await sftp.upload(selection.selectionId, false, owner))
+  await completed(await sftp.upload(selection.selectionId, false, owner, true))
   const download = join(directory, "download")
   const selected = await sftp.selectDownload("files", join(remote, "upload"), download, owner)
-  await completed(await sftp.download(selected.selectionId, false, owner))
+  await completed(await sftp.download(selected.selectionId, false, owner, true))
   const digest = value => createHash("sha256").update(value).digest("hex")
   assert.equal(digest(await readFile(join(remote, "upload", "nested", "payload.bin"))), digest(content))
   assert.equal(digest(await readFile(join(download, "nested", "payload.bin"))), digest(content))
   assert.equal(digest(await readFile(join(upload, "nested", "payload.bin"))), digest(content))
   assert.equal(await readFile(join(download, ".hidden"), "utf8"), "hidden fixture")
+  const remoteFile = join(remote, "upload", "nested", "payload.bin")
+  const localFile = join(download, "nested", "payload.bin")
+  await chmod(remoteFile, 0o640)
+  await chmod(localFile, 0o640)
+  await writeFile(join(upload, "nested", "payload.bin"), "replacement")
+  const replacement = await sftp.selectUpload("files", join(remote, "upload", "nested"), join(upload, "nested", "payload.bin"), owner)
+  assert.equal((await sftp.upload(replacement.selectionId, false, owner)).kind, "overwrite-required")
+  assert.equal(digest(await readFile(remoteFile)), digest(content))
+  await completed(await sftp.upload(replacement.selectionId, true, owner))
+  const updated = await sftp.selectDownload("files", remoteFile, localFile, owner)
+  assert.equal((await sftp.download(updated.selectionId, false, owner)).kind, "overwrite-required")
+  assert.equal(digest(await readFile(localFile)), digest(content))
+  await completed(await sftp.download(updated.selectionId, true, owner))
+  for (const file of [remoteFile, localFile]) {
+    assert.equal(await readFile(file, "utf8"), "replacement")
+    assert.equal((await stat(file)).mode & 0o777, 0o640)
+    assert.deepEqual(await readdir(join(file, "..")), ["payload.bin"])
+  }
   await sftp.rename("files", join(remote, "upload", ".hidden"), join(remote, "upload", "renamed"), owner)
   await sftp.remove("files", join(remote, "upload", "renamed"), "file", owner)
   await sftp.mkdir("files", join(remote, "empty"), owner)
@@ -159,6 +224,35 @@ try {
   echo = createServer(socket => socket.pipe(socket))
   await listenEcho()
   assert.equal(await request(forward.localPort), "forwarding-payload")
+  if (${mixedMs} || ${stressRounds}) {
+    const start = Date.now()
+    let rounds = 0
+    const rss = []
+    let maxTransfers = 0
+    while (${stressRounds} ? rounds < ${stressRounds} : Date.now() - start < ${mixedMs}) {
+      const n = ++rounds
+      terminal.write(second.sessionId, second.channelGeneration, "printf 'MIX_%s_END\\n' '" + n + "'\\n")
+      await waitFor(() => received.get(secondId)?.includes("MIX_" + n + "_END"))
+      assert.equal(await request(forward.localPort), "forwarding-payload")
+      const copy = await sftp.selectDownload("files", remoteFile, localFile, owner)
+      await completed(await sftp.download(copy.selectionId, true, owner, true))
+      assert.equal(await readFile(localFile, "utf8"), "replacement")
+      assert.equal(connections.resourceSnapshot().connections, 2)
+      const snapshot = sftp.resourceSnapshot()
+      assert.equal(snapshot.selections, 0)
+      assert.equal(snapshot.activeTransfers, 0)
+      maxTransfers = Math.max(maxTransfers, snapshot.transfers)
+      if (Date.now() - start > 65_000) assert.ok(snapshot.transfers < rounds, "Completed tasks were not evicted")
+      rss.push(process.memoryUsage().rss)
+      if (n % ${stressRounds ? 120 : 6} === 0) process.stdout.write("ROCKER_MIXED_PROGRESS=" + JSON.stringify({
+        rounds, elapsed: Date.now() - start, rss: rss.at(-1), transfers: snapshot.transfers
+      }) + "\\n")
+      await new Promise(resolve => setTimeout(resolve, ${stressRounds ? 125 : 10000}))
+    }
+    const median = values => values.sort((a,b) => a-b)[Math.floor(values.length / 2)]
+    process.stdout.write("ROCKER_MIXED=" + JSON.stringify({ rounds, elapsed: Date.now() - start, maxTransfers,
+      baseline: median(rss.slice(12,42)) ?? null, final: median(rss.slice(-30)), peak: Math.max(...rss) }) + "\\n")
+  }
   await terminal.close(first.sessionId)
   terminal.write(second.sessionId, second.channelGeneration, "printf 'ROCKER_%s\\n' 'SURVIVES'\\n")
   await waitFor(() => received.get(secondId)?.includes("ROCKER_SURVIVES"))
@@ -180,12 +274,29 @@ assert.ok(Object.values(connections.resourceSnapshot()).every(value => value ===
 assert.ok(Object.values(terminal.resourceSnapshot()).every(value => value === 0))
 assert.ok(Object.values(sftp.resourceSnapshot()).every(value => value === 0))
 assert.ok(Object.values(forwarding.resourceSnapshot()).every(value => value === 0))
-process.stdout.write("ROCKER_OPENSSH_LOCAL=PASS encrypted-key,Host-Key,two-PTY,SFTP-home,directory-upload-download,SHA256,source-preserved,rename-delete,PF-service-restart,window-isolation,resource-baseline\\n")
+process.stdout.write("ROCKER_OPENSSH_LOCAL=PASS encrypted-key,Host-Key,two-PTY,SFTP-home,directory-upload-download,SHA256,source-preserved,confirmed-overwrite,permissions,rename-delete,PF-service-restart,window-isolation,resource-baseline\\n")
 `, "utf8")
   await build({ configFile: false, logLevel: "error", build: { ssr: entry, outDir: directory, emptyOutDir: false, rollupOptions: { output: { entryFileNames: "verify.mjs" } } } })
-  const result = await execFile(process.execPath, [join(directory, "verify.mjs"), directory, String(port), username, fingerprint], { timeout: 45000 })
-  process.stdout.write(result.stdout)
+  const worker = execFile(process.execPath, [join(directory, "verify.mjs"), directory, String(port), username, fingerprint, agent ? "agent" : ""], {
+    timeout: 45000 + (stressRounds ? 600000 : mixedMs), env: { ...process.env, SSH_AUTH_SOCK: agentSocket }
+  })
+  // Let the outer finally retire the isolated daemon and temporary keys on interruption.
+  const stop = () => worker.child.kill("SIGTERM")
+  process.once("SIGTERM", stop)
+  process.once("SIGINT", stop)
+  try {
+    worker.child.stdout.pipe(process.stdout, { end: false })
+    await worker
+  } finally {
+    process.off("SIGTERM", stop)
+    process.off("SIGINT", stop)
+  }
+  if (process.argv.includes("--electron")) {
+    const { verifyElectron } = await import("./verify-electron-local.mjs")
+    await verifyElectron({ repository, directory, username, port, fingerprint, agentSocket: agent ? agentSocket : undefined })
+  }
 } finally {
+  if (agent && agent.exitCode === null && agent.signalCode === null) agent.kill("SIGTERM")
   if (daemon && daemon.exitCode === null && daemon.signalCode === null) daemon.kill("SIGTERM")
   await daemonExit?.catch(() => undefined)
   await rm(directory, { recursive: true, force: true })

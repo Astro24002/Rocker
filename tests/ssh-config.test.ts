@@ -21,9 +21,9 @@ describe("OpenSSH config import", () => {
     })
   })
 
-  it("skips wildcard and incomplete host blocks", () => {
+  it("applies wildcard defaults without creating a wildcard host and uses the alias as the default hostname", () => {
     const profiles = parseOpenSSHConfig("Host *\n  User root\n\nHost empty\n  User root\n", "/tmp")
 
-    expect(profiles).toHaveLength(0)
+    expect(profiles).toMatchObject([{ name: "empty", host: "empty", username: "root" }])
   })
 })

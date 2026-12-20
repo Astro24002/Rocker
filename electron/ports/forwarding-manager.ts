@@ -363,10 +363,17 @@ export class ForwardingManager {
     }
   }
 
-  public async stopProfile(profileId: string): Promise<void> {
+  public async stopProfile(profileId: string, requester?: RuntimeOwner): Promise<void> {
     const pending = this.pendingProfiles.get(profileId)
+    const records = [...this.records.values()].filter(record => record.info.profileId === profileId)
+    // Renderer deletes are scoped to the requester. Host cleanup is application-wide.
+    if (requester && ((pending && !sameRuntimeOwner(pending.owner, requester)) || records.some(record =>
+      record.info.status !== "stopped" && !sameRuntimeOwner(record.owner, requester) &&
+      (record.info.status !== "error" || record.lease || record.listener || record.listenerClose)))) {
+      throw new Error("Port forwarding is owned by another window")
+    }
     pending?.controller.abort()
-    const ids = [...this.records.values()].filter((record) => record.info.profileId === profileId).map((record) => record.info.id)
+    const ids = records.map(record => record.info.id)
     const [stops, pendingResults] = await Promise.all([
       Promise.allSettled(ids.map((id) => this.stop(id))),
       Promise.allSettled(pending ? [pending.promise] : [])

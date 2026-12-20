@@ -10,6 +10,14 @@ import type { TerminalSessionEvent } from "./ssh/types"
 import type { ForwardingRuntimeEvent, SessionLaunchRequest, SftpRuntimeEvent } from "./ipc/bridge-contract"
 
 const bridge: RockerBridge = {
+  authentication: {
+    subscribe(listener) {
+      const handler = (_event: Electron.IpcRendererEvent, question: import("./ssh/auth-prompts").AuthEvent) => listener(question)
+      ipcRenderer.on(ipcChannels.authPrompt, handler)
+      return () => ipcRenderer.removeListener(ipcChannels.authPrompt, handler)
+    },
+    answer: (id, values) => ipcRenderer.invoke(ipcChannels.authAnswer, id, values)
+  },
   app: {
     platform: process.platform,
     minimize: () => ipcRenderer.invoke(ipcChannels.windowMinimize),
@@ -66,8 +74,8 @@ const bridge: RockerBridge = {
     remove: (workspaceId, path, kind) => ipcRenderer.invoke(ipcChannels.sftpRemove, workspaceId, path, kind),
     chooseUpload: (workspaceId, remoteDirectory, localPath) => ipcRenderer.invoke(ipcChannels.sftpChooseUpload, workspaceId, remoteDirectory, localPath),
     chooseDownload: (workspaceId, remotePath, suggestedName, localDirectory) => ipcRenderer.invoke(ipcChannels.sftpChooseDownload, workspaceId, remotePath, suggestedName, localDirectory),
-    upload: (selectionId, overwrite) => ipcRenderer.invoke(ipcChannels.sftpUpload, selectionId, overwrite),
-    download: (selectionId, overwrite) => ipcRenderer.invoke(ipcChannels.sftpDownload, selectionId, overwrite),
+    upload: (selectionId, overwrite, verify) => ipcRenderer.invoke(ipcChannels.sftpUpload, selectionId, overwrite, verify),
+    download: (selectionId, overwrite, verify) => ipcRenderer.invoke(ipcChannels.sftpDownload, selectionId, overwrite, verify),
     listTransfers: (workspaceId) => ipcRenderer.invoke(ipcChannels.sftpListTransfers, workspaceId),
     cancelTransfer: (taskId) => ipcRenderer.invoke(ipcChannels.sftpCancelTransfer, taskId),
     retryTransfer: (taskId) => ipcRenderer.invoke(ipcChannels.sftpRetryTransfer, taskId)

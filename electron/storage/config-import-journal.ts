@@ -29,6 +29,8 @@ export class ConfigImportJournalStore implements ConfigurationImportJournalStore
       defaultValue: {},
       recovery: "blocked",
       normalize: normalizeJournalDocument,
+      blockInvalid: value => isRecord(value) && value.journal !== undefined,
+      backupLatest: () => true,
       sensitive: true,
       onDiagnostic
     })
@@ -156,7 +158,7 @@ function normalizeJournalDocument(value: unknown): JournalDocument | undefined {
 }
 
 function normalizeJournal(value: unknown): ConfigurationImportJournal | undefined {
-  if (!isRecord(value) || value.version !== 1 || (value.state !== "pending" && value.state !== "committed")) return undefined
+  if (!isRecord(value) || (value.version !== 1 && value.version !== 2) || (value.state !== "pending" && value.state !== "committed")) return undefined
   if (!Array.isArray(value.hosts) || !Array.isArray(value.hostKeys) || value.hosts.length > maximumJournalEntries || value.hostKeys.length > maximumJournalEntries) {
     return undefined
   }
@@ -177,7 +179,7 @@ function normalizeJournal(value: unknown): ConfigurationImportJournal | undefine
   const forwardingProfiles = value.forwardingProfiles === undefined ? undefined : normalizeForwardingProfilesRollback(value.forwardingProfiles)
   if (value.forwardingProfiles !== undefined && !forwardingProfiles) return undefined
   return {
-    version: 1,
+    version: value.version,
     state: value.state,
     hosts,
     hostKeys,

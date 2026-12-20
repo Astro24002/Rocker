@@ -15,6 +15,7 @@
 
   .app-shell .session-state-dot,
   .app-shell .session-activity-dot,
+  .app-shell .session-transfer-ring,
   .app-shell .theme-swatch,
   .app-shell .editor-switch > span::after {
     corner-shape: round;

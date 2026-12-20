@@ -2,13 +2,15 @@ import { generateKeyPairSync } from "node:crypto"
 import { mkdtemp, mkdir, open as openFile, readdir, rename, rm, rmdir, stat, unlink, writeFile, type FileHandle } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, posix } from "node:path"
-import type { Socket } from "node:net"
+import { connect, type Socket } from "node:net"
 import { Server, type AuthContext, type PseudoTtyInfo, type SFTPWrapper, type ServerChannel, type Session, type WindowChangeInfo } from "ssh2"
 
 export const TEST_USERNAME = "rocker-test"
 export const TEST_PASSWORD = "rocker-password"
 
 export interface SshTestServerOptions {
+  jumpPort?: number
+  challenge?: "only" | "mfa"
   username?: string
   password?: string
   welcome?: string
@@ -158,7 +160,17 @@ export async function createSshTestServer(options: SshTestServerOptions = {}): P
       sockets.add(socket)
       socket.once("close", () => sockets.delete(socket))
     }
+    let passedPassword = options.challenge === "only"
     connection.on("authentication", (context) => {
+      if (options.challenge) {
+        if (context.method === "password" && context.password === TEST_PASSWORD) passedPassword = true
+        if (!passedPassword) return context.reject(["password"])
+        if (context.method !== "keyboard-interactive") return context.reject(["keyboard-interactive"], context.method === "password")
+        return context.prompt([{ prompt: "Account", echo: true }, { prompt: "Code", echo: false }], "Fixture", answers => {
+          if (answers[0] !== TEST_USERNAME || answers[1] !== "fixture-code") return context.reject()
+          context.prompt([{ prompt: "Second round", echo: false }], values => values[0] === "done" ? context.accept() : context.reject())
+        })
+      }
       const authenticate = (): void => {
         if (context.method === "password" && context.username === (options.username ?? TEST_USERNAME) && context.password === (options.password ?? TEST_PASSWORD)) context.accept()
         else context.reject()
@@ -167,6 +179,21 @@ export async function createSshTestServer(options: SshTestServerOptions = {}): P
       else authenticate()
     })
     connection.on("tcpip", (accept, reject, _details) => {
+      if (options.jumpPort) {
+        if (_details.destPort !== options.jumpPort || _details.destIP !== "127.0.0.1") return reject()
+        const upstream = connect(options.jumpPort, "127.0.0.1")
+        upstream.once("error", reject)
+        upstream.once("connect", () => {
+          upstream.removeListener("error", reject)
+          const channel = accept()
+          channel.on("error", () => upstream.destroy())
+          channel.on("close", () => upstream.destroy())
+          upstream.on("error", () => channel.destroy())
+          upstream.on("close", () => channel.destroy())
+          channel.pipe(upstream).pipe(channel)
+        })
+        return
+      }
       const mode = options.forwardingMode?.()
       if (mode === "reject") {
         reject()
@@ -466,7 +493,8 @@ function installSftpFixture(
       await handle.file.write(data, 0, data.length, offset)
       resources.writesWaiting += 1
       try {
-        await writeBarrier?.pause(handle.remotePath, closed.signal)
+        const target = handle.remotePath.replace(/\/\.rocker-[0-9a-f-]{36}-(.+)\.part$/, "/$1")
+        await writeBarrier?.pause(target, closed.signal)
       } finally {
         resources.writesWaiting = Math.max(0, resources.writesWaiting - 1)
       }

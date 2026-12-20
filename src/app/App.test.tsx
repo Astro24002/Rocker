@@ -23,6 +23,7 @@ import type { AppSettings, ConnectionHistoryItem, ForwardingProfileView, HostPro
 const terminalHarness = vi.hoisted(() => ({
   controller: {
     acceptOutput: vi.fn(),
+    remoteDirectory: vi.fn(),
     writeLocalNotice: vi.fn(),
     setChannelGeneration: vi.fn(),
     setConnected: vi.fn(),
@@ -108,6 +109,7 @@ let sftpListener: ((event: SftpRuntimeEvent) => void) | undefined
 beforeEach(() => {
   localStorage.clear()
   terminalHarness.controller.acceptOutput.mockReset()
+  terminalHarness.controller.remoteDirectory.mockReset()
   terminalHarness.controller.writeLocalNotice.mockReset()
   terminalHarness.controller.setChannelGeneration.mockReset()
   terminalHarness.controller.setConnected.mockReset()
@@ -309,35 +311,41 @@ describe("desktop workspace shell", () => {
     fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
     fireEvent.click(screen.getByRole("menuitem", { name: "Port forwarding" }))
 
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Host forwarding" })).toBeInTheDocument())
-    expect(screen.getByText("Rocker / Port Forwarding / G11")).toBeInTheDocument()
-    expect(document.querySelector(".ports-host-view[data-mode='host']")).toBeInTheDocument()
-    const pfButton = screen.getByRole("button", { name: "PF G11" })
-    expect(pfButton).toHaveAttribute("aria-current", "page")
+    expect(await screen.findByTitle("Switch host")).toHaveTextContent("G11")
+    expect(screen.getByRole("button", { name: "Port Forwarding" })).toHaveAttribute("aria-current", "page")
+    expect(screen.queryByRole("button", { name: /^PF / })).toBeNull()
     expect(screen.getByRole("button", { name: "SSH G11" })).not.toHaveAttribute("aria-current")
-    expect(workspace().sessions).toHaveLength(2)
-    const pfSessionId = workspace().activeSessionId
-    expect(pfSessionId).not.toBe(sshSessionId)
-    expect(workspace().sessions.find((session) => session.id === pfSessionId)).toMatchObject({ kind: "pf", hostId: host.id, label: host.name })
+    expect(workspace().activeSessionId).toBe(sshSessionId)
     expect(workspace().sessions.find((session) => session.id === sshSessionId)).toMatchObject({ hostId: host.id, label: host.name })
     expect(bridge.ports.createProfile).not.toHaveBeenCalled()
     expect(bridge.ports.startProfile).not.toHaveBeenCalled()
 
     fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
     fireEvent.click(screen.getByRole("menuitem", { name: "Port forwarding" }))
-    expect(workspace().sessions).toHaveLength(2)
-    expect(workspace().activeSessionId).toBe(pfSessionId)
-
+    expect(bridge.ports.openWorkspace).toHaveBeenCalledOnce()
+    expect(bridge.sftp.open).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole("button", { name: "Port Forwarding" }))
-    await waitFor(() => expect(document.querySelector(".ports-overview-view[data-mode='global']")).toBeInTheDocument())
-
+    expect(screen.getByRole("heading", { name: "Port Forwarding" })).toBeVisible()
     openHostAction("G11, SSH, root", "Open Forwarding")
-    await waitFor(() => expect(pfButton).toHaveAttribute("aria-current", "page"))
-    expect(workspace().sessions).toHaveLength(2)
-    expect(workspace().activeSessionId).toBe(pfSessionId)
+    expect(workspace().activeSessionId).toBe(sshSessionId)
+    expect(workspace().sessions).toHaveLength(1)
   })
 
-  it("opens the Host SFTP detail from an SSH session action", async () => {
+  it("does not send palette close to a remembered terminal behind PF", async () => {
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
+    render(<App />)
+    await screen.findByRole("button", { name: "SSH G11" })
+    fireEvent.click(screen.getByRole("button", { name: "Port Forwarding" }))
+    await screen.findByRole("heading", { name: "Port Forwarding" })
+    openPaletteShortcut()
+    const query = screen.getByRole("searchbox", { name: "Search commands" })
+    fireEvent.change(query, { target: { value: "close session" } })
+    await act(async () => { fireEvent.keyDown(query, { key: "Enter" }) })
+    expect(workspace().sessions).toHaveLength(1)
+    expect(bridge.sessions.close).not.toHaveBeenCalled()
+  })
+
+  it("opens files inside the issuing SSH entry without adding a sidebar row", async () => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
     render(<App />)
 
@@ -346,19 +354,89 @@ describe("desktop workspace shell", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "SFTP" }))
 
     await waitFor(() => expect(screen.getByRole("heading", { name: "G11" })).toBeInTheDocument())
-    const sftpButton = screen.getByRole("button", { name: "SFTP G11" })
-    expect(sftpButton).toHaveAttribute("aria-current", "page")
-    const sftpSessionId = sftpButton.getAttribute("data-session-id")
-    expect(sftpSessionId).toBeTruthy()
-    await waitFor(() => expect(bridge.sftp.open).toHaveBeenCalledWith(sftpSessionId, host.id))
+    const ssh = screen.getByRole("button", { name: "SSH G11" })
+    expect(ssh).toHaveAttribute("aria-current", "page")
+    expect(screen.queryByRole("button", { name: "SFTP G11" })).toBeNull()
+    expect(document.querySelector(".sftp-route-breadcrumb")).toBeNull()
+    expect(workspace().activeSessionId).toBe(ssh.getAttribute("data-session-id"))
+    await waitFor(() => expect(bridge.sftp.open).toHaveBeenCalledWith(expect.any(String), host.id))
+    expect(bridge.sftp.open.mock.calls[0][0]).not.toBe(workspace().activeSessionId)
     expect(screen.getByRole("heading", { name: "Local" })).toBeInTheDocument()
     expect(document.querySelectorAll(".sftp-file-pane")).toHaveLength(2)
     expect(screen.getByRole("main")).toHaveAttribute("data-active-view", "sftp")
   })
 
-  it("duplicates SFTP and PF sessions into new windows with their type-specific context", async () => {
+  it("keeps the two file views of duplicate PTYs separate, including errors and explicit home fallback", async () => {
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshotWithTwoSessions(host.id)))
+    terminalHarness.controller.remoteDirectory.mockReturnValueOnce("/opt/rocker").mockReturnValueOnce("/var/log")
+    render(<App />)
+    await waitFor(() => expect(workspace().sessions.map(item => item.state)).toEqual(["connected", "connected"]))
+    const showFiles = (name: string) => {
+      fireEvent.contextMenu(screen.getByRole("button", { name }))
+      fireEvent.click(screen.getByRole("menuitem", { name: "SFTP" }))
+    }
+    showFiles("SSH G11")
+    await waitFor(() => expect(bridge.sftp.list).toHaveBeenCalledWith(expect.any(String), "/opt/rocker"))
+    const first = bridge.sftp.list.mock.calls[0][0]
+    bridge.sftp.list.mockRejectedValueOnce(new Error("Permission denied"))
+    showFiles("SSH G11 copy")
+    const home = await screen.findByRole("button", { name: "Open login home directory" })
+    expect(screen.getByText("Permission denied")).toBeVisible()
+    const second = bridge.sftp.list.mock.calls[1][0]
+    expect(first).not.toEqual(second)
+    expect(bridge.sftp.list).toHaveBeenLastCalledWith(second, "/var/log")
+    fireEvent.click(home)
+    await waitFor(() => expect(bridge.sftp.list).toHaveBeenLastCalledWith(second, "."))
+    expect(bridge.sessions.open).toHaveBeenCalledTimes(2)
+    expect(bridge.sftp.close).not.toHaveBeenCalled()
+  })
+
+  it("keeps SSH unread and transfer progress independent, and protects both files and forwarding on close", async () => {
+    const saved = workspaceSnapshotWithTwoSessions(host.id)
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], saved))
+    bridge.ports.listOverview.mockResolvedValue([forwardingRow()])
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true)
+    try {
+      render(<App />)
+      const ssh = await screen.findByRole("button", { name: "SSH G11" })
+      const other = screen.getByRole("button", { name: "SSH G11 copy" })
+      fireEvent.contextMenu(ssh)
+      fireEvent.click(screen.getByRole("menuitem", { name: "SFTP" }))
+      await waitFor(() => expect(bridge.sftp.list).toHaveBeenCalled())
+      const workspaceId = bridge.sftp.list.mock.calls[0][0]
+      const task: SftpTransferTask = {
+        id: "one", workspaceId, hostId: host.id, direction: "download", name: "a", remotePath: "/a",
+        status: "running", bytesTransferred: 42, totalBytes: 100, attempt: 1,
+        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+      }
+      bridge.sftp.listTransfers.mockResolvedValue([task])
+      act(() => {
+        sftpListener!({ kind: "transfer", task })
+        sessionListener!({ kind: "output", packet: { sessionId: saved.activeSessionId, channelGeneration: 1, sequence: 1, bytes: Uint8Array.of(65) } })
+      })
+      expect(ssh).toHaveAttribute("aria-description", "New activity, SFTP: Downloading 42%")
+      expect(other).not.toHaveAttribute("aria-description")
+      fireEvent.click(ssh)
+      expect(ssh.querySelector(".session-activity-dot")).toBeNull()
+      expect(ssh.querySelector(".session-transfer-ring")).toHaveAttribute("data-state", "download")
+      fireEvent.click(screen.getByRole("button", { name: "Close G11" }))
+      await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/separate SFTP entry.*Port Forwarding/s)))
+      expect(ssh).toHaveAttribute("aria-current", "page")
+      expect(bridge.sessions.close).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole("button", { name: "Close G11" }))
+      const detached = await screen.findByRole("button", { name: "SFTP G11" })
+      expect(detached).toHaveAttribute("data-session-id", workspaceId)
+      expect(detached).toHaveAttribute("aria-description", "SFTP: Downloading 42%")
+      expect(bridge.sessions.close).toHaveBeenCalledExactlyOnceWith(saved.activeSessionId)
+      expect(bridge.sftp.cancelTransfer).not.toHaveBeenCalled()
+      expect(bridge.sftp.close).not.toHaveBeenCalled()
+      expect(bridge.ports.stop).not.toHaveBeenCalled()
+    } finally { confirm.mockRestore() }
+  })
+
+  it("duplicates SSH and SFTP with their context but has no PF row to duplicate", async () => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
-    bridge.ports.listForHost.mockResolvedValue([forwardingRow()])
+    bridge.ports.listOverview.mockResolvedValue([forwardingRow()])
     bridge.sftp.list.mockImplementation(async (workspaceId: string, path: string) => ({
       workspaceId,
       path: path === "." ? "/" : path,
@@ -390,35 +468,33 @@ describe("desktop workspace shell", () => {
       path: "/etc"
     })
 
-    await openForwardingSession("G11, SSH, root")
-    fireEvent.contextMenu(screen.getByRole("button", { name: "PF G11" }))
-    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate in a new window" }))
-    expect(bridge.sessions.duplicateInNewWindow).toHaveBeenLastCalledWith({
-      hostId: host.id,
-      kind: "pf",
-      label: "G11",
-      profileId: "profile-1"
-    })
+    await openForwardingDetail("G11, SSH, root")
+    expect(screen.queryByRole("button", { name: /^PF / })).toBeNull()
+    expect(bridge.sessions.duplicateInNewWindow).toHaveBeenCalledTimes(2)
   })
 
   it.each(["ssh", "sftp", "pf"] as const)("retains an early new-window %s launch until bootstrap completes", async (kind) => {
     const initial = deferred<AppBootstrapSnapshot>()
     bridge.bootstrap.load.mockReturnValue(initial.promise)
     bridge.hosts.list.mockResolvedValue([host])
-    bridge.ports.listForHost.mockResolvedValue([forwardingRow()])
+    bridge.ports.listOverview.mockResolvedValue([forwardingRow()])
     render(<App />)
     await waitFor(() => expect(sessionLaunchListener).toBeTypeOf("function"))
     act(() => sessionLaunchListener!({ hostId: host.id, kind, label: "G11 copied", path: "/etc", profileId: "profile-1" }))
     expect(bridge.hosts.list).not.toHaveBeenCalled()
     expect(bridge.sessions.open).not.toHaveBeenCalled()
     await act(async () => { initial.resolve(bootstrapSnapshot([host], undefined)) })
-
+    if (kind === "pf") {
+      expect(await screen.findByTitle("Switch host")).toHaveTextContent("G11")
+      expect(bridge.sessions.open).not.toHaveBeenCalled()
+      expect(screen.queryByRole("button", { name: /^PF / })).toBeNull()
+      return
+    }
     await waitFor(() => expect(screen.getByRole("button", { name: `${kind.toUpperCase()} G11 copied` })).toHaveAttribute("aria-current", "page"))
     await waitFor(() => expect(bridge.workspace.save).toHaveBeenCalledWith(expect.objectContaining({ sessions: [expect.objectContaining({ ...(kind === "ssh" ? {} : { kind }), hostId: host.id, label: "G11 copied" })] })))
     if (kind === "ssh") await waitFor(() => expect(bridge.sessions.open).toHaveBeenCalledWith(expect.objectContaining({ hostId: host.id, forceNewConnection: true })))
     else expect(bridge.sessions.open).not.toHaveBeenCalled()
     if (kind === "sftp") await waitFor(() => expect(bridge.sftp.list).toHaveBeenCalledWith(expect.any(String), "/etc"))
-    if (kind === "pf") expect(screen.getByText("Rocker / Port Forwarding / G11")).toBeVisible()
   })
 
   it("waits for initial restore admission before consuming a queued window launch", async () => {
@@ -437,20 +513,17 @@ describe("desktop workspace shell", () => {
     expect(workspace().sessions).toHaveLength(2)
   })
 
-  it.each(["ssh", "pf"] as const)("does not open a %s launch after asynchronous preparation outlives its window", async (kind) => {
+  it("drops an SSH launch when asynchronous preparation outlives its window", async () => {
     const hosts = deferred<HostProfile[]>()
-    const profiles = deferred<ReturnType<typeof forwardingRow>[]>()
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined))
-    bridge.hosts.list.mockImplementation(() => kind === "ssh" ? hosts.promise : Promise.resolve([host]))
-    bridge.ports.listForHost.mockReturnValue(profiles.promise)
+    bridge.hosts.list.mockReturnValue(hosts.promise)
     const view = render(<App />)
     await screen.findByRole("button", { name: "G11, SSH, root" })
-    act(() => sessionLaunchListener!({ hostId: host.id, kind, profileId: "profile-1" }))
-    await waitFor(() => expect(kind === "ssh" ? bridge.hosts.list : bridge.ports.listForHost).toHaveBeenCalledOnce())
+    act(() => sessionLaunchListener!({ hostId: host.id, kind: "ssh" }))
+    await waitFor(() => expect(bridge.hosts.list).toHaveBeenCalledOnce())
     view.unmount()
-    await act(async () => { hosts.resolve([host]); profiles.resolve([forwardingRow()]) })
+    await act(async () => hosts.resolve([host]))
     expect(bridge.sessions.open).not.toHaveBeenCalled()
-    expect(bridge.ports.openWorkspace).not.toHaveBeenCalled()
   })
 
   it("retains a queued launch while security storage is blocked and runs it after recovery", async () => {
@@ -471,17 +544,18 @@ describe("desktop workspace shell", () => {
     const initial = deferred<AppBootstrapSnapshot>()
     bridge.bootstrap.load.mockReturnValue(initial.promise)
     bridge.hosts.list.mockResolvedValue([host])
-    bridge.ports.listForHost.mockResolvedValue([forwardingRow()])
+    bridge.ports.listOverview.mockResolvedValue([forwardingRow()])
     render(<App />)
     await waitFor(() => expect(sessionLaunchListener).toBeTypeOf("function"))
     act(() => {
       for (const kind of ["ssh", "ssh", "sftp", "sftp", "pf", "pf"] as const) sessionLaunchListener!({ hostId: host.id, kind, label: `G11 ${kind}`, profileId: "profile-1" })
     })
     await act(async () => { initial.resolve(bootstrapSnapshot([host], undefined)) })
-    await waitFor(() => expect(screen.getByRole("button", { name: "PF G11 pf" })).toHaveAttribute("aria-current", "page"))
-    await waitFor(() => expect(bridge.hosts.list).toHaveBeenCalledTimes(6))
-    expect(workspace().sessions.map(session => session.kind)).toEqual(["ssh", "ssh", "sftp", "pf"])
-    expect(new Set(workspace().sessions.map(session => session.id)).size).toBe(4)
+    expect(await screen.findByTitle("Switch host")).toHaveTextContent("G11")
+    expect(screen.getByRole("button", { name: "Port Forwarding" })).toHaveAttribute("aria-current", "page")
+    expect(screen.queryByRole("button", { name: /^PF / })).toBeNull()
+    expect(workspace().sessions.map(session => session.kind)).toEqual(["ssh", "ssh", "sftp"])
+    expect(new Set(workspace().sessions.map(session => session.id)).size).toBe(3)
     await waitFor(() => expect(bridge.sessions.open).toHaveBeenCalledTimes(2))
     expect(bridge.ports.startProfile).not.toHaveBeenCalled()
   })
@@ -504,7 +578,7 @@ describe("desktop workspace shell", () => {
   it("opens type-specific workspaces from new-window launch requests", async () => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined))
     bridge.hosts.list.mockResolvedValue([host])
-    bridge.ports.listForHost.mockResolvedValue([forwardingRow()])
+    bridge.ports.listOverview.mockResolvedValue([forwardingRow()])
     render(<App />)
 
     const openImplementation = bridge.sftp.open.getMockImplementation()!
@@ -541,9 +615,9 @@ describe("desktop workspace shell", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "SFTP G11 files" })).not.toBeInTheDocument())
 
     act(() => sessionLaunchListener!({ hostId: host.id, kind: "pf", label: "G11 forward", profileId: "profile-1" }))
-    await waitFor(() => expect(screen.getByRole("button", { name: "PF G11 forward" })).toHaveAttribute("aria-current", "page"))
-    expect(screen.getByRole("heading", { name: "Host forwarding" })).toBeInTheDocument()
-    expect(screen.getByText("Rocker / Port Forwarding / G11")).toBeInTheDocument()
+    expect(await screen.findByTitle("Switch host")).toHaveTextContent("G11")
+    expect(screen.getByRole("button", { name: "Port Forwarding" })).toHaveAttribute("aria-current", "page")
+    expect(screen.queryByRole("button", { name: /^PF / })).toBeNull()
   })
 
   it("keeps the host name and host forwarding page when a named port rule opens a PF session", async () => {
@@ -555,23 +629,13 @@ describe("desktop workspace shell", () => {
     render(<App />)
 
     fireEvent.click(await screen.findByRole("button", { name: "Port Forwarding" }))
-    fireEvent.click(await screen.findByRole("button", { name: "View details" }))
-    const pfButton = await screen.findByRole("button", { name: "PF G11" })
-    expect(pfButton).toHaveAttribute("aria-current", "page")
-    expect(screen.getByText("Rocker / Port Forwarding / G11")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Port Forwarding" })).not.toHaveAttribute("aria-current")
-    expect([...document.querySelectorAll(".session-activate-button")].map((button) => button.getAttribute("aria-label"))).toEqual(["PF G11"])
-    expect(screen.queryByRole("button", { name: "PF 5174" })).not.toBeInTheDocument()
-
+    fireEvent.click(await screen.findByRole("button", { name: "Details G11" }))
+    expect(await screen.findByTitle("Switch host")).toHaveTextContent("G11")
+    expect(screen.getByRole("button", { name: "Port Forwarding" })).toHaveAttribute("aria-current", "page")
+    expect(screen.queryByRole("button", { name: /^PF / })).toBeNull()
+    expect(screen.getByText("5174")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "Port Forwarding" }))
-    fireEvent.click(await screen.findByRole("button", { name: "View details" }))
-    expect(screen.getAllByRole("button", { name: "PF G11" })).toHaveLength(1)
-    expect(pfButton).toHaveAttribute("aria-current", "page")
-
-    fireEvent.click(screen.getByRole("button", { name: "Hosts" }))
-    fireEvent.click(pfButton)
-    expect(screen.getByText("Rocker / Port Forwarding / G11")).toBeInTheDocument()
-    expect(pfButton).toHaveAttribute("aria-current", "page")
+    expect(screen.getByRole("heading", { name: "Port Forwarding" })).toBeVisible()
   })
 
   it("restores a rule-backed PF session into its host forwarding details", async () => {
@@ -582,15 +646,32 @@ describe("desktop workspace shell", () => {
       activeSessionId: sessionId,
       sessions: [{ sessionId, hostId: host.id, label: "G11", kind: "pf", profileId: "profile-1" }]
     }))
-    bridge.ports.listForHost.mockResolvedValue([forwardingRow()])
+    bridge.ports.listOverview.mockResolvedValue([forwardingRow()])
     render(<App />)
 
-    await waitFor(() => expect(screen.getByText("Rocker / Port Forwarding / G11")).toBeInTheDocument())
-    expect(screen.getByRole("button", { name: "PF G11" })).toHaveAttribute("aria-current", "page")
+    expect(await screen.findByTitle("Switch host")).toHaveTextContent("G11")
+    expect(screen.getByRole("button", { name: "Port Forwarding" })).toHaveAttribute("aria-current", "page")
+    expect(screen.queryByRole("button", { name: /^PF / })).toBeNull()
+    expect(bridge.ports.openWorkspace).not.toHaveBeenCalled()
     expect(bridge.sessions.open).not.toHaveBeenCalled()
   })
 
-  it("keeps PF sessions but clears the deleted rule reference after overview deletion", async () => {
+  it("falls back to overview for a deleted legacy PF target even if its name was reused", async () => {
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], {
+      workspaceId: "11111111-1111-4111-8111-111111111111",
+      maximized: false,
+      activeSessionId: "removed-pf",
+      sessions: [{ sessionId: "removed-pf", hostId: "old-id", label: host.name, kind: "pf" }]
+    }))
+    render(<App />)
+    expect(await screen.findByText("Host unavailable")).toBeVisible()
+    expect(screen.getByRole("heading", { name: "Port Forwarding" })).toBeVisible()
+    expect(screen.queryByTitle("Switch host")).toBeNull()
+    expect(bridge.ports.openWorkspace).not.toHaveBeenCalled()
+    expect(bridge.sessions.open).not.toHaveBeenCalled()
+  })
+
+  it("removes a rule without affecting the surviving SSH selection", async () => {
     const sessionId = "44444444-4444-4444-8444-444444444444"
     const snapshot = workspaceSnapshot(host.id)
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], {
@@ -601,17 +682,15 @@ describe("desktop workspace shell", () => {
     bridge.ports.listOverview.mockResolvedValue([forwardingRow()])
     render(<App />)
 
-    await waitFor(() => expect(workspace().sessions.find((session) => session.id === sessionId)).toMatchObject({ profileId: "profile-1" }))
+    await screen.findByTitle("Switch host")
     fireEvent.click(screen.getByRole("button", { name: "Port Forwarding" }))
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true)
     try {
+      fireEvent.click(await screen.findByRole("button", { name: "Actions G11" }))
       fireEvent.click(await screen.findByRole("button", { name: "Remove forwarding profile" }))
       await waitFor(() => expect(bridge.ports.removeProfile).toHaveBeenCalledWith("profile-1"))
-      await waitFor(() => expect(workspace().sessions.find((session) => session.id === sessionId)).toMatchObject({
-        kind: "pf", profileId: undefined, forwardingId: undefined, forwardingStatus: "stopped", state: "disconnected"
-      }))
-      expect(workspace().sessions).toHaveLength(2)
-      expect(workspace().activeSessionId).toBe(sessionId)
+      expect(workspace().sessions).toHaveLength(1)
+      expect(workspace().activeSessionId).toBe(snapshot.activeSessionId)
       expect(workspace().sessions.some((session) => session.kind === "ssh")).toBe(true)
     } finally {
       confirm.mockRestore()
@@ -626,16 +705,12 @@ describe("desktop workspace shell", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "G11, SSH, root" })).toBeInTheDocument())
     openHostAction("G11, SSH, root", "Open Forwarding")
 
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Host forwarding" })).toBeInTheDocument())
-    expect(screen.getByText("Rocker / Port Forwarding / G11")).toBeInTheDocument()
-    expect(document.querySelector(".ports-host-view[data-mode='host']")).toBeInTheDocument()
-    expect(document.querySelector(".ports-overview-view[data-mode='global']")).not.toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "PF G11" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "PF G11" })).toHaveAttribute("aria-current", "page")
-    expect(screen.getByRole("button", { name: "Port Forwarding" })).not.toHaveAttribute("aria-current")
+    expect(await screen.findByTitle("Switch host")).toHaveTextContent("G11")
+    expect(screen.getByRole("button", { name: "Port Forwarding" })).toHaveAttribute("aria-current", "page")
+    expect(screen.queryByRole("button", { name: /^PF / })).toBeNull()
     expect(bridge.sessions.open).not.toHaveBeenCalled()
-    const pfId = screen.getByRole("button", { name: "PF G11" }).getAttribute("data-session-id")!
-    await waitFor(() => expect(bridge.ports.openWorkspace).toHaveBeenCalledWith(pfId, host.id))
+    expect(bridge.ports.openWorkspace).toHaveBeenCalledWith(expect.any(String), host.id)
+    const pfId = bridge.ports.openWorkspace.mock.calls[0][0]
     const scan = await screen.findByRole("button", { name: "Scan remote services" })
     await waitFor(() => expect(scan).toBeEnabled())
     fireEvent.click(scan)
@@ -643,13 +718,8 @@ describe("desktop workspace shell", () => {
     expect(bridge.ports.createProfile).not.toHaveBeenCalled()
     expect(bridge.ports.startProfile).not.toHaveBeenCalled()
 
-    openHostAction("G11, SSH, root", "Open Forwarding")
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Host forwarding" })).toBeInTheDocument())
-    expect(screen.getAllByRole("button", { name: "PF G11" })).toHaveLength(1)
-    // One initial open and one scan readiness check; navigating did not reopen.
-    expect(bridge.ports.openWorkspace).toHaveBeenCalledTimes(2)
-    fireEvent.contextMenu(screen.getByRole("button", { name: "PF G11" }))
-    fireEvent.click(screen.getByRole("menuitem", { name: "Close" }))
+    expect(bridge.ports.openWorkspace).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole("button", { name: "Forwarding overview" }))
     await waitFor(() => expect(bridge.ports.closeWorkspace).toHaveBeenCalledWith(pfId))
     expect(bridge.ports.stop).not.toHaveBeenCalled()
   })
@@ -665,9 +735,10 @@ describe("desktop workspace shell", () => {
     bridge.ports.listForHost.mockResolvedValue([])
     render(<App />)
 
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Host forwarding" })).toBeInTheDocument())
-    expect(screen.getByRole("button", { name: "PF G11" })).toHaveAttribute("aria-current", "page")
-    expect(document.querySelector(".ports-overview-view[data-mode='global']")).not.toBeInTheDocument()
+    expect(await screen.findByTitle("Switch host")).toHaveTextContent("G11")
+    expect(screen.getByRole("button", { name: "Port Forwarding" })).toHaveAttribute("aria-current", "page")
+    expect(screen.queryByRole("button", { name: /^PF / })).toBeNull()
+    expect(bridge.ports.openWorkspace).not.toHaveBeenCalled()
     expect(bridge.sessions.open).not.toHaveBeenCalled()
   })
 
@@ -678,27 +749,25 @@ describe("desktop workspace shell", () => {
     render(<App />)
 
     fireEvent.click(await screen.findByRole("button", { name: "Port Forwarding" }))
-    fireEvent.click(await screen.findByRole("button", { name: "View details" }))
-
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Host forwarding" })).toBeInTheDocument())
-    expect(document.querySelector(".ports-overview-view[data-mode='global']")).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByRole("button", { name: "Details G11" }))
+    expect(await screen.findByTitle("Switch host")).toHaveTextContent("G11")
+    expect(screen.getByRole("button", { name: "Port Forwarding" })).toHaveAttribute("aria-current", "page")
+    expect(screen.queryByRole("button", { name: /^PF / })).toBeNull()
   })
 
-  it("returns to the global overview when the last Host session closes", async () => {
+  it("keeps the host detail open when the last terminal closes", async () => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
     render(<App />)
 
     await waitFor(() => expect(workspace().sessions).toHaveLength(1))
     fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
     fireEvent.click(screen.getByRole("menuitem", { name: "Port forwarding" }))
-    await waitFor(() => expect(document.querySelector(".ports-host-view[data-mode='host']")).toBeInTheDocument())
-
-    fireEvent.contextMenu(screen.getByRole("button", { name: "PF G11" }))
+    await screen.findByTitle("Switch host")
+    fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
     fireEvent.click(screen.getByRole("menuitem", { name: "Close" }))
-
-    await waitFor(() => expect(document.querySelector(".ports-overview-view[data-mode='global']")).toBeInTheDocument())
-    expect(document.querySelector(".ports-host-view[data-mode='host']")).not.toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "SSH G11" })).toBeInTheDocument()
+    expect(screen.getByTitle("Switch host")).toHaveTextContent("G11")
+    expect(bridge.ports.closeWorkspace).not.toHaveBeenCalled()
+    expect(bridge.ports.stop).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -807,6 +876,29 @@ describe("desktop workspace shell", () => {
     expect(new Set(workspace().sessions.map((session) => session.id)).size).toBe(4)
     expect(workspace().activeSessionId).toBe(workspace().sessions[3].id)
     await waitFor(() => expect(bridge.sessions.open).toHaveBeenCalledWith(expect.objectContaining({ sessionId: workspace().sessions[3].id, hostId: host.id })))
+  })
+
+  it.each(["password", "privateKey"])("confirms the credentials of a new SSH command before saving and connecting with %s", async method => {
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined))
+    render(<App />)
+    const search = await screen.findByPlaceholderText("Find a host or ssh user@hostname")
+    fireEvent.change(search, { target: { value: "ssh deploy@new.example -p 2222" } })
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }))
+    expect(screen.getByLabelText("Authentication")).toHaveValue("password")
+    expect(screen.getByLabelText("Password")).toBeRequired()
+    expect(bridge.hosts.save).not.toHaveBeenCalled()
+    expect(bridge.sessions.open).not.toHaveBeenCalled()
+    if (method === "privateKey") {
+      fireEvent.change(screen.getByLabelText("Authentication"), { target: { value: method } })
+      fireEvent.change(screen.getByLabelText("Private key path"), { target: { value: "/keys/fixture" } })
+    } else fireEvent.change(screen.getByLabelText("Password"), { target: { value: "fixture" } })
+    fireEvent.click(screen.getByRole("button", { name: "Save and connect" }))
+    await waitFor(() => expect(bridge.sessions.open).toHaveBeenCalledOnce())
+    expect(bridge.hosts.save).toHaveBeenCalledWith({
+      profile: expect.objectContaining({ id: bridge.sessions.open.mock.calls[0][0].hostId, host: "new.example", port: 2222,
+        username: "deploy", authMethod: method, ...(method === "privateKey" ? { identityFile: "/keys/fixture" } : {}) }),
+      credentials: method === "privateKey" ? {} : { password: "fixture" }
+    })
   })
 
   it("keeps HostEditor save errors when the host mutation rejects", async () => {
@@ -1230,14 +1322,14 @@ describe("desktop workspace shell", () => {
     }
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined, { workspace: { health: blockedHealth("workspace") } }))
     bridge.bootstrap.retry.mockResolvedValue({ workspace: { health: okHealth("workspace"), value: saved } })
-    bridge.ports.listForHost.mockResolvedValue([forwardingRow()])
+    bridge.ports.listOverview.mockResolvedValue([forwardingRow()])
     render(<App />)
 
     fireEvent.click(await screen.findByRole("button", { name: "Retry" }))
 
-    await waitFor(() => expect(screen.getByText("Rocker / Port Forwarding / G11")).toBeVisible())
-    expect(screen.getByRole("button", { name: "PF G11" })).toHaveAttribute("aria-current", "page")
-    expect(screen.getByRole("button", { name: "Port Forwarding" })).not.toHaveAttribute("aria-current", "page")
+    expect(await screen.findByTitle("Switch host")).toHaveTextContent("G11")
+    expect(screen.getByRole("button", { name: "Port Forwarding" })).toHaveAttribute("aria-current", "page")
+    expect(screen.queryByRole("button", { name: /^PF / })).toBeNull()
     expect(bridge.sessions.open).not.toHaveBeenCalled()
     expect(bridge.ports.stop).not.toHaveBeenCalled()
   })
@@ -1654,11 +1746,12 @@ describe("desktop workspace shell", () => {
     act(() => sftpListener!({ kind: "transfer", task }))
 
     const sftpButton = screen.getByRole("button", { name: "SFTP G11 files" })
-    await waitFor(() => expect(sftpButton.querySelector(".session-activity-dot")).toBeInTheDocument())
+    await waitFor(() => expect(sftpButton.querySelector(".session-transfer-ring")).toBeInTheDocument())
+    expect(sftpButton.querySelector(".session-activity-dot")).toBeNull()
 
     bridge.sftp.listTransfers.mockResolvedValue([{ ...task, status: "completed" }])
     act(() => sftpListener!({ kind: "transfer", task: { ...task, status: "completed" } }))
-    await waitFor(() => expect(sftpButton.querySelector(".session-activity-dot")).toBeNull())
+    await waitFor(() => expect(sftpButton.querySelector(".session-transfer-ring")).toBeNull())
   })
 
   it("keeps a missing restored host closable without opening a network session", async () => {
@@ -2067,7 +2160,7 @@ describe("desktop workspace shell", () => {
   it("opens mixed SSH, SFTP, and PF sessions for the same host without extra reconnects", async () => {
     const other = { ...host, id: "host-b", name: "G12", host: "other.example" }
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host, other], workspaceSnapshot(host.id)))
-    bridge.ports.listForHost.mockResolvedValue([forwardingRow()])
+    bridge.ports.listOverview.mockResolvedValue([forwardingRow()])
     render(<App />)
 
     await waitFor(() => expect(workspace().sessions).toHaveLength(1))
@@ -2081,10 +2174,11 @@ describe("desktop workspace shell", () => {
     expect(screen.getByTestId("terminal-workspace-mock").closest(".terminal-workspace-host")).toHaveAttribute("hidden")
     expect(screen.getByTestId("workspace-stage").querySelector(".session-info-bar")).not.toBeInTheDocument()
 
-    await openForwardingSession("G11, SSH, root")
-    await waitFor(() => expect(screen.getByRole("button", { name: "PF G11" })).toHaveAttribute("data-active", "true"))
-    expect(screen.getByRole("heading", { name: "Host forwarding" })).toBeInTheDocument()
-    expect(screen.getAllByText(/127\.0\.0\.1:3000/)).not.toHaveLength(0)
+    await openForwardingDetail("G11, SSH, root")
+    expect(await screen.findByTitle("Switch host")).toHaveTextContent("G11")
+    expect(screen.getByRole("button", { name: "Port Forwarding" })).toHaveAttribute("aria-current", "page")
+    expect(screen.queryByRole("button", { name: /^PF / })).toBeNull()
+    expect(screen.getByTitle("127.0.0.1:3000")).toBeInTheDocument()
 
     openHostAction("G12, SSH, root", "Open SSH")
     await waitFor(() => expect(screen.getByRole("button", { name: "SSH G12" })).toBeInTheDocument())
@@ -2110,9 +2204,9 @@ describe("desktop workspace shell", () => {
     expect(workspace().sessions).toHaveLength(1)
   })
 
-  it("keeps SFTP path and PF content mounted across session switches", async () => {
+  it("keeps SFTP mounted and releases only PF discovery across switches", async () => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
-    bridge.ports.listForHost.mockResolvedValue([forwardingRow()])
+    bridge.ports.listOverview.mockResolvedValue([forwardingRow()])
     bridge.sftp.list.mockImplementation(async (workspaceId: string, path: string) => ({
       workspaceId,
       path: path === "." ? "/" : path,
@@ -2131,16 +2225,13 @@ describe("desktop workspace shell", () => {
     expect(remoteHidden).toBeChecked()
     const reads = bridge.sftp.list.mock.calls.length
     const opens = bridge.sftp.open.mock.calls.length
-    await openForwardingSession("G11, SSH, root")
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Host forwarding" })).toBeInTheDocument())
+    await openForwardingDetail("G11, SSH, root")
+    expect(screen.getByTitle("Switch host")).toHaveTextContent("G11")
 
     const sftpId = screen.getByRole("button", { name: "SFTP G11" }).getAttribute("data-session-id")
-    const pfId = screen.getByRole("button", { name: "PF G11" }).getAttribute("data-session-id")
     const sftpHost = document.querySelector(`.session-content-host[data-session-id="${sftpId}"]`) as HTMLElement
-    const pfHost = document.querySelector(`.session-content-host[data-session-id="${pfId}"]`) as HTMLElement
     expect(sftpHost).toHaveAttribute("hidden")
-    expect(pfHost).not.toHaveAttribute("hidden")
-    expect(screen.getByText("Rocker / Port Forwarding / G11")).toBeInTheDocument()
+    expect(document.querySelector(".pf-screen")).toBeVisible()
 
     fireEvent.click(screen.getByRole("button", { name: "SFTP G11" }))
     expect(document.querySelector(`.session-content-host[data-session-id="${sftpId}"]`)).toBe(sftpHost)
@@ -2148,26 +2239,22 @@ describe("desktop workspace shell", () => {
     expect(screen.getAllByRole("checkbox", { name: "Show hidden files" })[1]).toBeChecked()
     expect(bridge.sftp.list).toHaveBeenCalledTimes(reads)
     expect(bridge.sftp.open).toHaveBeenCalledTimes(opens)
-    expect(pfHost).toHaveAttribute("hidden")
+    expect(bridge.ports.closeWorkspace).toHaveBeenCalledOnce()
     expect(screen.getByRole("heading", { name: "G11" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "etc" })).toHaveAttribute("aria-current", "location")
     expect(bridge.sftp.list).toHaveBeenLastCalledWith(expect.any(String), "/etc")
     expect(screen.getByTestId("workspace-stage").querySelector(".session-info-bar")).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole("button", { name: "PF G11" }))
-    expect(document.querySelector(".ports-host-view")).not.toBeNull()
-    await waitFor(() => expect(screen.getByText("Rocker / Port Forwarding / G11")).toBeInTheDocument())
-    expect(screen.getByRole("button", { name: "PF G11" })).toHaveAttribute("aria-current", "page")
+    await openForwardingDetail("G11, SSH, root")
 
     fireEvent.click(screen.getByRole("button", { name: "SSH G11" }))
     expect(sftpHost).toHaveAttribute("hidden")
-    expect(pfHost).toHaveAttribute("hidden")
+    expect(bridge.ports.closeWorkspace).toHaveBeenCalledTimes(2)
     expect(bridge.sessions.open).toHaveBeenCalledTimes(1)
     expect(bridge.ports.stop).not.toHaveBeenCalled()
   })
 
   it.each([
-    ["Open Forwarding", "PF G11", "Host forwarding"],
     ["Open SFTP", "SFTP G11", "Local"]
   ])("returns to the selected session page after %s and closing a newer SSH session", async (action, label, heading) => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined))
@@ -2187,14 +2274,14 @@ describe("desktop workspace shell", () => {
 
   it("closes mixed sessions independently without stopping siblings on the same host", async () => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
-    bridge.ports.listForHost.mockResolvedValue([forwardingRow()])
+    bridge.ports.listOverview.mockResolvedValue([forwardingRow()])
     render(<App />)
 
     await waitFor(() => expect(workspace().sessions).toHaveLength(1))
     const sshSessionId = workspace().sessions[0].id
     openHostAction("G11, SSH, root", "Open SFTP")
-    await openForwardingSession("G11, SSH, root")
-    await waitFor(() => expect(screen.getByRole("button", { name: "PF G11" })).toBeInTheDocument())
+    await openForwardingDetail("G11, SSH, root")
+    expect(screen.getByTitle("Switch host")).toHaveTextContent("G11")
 
     fireEvent.click(screen.getByRole("button", { name: "SSH G11" }))
     fireEvent.contextMenu(screen.getByRole("button", { name: "SFTP G11" }))
@@ -2202,23 +2289,24 @@ describe("desktop workspace shell", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "SFTP G11" })).not.toBeInTheDocument())
     expect(workspace().activeSessionId).toBe(sshSessionId)
     expect(screen.getByRole("button", { name: "SSH G11" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "PF G11" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "PF G11" })).toBeNull()
     expect(bridge.sessions.close).not.toHaveBeenCalled()
     expect(bridge.ports.stop).not.toHaveBeenCalled()
 
-    fireEvent.contextMenu(screen.getByRole("button", { name: "PF G11" }))
-    fireEvent.click(screen.getByRole("menuitem", { name: "Close" }))
-    await waitFor(() => expect(screen.queryByRole("button", { name: "PF G11" })).not.toBeInTheDocument())
-    expect(workspace().activeSessionId).toBe(sshSessionId)
-    expect(bridge.sessions.close).not.toHaveBeenCalled()
+    expect(bridge.ports.closeWorkspace).toHaveBeenCalledOnce()
 
-    const saved = (bridge.workspace.save.mock.calls.at(-1) as unknown as [{ sessions: Array<{ sessionId: string }> }])[0]
-    expect(saved.sessions.map((session) => session.sessionId)).toEqual([sshSessionId])
+    await waitFor(() => expect(bridge.workspace.save).toHaveBeenLastCalledWith(expect.objectContaining({
+      sessions: [expect.objectContaining({ sessionId: sshSessionId })]
+    })))
 
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(true)
     fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
     fireEvent.click(screen.getByRole("menuitem", { name: "Close" }))
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Port Forwarding"))
+    confirm.mockRestore()
     await waitFor(() => expect(screen.queryByRole("button", { name: "SSH G11" })).not.toBeInTheDocument())
     expect(bridge.sessions.close).toHaveBeenCalledWith(sshSessionId)
+    expect(bridge.ports.stop).not.toHaveBeenCalled()
     expect(screen.getByRole("heading", { name: "Hosts" })).toBeInTheDocument()
   })
 
@@ -2288,10 +2376,9 @@ function openHostAction(hostLabel: string, action: string): void {
   fireEvent.click(screen.getByRole("menuitem", { name: action }))
 }
 
-async function openForwardingSession(hostLabel: string): Promise<void> {
+async function openForwardingDetail(hostLabel: string): Promise<void> {
   openHostAction(hostLabel, "Open Forwarding")
-  fireEvent.click(await screen.findByRole("button", { name: "View details" }))
-  fireEvent.click(await screen.findByRole("button", { name: "Open session" }))
+  await screen.findByTitle("Switch host")
 }
 
 function deferred<T>(): { promise: Promise<T>; resolve(value: T): void; reject(error: unknown): void } {
@@ -2401,7 +2488,7 @@ function createBridge() {
       duplicateInNewWindow: vi.fn(async () => undefined)
     },
     ports: {
-      openWorkspace: vi.fn(async () => undefined),
+      openWorkspace: vi.fn(async (_id: string, _hostId: string) => undefined),
       closeWorkspace: vi.fn(async () => undefined),
       scan: vi.fn(async () => []),
       start: vi.fn(async () => ({ id: "forward-1", connectionId: "connection-1", localAddress: "127.0.0.1", localPort: 3000, remoteAddress: "127.0.0.1", remotePort: 3000, status: "forwarding" as const })),

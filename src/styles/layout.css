@@ -295,6 +295,8 @@
   background: var(--sftp-canvas);
 }
 
+.sftp-workspace-shell[data-attached="true"] { grid-template-rows: minmax(0, 1fr); }
+
 .sftp-page-topbar,
 .sftp-workspace-stage {
   width: min(1480px, 100%);

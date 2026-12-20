@@ -122,7 +122,7 @@ describe("browser preview bridge", () => {
 
       expect(duplicate).toMatchObject({
         name: "Preview duplicate copy",
-        authMethod: "agent",
+        authMethod: "password",
         favorite: false,
         environment: "production",
         tags: ["core", "linux"]

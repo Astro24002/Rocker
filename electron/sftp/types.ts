@@ -48,6 +48,8 @@ export type SftpTransferDirection = "upload" | "download" | "move"
 export type SftpTransferStatus = "queued" | "running" | "completed" | "failed" | "cancelled"
 
 export interface SftpTransferTask {
+  verify?: boolean
+  verifying?: boolean
   id: string
   workspaceId: string
   hostId: string
@@ -67,6 +69,7 @@ export interface SftpTransferTask {
 }
 
 export type SftpTransferStartResult =
+  | { kind: "skipped" }
   | { kind: "started"; task: SftpTransferTask }
   | { kind: "overwrite-required"; selectionId: string; path: string }
 
