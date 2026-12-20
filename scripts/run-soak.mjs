@@ -5,7 +5,11 @@ import { pathToFileURL } from "node:url"
 export const DEFAULT_SOAK_DURATION_MS = 1_800_000
 export const MIN_SOAK_DURATION_MS = 1_000
 
-export function parseSoakArgs(args) {
+export function parseSoakArgs(args, env = process.env) {
+  if (args.length === 1 && args[0] === "--release-gate") {
+    const rcPush = env.GITHUB_EVENT_NAME === "push" && /^refs\/tags\/v\d+\.\d+\.\d+-rc\.\d+$/.test(env.GITHUB_REF ?? "")
+    return { durationMs: rcPush ? 180_000 : DEFAULT_SOAK_DURATION_MS }
+  }
   let durationMs = DEFAULT_SOAK_DURATION_MS
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index]

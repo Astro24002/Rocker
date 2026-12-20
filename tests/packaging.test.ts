@@ -165,11 +165,11 @@ describe("desktop packaging metadata", () => {
     expect(workflow).toContain("workflow_dispatch:")
     expect(workflowConfig.jobs?.soak?.if).toBeDefined()
     expect(soakJob).toContain("timeout-minutes: 45")
-    expect(soakJob).toContain("npm run test:soak -- --duration-ms=1800000 | tee soak.log")
+    expect(soakJob).toContain("npm run test:soak -- --release-gate | tee soak.log")
     expect(soakJob).toContain("set -o pipefail")
     expect(soakJob).toContain("git rev-parse HEAD > soak-source.txt")
     expect(soakJob).toContain("name: ssh-soak-${{ github.sha }}")
-    expect(releaseJob).toMatch(/if:\s*always\(\).*needs\.package\.result == 'success'.*needs\.soak\.result == 'success'.*needs\.soak\.result == 'skipped'/s)
+    expect(releaseJob).toMatch(/needs\.package\.result == 'success' && needs\.soak\.result == 'success'/)
     expect(releaseJob).toMatch(/needs:\s*\[package, soak\]/)
     expect(workflow).toContain("npm audit --omit=dev --audit-level=moderate")
     expect(workflow).toContain("env npm_config_registry=https://registry.npmjs.org")
@@ -215,9 +215,7 @@ describe("desktop packaging metadata", () => {
     expect(workflow).toContain("release/Rocker-v*-arm64.exe")
     expect(workflow).toContain("release/Rocker-v*.dmg")
     expect(workflow).toContain("release/Rocker-v*.zip")
-    expect(soakJob).toContain("startsWith(github.ref, 'refs/tags/v0.8.')")
-    expect(soakJob).toContain("startsWith(github.ref, 'refs/tags/v0.9.')")
-    expect(soakJob).toContain("startsWith(github.ref, 'refs/tags/v1.')")
+    expect(soakJob).toContain("startsWith(github.ref, 'refs/tags/v')")
     expect(soakJob).toContain("timeout-minutes: 45")
     expect(workflow).not.toMatch(/dist:(?:linux|android|ios)/i)
   })
@@ -227,11 +225,11 @@ describe("desktop packaging metadata", () => {
     ["refs/tags/v0.8.1", "push", true],
     ["refs/tags/v0.9.0-rc.1", "push", true],
     ["refs/tags/v1.0.0", "push", true],
-    ["refs/tags/v0.7.2", "push", false],
+    ["refs/tags/v0.7.2", "push", true],
     ["refs/heads/main", "push", false],
     ["refs/pull/5/merge", "pull_request", false],
     ["refs/heads/main", "workflow_dispatch", true]
-  ])("selects long-soak evidence for %s on %s", (ref, event, expected) => {
+  ])("selects SSH gate evidence for %s on %s", (ref, event, expected) => {
     const workflow = parseYaml(readFileSync(".github/workflows/build.yml", "utf8")) as WorkflowConfig
     expect(evaluateWorkflowCondition(workflow.jobs?.soak?.if, ref, event)).toBe(expected)
   })
@@ -245,7 +243,9 @@ describe("desktop packaging metadata", () => {
     ["refs/tags/v0.8.1-rc.5", "success", "failure", false],
     ["refs/tags/v0.8.1-rc.5", "success", "cancelled", false],
     ["refs/tags/v0.8.1-rc.5", "failure", "success", false],
-    ["refs/tags/v0.7.2", "success", "skipped", true],
+    ["refs/tags/v0.7.2", "success", "skipped", false],
+    ["refs/tags/v0.8.1", "success", "failure", false],
+    ["refs/tags/v0.8.1", "success", "success", true],
     ["refs/heads/main", "success", "success", false]
   ])("checks release admission for %s with package=%s and soak=%s", (ref, packaged, soak, expected) => {
     const workflow = parseYaml(readFileSync(".github/workflows/build.yml", "utf8")) as WorkflowConfig
