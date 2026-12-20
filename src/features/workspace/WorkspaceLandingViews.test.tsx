@@ -61,8 +61,8 @@ describe("SftpWorkspaceView", () => {
     expect(screen.getByRole("heading", { name: "Local" })).toBeInTheDocument()
     expect(screen.queryByRole("heading", { name: "Hosts" })).not.toBeInTheDocument()
     expect(screen.getByRole("heading", { name: "G11" })).toBeInTheDocument()
-    const route = screen.getByRole("navigation", { name: "Breadcrumb" })
-    expect(Array.from(route.querySelectorAll("li"), (item) => item.textContent)).toEqual(["ROCKER", "SFTP", "G11"])
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull()
+    expect(rendered.container.querySelectorAll(".sftp-pane-breadcrumb")).toHaveLength(2)
     expect(screen.queryByRole("heading", { name: "SFTP workspace" })).not.toBeInTheDocument()
     expect(screen.getAllByRole("columnheader", { name: "Name" })).toHaveLength(2)
     expect(screen.getAllByRole("columnheader", { name: "Date Modified" })).toHaveLength(2)
@@ -491,8 +491,11 @@ describe("SftpWorkspaceView", () => {
     const folderRow = await screen.findByRole("row", { name: /docs/ })
     const dataTransfer = createDataTransfer()
     fireEvent.dragStart(sourceRow, { dataTransfer })
-    dataTransfer.setData("application/x-rocker-sftp-remote-path", JSON.stringify({ path: source.path, name: source.name, kind: "file" }))
     const dropDataTransfer = { ...dataTransfer, types: ["application/x-rocker-sftp-remote-path"] }
+    const foreign = { ...dropDataTransfer, getData: () => JSON.stringify({ workspaceId: "other", path: source.path, name: source.name, kind: "file" }) }
+    fireEvent.drop(folderRow, { dataTransfer: foreign })
+    expect(bridge.sftp.move).not.toHaveBeenCalled()
+    expect(screen.getByRole("alert")).toHaveTextContent("Direct transfers between hosts")
     fireEvent.dragOver(folderRow, { dataTransfer: dropDataTransfer })
     fireEvent.drop(folderRow, { dataTransfer: dropDataTransfer })
 

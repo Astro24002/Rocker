@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ExternalLink, Pencil, X } from "lucide-react"
+import { ExternalLink, Network, Pencil, X } from "lucide-react"
 import { RecoveryBanner } from "../components/RecoveryBanner"
 import { Sidebar } from "../components/Sidebar"
 import { WorkspaceResizeHandle } from "../components/WorkspaceResizeHandle"
@@ -267,10 +267,17 @@ function Workspace() {
       <main className="workspace" data-active-view={sftpVisible ? "sftp" : undefined}>
           <WorkspaceResizeHandle width={sidebarWidth} onWidthChange={changeSidebarWidth} />
           <WindowChrome>
-            {activeSession && viewAction && <button type="button" aria-label={t(viewAction.label)} title={t(viewAction.label)}
-              disabled={!isCommandEnabled(viewAction.id, commandContext)} onClick={() => invokeSessionCommand(viewAction.id, activeSession)}>
-              <viewAction.icon aria-hidden="true" size={17} fill={viewAction.fill} />
-            </button>}
+            {activeSession && viewAction && <>
+              <button type="button" aria-label={t(viewAction.label)} title={t(viewAction.label)}
+                disabled={!isCommandEnabled(viewAction.id, commandContext)} onClick={() => invokeSessionCommand(viewAction.id, activeSession)}>
+                <viewAction.icon aria-hidden="true" size={17} fill={viewAction.fill} />
+              </button>
+              <button type="button" aria-label={t("hosts.action.openForwarding")} title={t("hosts.action.openForwarding")}
+                disabled={!isCommandEnabled("session.port-forwarding", commandContext) || !hosts.some(host => host.id === activeSession.hostId)}
+                onClick={() => invokeSessionCommand("session.port-forwarding", activeSession)}>
+                <Network aria-hidden="true" size={17} />
+              </button>
+            </>}
           </WindowChrome>
           <RecoveryBanner state={bootstrapState} onRetry={retryBootstrap} onExportDiagnostics={() => bridge.diagnostics.export()} />
           {settingsPersistenceFailed && activeNav !== "settings" && <p className="settings-persistence-status" role="status">{t("settings.persistenceUnavailable")}</p>}
@@ -281,14 +288,17 @@ function Workspace() {
             hosts={hosts}
             bridge={bridge}
             themeForHost={themeForHost}
-            onOpenSftp={capabilities.sshAvailable ? openSftpSession : undefined}
-            sftpActions={activeNav === "host-sftp" && activeSession && ([
+            panes={navigation.panes}
+            onFocusPane={activateExistingSession}
+            onChooseSource={capabilities.sshAvailable ? (side, source) => navigate({ type: "sftpPane", side,
+              source: typeof source === "string" ? source : { id: crypto.randomUUID(), hostId: source.id, label: source.name } }) : undefined}
+            sftpActions={session => ([
               ["session.duplicate-window", "commands.duplicateWindow", ExternalLink],
               ["session.rename", "sidebar.rename", Pencil],
               ["session.close", "commands.closeSftp", X]
             ] as const).map(([id, label, Icon]) => (
               <button key={id} type="button" className="sftp-pane-control" title={t(label)} aria-label={t(label)}
-                disabled={!isCommandEnabled(id, commandContext)} onClick={() => invokeSessionCommand(id, activeSession)}>
+                disabled={!isCommandEnabled(id, { ...commandContext, activeSession: session, connectionState: session.state })} onClick={() => invokeSessionCommand(id, session)}>
                 <Icon aria-hidden="true" size={16} />
               </button>
             ))}

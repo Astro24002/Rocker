@@ -24,10 +24,6 @@ interface Options {
   hasForwarding(hostId: string): boolean | undefined
 }
 
-function hostFiles(workspace: TerminalWorkspaceState, hostId: string) {
-  return workspace.sessions.find(page => isSftpSession(page) && !page.detached && page.hostId === hostId)
-}
-
 export function useSessionActions({ bridge, navigation, hosts, sshAvailable, workspaceHydrated, opens, forget, directoryFor, hasForwarding }: Options) {
   const { workspaceRef, showSession, setWorkspace, dispatch: navigate } = navigation
   const { enqueue, discard } = opens
@@ -52,16 +48,8 @@ export function useSessionActions({ bridge, navigation, hosts, sshAvailable, wor
   }, [sshAvailable, enqueue, showSession])
 
   const openSftpSession = useCallback((host: HostProfile, initial: { label?: string; path?: string } = {}): void => {
-    const existing = hostFiles(workspaceRef.current, host.id)
-    if (existing) return activateExistingSession(existing)
-    const id = crypto.randomUUID()
-    showSession(current => {
-      const page = hostFiles(current, host.id)
-      return page ? activateSession(current, page.id) : openSession(current, {
-        id, hostId: host.id, label: initial.label ?? host.name, kind: "sftp", path: initial.path ?? "."
-      })
-    })
-  }, [activateExistingSession, showSession, workspaceRef])
+    navigate({ type: "sftpPane", source: { id: crypto.randomUUID(), hostId: host.id, label: initial.label ?? host.name, path: initial.path } })
+  }, [navigate])
 
   const openHostForwardingFromHost = useCallback((host: HostProfile): void => {
     navigate({ type: "forwarding", hostId: host.id })

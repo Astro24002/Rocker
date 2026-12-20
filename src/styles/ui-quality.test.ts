@@ -48,7 +48,7 @@ describe("UI quality stylesheet contract", () => {
   })
 
   it("locks the SFTP workspace to the reference split-pane table geometry", () => {
-    expect(layoutStyles).toMatch(/\.sftp-workspace-shell\s*\{[^}]*--sftp-canvas:\s*var\(--sftp-workspace-canvas\);[^}]*--sftp-pane:\s*var\(--sftp-workspace-pane\);[^}]*grid-template-rows:\s*42px minmax\(0, 1fr\);[^}]*overflow:\s*hidden;/)
+    expect(layoutStyles).toMatch(/\.sftp-workspace-shell\s*\{[^}]*--sftp-canvas:\s*var\(--sftp-workspace-canvas\);[^}]*--sftp-pane:\s*var\(--sftp-workspace-pane\);[^}]*grid-template-rows:\s*minmax\(0, 1fr\);[^}]*overflow:\s*hidden;/)
     expect(layoutStyles).toMatch(/\.sftp-workspace-shell\s*\{[^}]*color-scheme:\s*light;/)
     expect(layoutStyles).toMatch(/\.sftp-workspace-stage\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*overflow:\s*hidden;/)
     expect(layoutStyles).toMatch(/\.sftp-workspace-page\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\);[^}]*gap:\s*1px;[^}]*overflow:\s*hidden;/)
@@ -58,8 +58,8 @@ describe("UI quality stylesheet contract", () => {
     expect(componentStyles).toMatch(/\.sftp-file-table-body\s*\{[^}]*overflow-y:\s*auto;/)
     expect(componentStyles).toMatch(/\.sftp-pane-titlebar\s*\{[^}]*padding:\s*0 14px;[^}]*background:\s*var\(--sftp-header\);/)
     expect(componentStyles).toMatch(/\.sftp-transfer-footer\s*\{[^}]*min-height:\s*46px;/)
-    expect(layoutStyles).toMatch(/\.sftp-page-topbar\s*\{[^}]*background:\s*var\(--sftp-canvas\);/)
-    expect(componentStyles).toMatch(/\.sftp-route-breadcrumb li\[aria-current="page"\]\s*\{[^}]*color:\s*var\(--sftp-text\);/)
+    expect(layoutStyles).not.toContain(".sftp-page-topbar")
+    expect(componentStyles).toContain(".sftp-source-title:focus-within")
   })
 
   it("uses the approved light gray SFTP surfaces in Forest while preserving other themes", () => {

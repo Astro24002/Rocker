@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type {
@@ -375,6 +375,58 @@ describe("desktop workspace shell", () => {
     expect(bridge.sftp.close).not.toHaveBeenCalled()
     expect(bridge.sessions.open).not.toHaveBeenCalled()
     expect(document.querySelectorAll(".session-activate-button")).toHaveLength(0)
+  })
+
+  it("switches both standalone panes independently and keeps the opposite remote alive", async () => {
+    const other = { ...host, id: "host-b", name: "G12" }
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host, other], undefined))
+    render(<App />)
+    await screen.findByRole("button", { name: "G11, SSH, root" })
+    fireEvent.click(screen.getByRole("button", { name: "SFTP" }))
+    const source = (side: string) => screen.getByRole("combobox", { name: `${side} pane source` })
+    const choose = (side: string, value: string) => fireEvent.change(source(side), { target: { value } })
+    choose("Left", `host:${host.id}`)
+    await waitFor(() => expect(bridge.sftp.open).toHaveBeenCalledWith(expect.any(String), host.id))
+    const first = bridge.sftp.open.mock.calls[0][0]
+    choose("Right", `host:${other.id}`)
+    await waitFor(() => expect(bridge.sftp.open).toHaveBeenCalledWith(expect.any(String), other.id))
+    const second = bridge.sftp.open.mock.calls[1][0]
+    expect(first).not.toBe(second)
+    expect(screen.queryByRole("heading", { name: "Local" })).toBeNull()
+    expect(screen.getByRole("heading", { name: "G11" })).toBeVisible()
+    expect(screen.getByRole("heading", { name: "G12" })).toBeVisible()
+    fireEvent.focus(source("Left"))
+    openPaletteShortcut()
+    const query = screen.getByRole("searchbox", { name: "Search commands" })
+    fireEvent.change(query, { target: { value: "Duplicate in a new window" } })
+    await act(async () => { fireEvent.keyDown(query, { key: "Enter" }) })
+    expect(bridge.sessions.duplicateInNewWindow).toHaveBeenCalledWith(expect.objectContaining({ hostId: host.id, kind: "sftp" }))
+    fireEvent.click(screen.getByRole("button", { name: "Hosts" }))
+    fireEvent.click(screen.getByRole("button", { name: "SFTP" }))
+    expect(source("Left")).toHaveValue(`host:${host.id}`)
+    expect(source("Right")).toHaveValue(`host:${other.id}`)
+    choose("Left", `host:${other.id}`)
+    expect(source("Right")).toHaveValue(`host:${host.id}`)
+    expect(bridge.sftp.open).toHaveBeenCalledTimes(2)
+    const right = source("Right").closest(".sftp-file-pane") as HTMLElement
+    fireEvent.click(within(right).getByRole("button", { name: "Close SFTP" }))
+    await waitFor(() => expect(bridge.sftp.close).toHaveBeenCalledExactlyOnceWith(first))
+    expect(source("Right")).toHaveValue("hosts")
+    expect(source("Left")).toHaveValue(`host:${other.id}`)
+    choose("Right", "local")
+    expect(screen.getByRole("heading", { name: "Local" })).toBeVisible()
+    expect(bridge.sftp.close).not.toHaveBeenCalledWith(second)
+    expect(bridge.sessions.open).not.toHaveBeenCalled()
+  })
+
+  it("opens host forwarding from the active terminal toolbar", async () => {
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
+    render(<App />)
+    await screen.findByRole("button", { name: "Open SFTP" })
+    fireEvent.click(screen.getByRole("button", { name: "Open Forwarding" }))
+    expect(await screen.findByTitle("Switch host")).toHaveTextContent("G11")
+    expect(bridge.sessions.close).not.toHaveBeenCalled()
+    expect(bridge.sftp.open).not.toHaveBeenCalled()
   })
 
   it("opens files inside the issuing SSH entry without adding a sidebar row", async () => {
@@ -1288,6 +1340,10 @@ describe("desktop workspace shell", () => {
     render(<App />)
 
     await waitFor(() => expect(workspace().sessions).toHaveLength(1))
+    await waitFor(() => expect(bridge.ports.list).toHaveBeenCalled())
+    await act(async () => {
+      await Promise.all([bridge.ports.listOverview.mock.results[0].value, bridge.ports.list.mock.results[0].value])
+    })
     const session = workspace().sessions[0]
     fireEvent.contextMenu(screen.getByRole("button", { name: `SSH ${session.label}` }))
     fireEvent.click(screen.getByRole("menuitem", { name: "Close" }))
