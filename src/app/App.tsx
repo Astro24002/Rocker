@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { ExternalLink, Pencil, X } from "lucide-react"
 import { RecoveryBanner } from "../components/RecoveryBanner"
 import { Sidebar } from "../components/Sidebar"
 import { WorkspaceResizeHandle } from "../components/WorkspaceResizeHandle"
 import { WindowChrome } from "../components/WindowChrome"
+import { sessionViewAction } from "../components/session-view-action"
 import { HostEditor } from "../features/hosts/HostEditor"
 import { HostList } from "../features/hosts/HostList"
 import { hostForSshTarget, parseSshCommand, upsertHost } from "../features/hosts/host-state"
@@ -20,7 +22,7 @@ import { useAppBootstrap } from "./bootstrap/use-app-bootstrap"
 import { terminalPreferencesForSettings } from "./preferences"
 import { ContentStage } from "./workspace/ContentStage"
 import { CommandPalette } from "../features/commands/CommandPalette"
-import type { NavigationCommand } from "../features/commands/command-registry"
+import { isCommandEnabled, type NavigationCommand } from "../features/commands/command-registry"
 import { TerminalConnectionOverlay } from "../features/terminal/TerminalConnectionOverlay"
 import { TerminalContextMenu } from "../features/terminal/TerminalContextMenu"
 import { TerminalSearchOverlay } from "../features/terminal/TerminalSearchOverlay"
@@ -239,6 +241,10 @@ function Workspace() {
     />
   )
 
+  const viewAction = activeNav === "terminal" || activeNav === "session-sftp"
+    ? sessionViewAction(activeSession, activeNav === "session-sftp") : undefined
+  const sftpVisible = activeNav === "sftp" || activeNav === "host-sftp" || activeNav === "session-sftp"
+
   return (
     <div className="app-shell" data-theme={settings.globalThemeId ?? "forest"} data-ui-style="modern-professional">
       {bridge.authentication && <AuthenticationDialog api={bridge.authentication} />}
@@ -258,9 +264,14 @@ function Workspace() {
         onRestoreFocus={restoreSidebarFocus}
         commandContext={commandContext}
       />
-      <main className="workspace" data-active-view={activeNav === "sftp" ? "sftp" : undefined}>
+      <main className="workspace" data-active-view={sftpVisible ? "sftp" : undefined}>
           <WorkspaceResizeHandle width={sidebarWidth} onWidthChange={changeSidebarWidth} />
-          <WindowChrome />
+          <WindowChrome>
+            {activeSession && viewAction && <button type="button" aria-label={t(viewAction.label)} title={t(viewAction.label)}
+              disabled={!isCommandEnabled(viewAction.id, commandContext)} onClick={() => invokeSessionCommand(viewAction.id, activeSession)}>
+              <viewAction.icon aria-hidden="true" size={17} fill={viewAction.fill} />
+            </button>}
+          </WindowChrome>
           <RecoveryBanner state={bootstrapState} onRetry={retryBootstrap} onExportDiagnostics={() => bridge.diagnostics.export()} />
           {settingsPersistenceFailed && activeNav !== "settings" && <p className="settings-persistence-status" role="status">{t("settings.persistenceUnavailable")}</p>}
           <ContentStage
@@ -270,7 +281,17 @@ function Workspace() {
             hosts={hosts}
             bridge={bridge}
             themeForHost={themeForHost}
-            onOpenSftp={openSftpSession}
+            onOpenSftp={capabilities.sshAvailable ? openSftpSession : undefined}
+            sftpActions={activeNav === "host-sftp" && activeSession && ([
+              ["session.duplicate-window", "commands.duplicateWindow", ExternalLink],
+              ["session.rename", "sidebar.rename", Pencil],
+              ["session.close", "commands.closeSftp", X]
+            ] as const).map(([id, label, Icon]) => (
+              <button key={id} type="button" className="sftp-pane-control" title={t(label)} aria-label={t(label)}
+                disabled={!isCommandEnabled(id, commandContext)} onClick={() => invokeSessionCommand(id, activeSession)}>
+                <Icon aria-hidden="true" size={16} />
+              </button>
+            ))}
             onPatch={patchWorkspaceSession}
             hostList={hostList}
             terminal={

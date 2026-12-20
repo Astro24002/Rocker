@@ -29,8 +29,8 @@ export function useWorkspaceCommands({
   surfaceFor, focusTerminal, settingsRef, settingsMutationsAvailable, updateSettings
 }: Options) {
   const { workspace, workspaceRef, activeNav } = navigation
-  // PF remembers the previous terminal for navigation, not as a command target.
-  const activeSession = activeNav === "port-forwarding" || activeNav === "host-port-forwarding" ? undefined : navigation.activeSession
+  // A host picker or PF view has no session command target.
+  const activeSession = activeNav === "sftp" || activeNav === "port-forwarding" || activeNav === "host-port-forwarding" ? undefined : navigation.activeSession
   const { workspaceStageRef, cancelFocusRestore, restorePaletteFocus, restoreSidebarFocus, restoreCurrentFocus } = useWorkspaceFocus(navigation, focusTerminal)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
@@ -38,7 +38,7 @@ export function useWorkspaceCommands({
   const [terminalContextMenu, setTerminalContextMenu] = useState<{ sessionId: string; x: number; y: number }>()
   const commandContextRef = useRef<CommandContext | undefined>(undefined)
   const pendingSearchSessionId = useRef<string | undefined>(undefined)
-  const activeTerminalSurface = activeSession && activeNav !== "sftp" ? surfaceFor(activeSession.id) : undefined
+  const activeTerminalSurface = activeSession && activeNav !== "session-sftp" ? surfaceFor(activeSession.id) : undefined
 
   const openSearchForSession = useCallback((sessionOrId: WorkspaceSession | string): void => {
     const sessionId = typeof sessionOrId === "string" ? sessionOrId : sessionOrId.id
@@ -83,7 +83,7 @@ export function useWorkspaceCommands({
   const commandContext: CommandContext = {
     activeSession,
     connectionState: activeSession?.state,
-    terminalBufferAvailable: activeNav !== "sftp" && activeSession !== undefined && sessionKind(activeSession) === "ssh",
+    terminalBufferAvailable: activeNav !== "session-sftp" && activeSession !== undefined && sessionKind(activeSession) === "ssh",
     terminal: activeTerminalSurface,
     selection: { hasSelection: activeTerminalSurface?.hasSelection() ?? false },
     clipboard: { canPaste: activeSession?.state === "connected" },

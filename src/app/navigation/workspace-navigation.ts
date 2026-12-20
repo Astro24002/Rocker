@@ -4,8 +4,8 @@ import {
   type TerminalWorkspaceState, type WorkspaceSession
 } from "../../features/terminal/session-state"
 
-export type NavKey = "hosts" | "port-forwarding" | "connections" | "settings"
-export type WorkspaceNavKey = NavKey | "terminal" | "sftp" | "host-port-forwarding"
+export type NavKey = "hosts" | "sftp" | "port-forwarding" | "connections" | "settings"
+export type WorkspaceNavKey = NavKey | "terminal" | "host-sftp" | "session-sftp" | "host-port-forwarding"
 type WorkspaceUpdate = (current: TerminalWorkspaceState) => TerminalWorkspaceState
 
 interface NavigationState {
@@ -18,12 +18,13 @@ type NavigationAction =
   | { type: "navigate"; destination: NavKey }
   | { type: "forwarding"; hostId: string }
   | { type: "files"; ownerId: string; id: string; path: string }
+  | { type: "closeFiles"; ownerId: string; id: string }
   | { type: "update" | "showSession"; update: WorkspaceUpdate }
   | { type: "restore"; workspace: TerminalWorkspaceState; forwardingHostId?: string }
   | { type: "close" | "missingHost"; id: string }
 
 export function sessionRoute(session: WorkspaceSession): WorkspaceNavKey {
-  if (isSftpSession(session)) return "sftp"
+  if (isSftpSession(session)) return session.detached ? "session-sftp" : "host-sftp"
   if (isPortForwardingSession(session)) return "host-port-forwarding"
   return "terminal"
 }
@@ -35,7 +36,7 @@ function selectedSession(workspace: TerminalWorkspaceState) {
 export function resolveNavigation({ workspace, destination }: NavigationState) {
   const activeSession = selectedSession(workspace)
   const activeNav: WorkspaceNavKey = typeof destination === "object" ? "host-port-forwarding"
-    : destination === "files" ? "sftp"
+    : destination === "files" ? "session-sftp"
     : destination === "session" ? (activeSession ? sessionRoute(activeSession) : "hosts") : destination
   return { activeSession, activeNav, forwardingTarget: typeof destination === "object" ? destination : undefined }
 }
@@ -47,6 +48,13 @@ export function navigationReducer(state: NavigationState, action: NavigationActi
     case "files": {
       const workspace = attachFiles(state.workspace, action.ownerId, action.id, action.path)
       return workspace === state.workspace ? state : { workspace, destination: "files" }
+    }
+    case "closeFiles": {
+      const owner = state.workspace.sessions.find(session => session.id === action.ownerId)
+      if (!isSshSession(owner) || owner.files?.id !== action.id) return state
+      const sessions = state.workspace.sessions.map(session => session === owner ? { ...owner, files: undefined } : session)
+      const visible = state.destination === "files" && state.workspace.activeSessionId === owner.id
+      return { workspace: { ...state.workspace, sessions }, destination: visible ? "session" : state.destination }
     }
     case "forwarding":
       return typeof state.destination === "object" && state.destination.hostId === action.hostId
@@ -82,6 +90,7 @@ export function navigationReducer(state: NavigationState, action: NavigationActi
           destination: current && state.destination === "files" ? "session" : state.destination }
       }
       if (state.destination !== "session" || state.workspace.activeSessionId !== action.id) return { ...state, workspace }
+      if (isSftpSession(owner) && !owner.detached) return { workspace, destination: "sftp" }
       if (isPortForwardingSession(selectedSession(state.workspace))) return { workspace, destination: "port-forwarding" }
       return { workspace, destination: workspace.activeSessionId ? "session" : "hosts" }
     }

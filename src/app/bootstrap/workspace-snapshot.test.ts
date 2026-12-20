@@ -14,6 +14,14 @@ const snapshot: StoredWorkspaceWindow = {
 }
 
 describe("window snapshot adapter", () => {
+  it("keeps additional legacy SFTP pages reachable without changing the stored format", () => {
+    const sessions = [snapshot.sessions[1], { ...snapshot.sessions[1], sessionId: "another", path: "/etc" }]
+    const { workspace } = restoreWorkspace({ ...snapshot, sessions, activeSessionId: "another" }, [{ id: "g" }])
+    expect(workspace.sessions[0]).not.toHaveProperty("detached")
+    expect(workspace.sessions[1]).toMatchObject({ detached: true, browser: { path: "/etc" } })
+    expect(serializeWorkspace(workspace)).toEqual({ activeSessionId: "another", sessions })
+  })
+
   it("round trips legacy SSH and mixed pages without runtime state or additional SSH opens", () => {
     const restored = restoreWorkspace(snapshot, [{ id: "g" }])
     expect(restored.pending).toEqual([

@@ -40,7 +40,6 @@ export interface SftpDirectoryEntry {
 }
 
 export interface SftpBrowserState {
-  locationRevision?: number
   path: string
   entries: SftpDirectoryEntry[]
   loading: boolean
@@ -89,6 +88,7 @@ export type OpenSessionInput = OpenSessionBase & (
   | {
       kind: "sftp"
       path?: string
+      detached?: boolean
     }
   | {
       kind: "pf"
@@ -140,15 +140,13 @@ export function filesFor(session: WorkspaceSession | undefined): SftpWorkspaceSe
 export function attachFiles(state: TerminalWorkspaceState, ownerId: string, id: string, path: string): TerminalWorkspaceState {
   const owner = state.sessions.find(session => session.id === ownerId)
   if (!isSshSession(owner) || owner.state === "closing") return state
-  const files: SftpWorkspaceSession = owner.files ?? {
+  if (owner.files) return activateSession(state, owner.id)
+  const files: SftpWorkspaceSession = {
     id, hostId: owner.hostId, label: owner.label, kind: "sftp", state: "idle",
     browser: { path, entries: [], loading: true }
   }
-  const next = files.browser.path === path && !files.browser.error ? files : {
-    ...files, browser: { path, entries: [], loading: true, locationRevision: (files.browser.locationRevision ?? 0) + 1 }
-  }
   return { ...state, activeSessionId: owner.id, sessions: state.sessions.map(session =>
-    session === owner ? { ...owner, files: next } : session) }
+    session === owner ? { ...owner, files } : session) }
 }
 
 export function isPortForwardingSession(session: WorkspaceSession | undefined): session is PortForwardingWorkspaceSession {
@@ -180,6 +178,7 @@ function createSession(input: OpenSessionInput): WorkspaceSession {
       hostId: input.hostId,
       label: input.label,
       kind: "sftp",
+      ...(input.detached ? { detached: true } : {}),
       state: "idle",
       browser: {
         path: input.path ?? ".",

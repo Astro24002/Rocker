@@ -345,17 +345,50 @@ describe("desktop workspace shell", () => {
     expect(bridge.sessions.close).not.toHaveBeenCalled()
   })
 
+  it("starts with only Local and a host picker, shares Local across hosts and reuses independent host pages", async () => {
+    const other = { ...host, id: "host-b", name: "G12" }
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host, other], undefined))
+    bridge.sftp.listLocal.mockResolvedValueOnce({ path: "/home/test/Desktop", entries: [
+      { type: "directory", name: "docs", path: "/home/test/Desktop/docs" }
+    ] }).mockResolvedValue({ path: "/home/test/Desktop/docs", entries: [] })
+    render(<App />)
+    await screen.findByRole("button", { name: "G11, SSH, root" })
+    expect(bridge.sftp.listLocal).not.toHaveBeenCalled()
+    const sftp = screen.getByRole("button", { name: "SFTP" })
+    fireEvent.click(sftp)
+    expect(screen.getByRole("heading", { name: "Local" })).toBeVisible()
+    expect(screen.getByRole("heading", { name: "Hosts" })).toBeVisible()
+    fireEvent.doubleClick(await screen.findByRole("row", { name: /docs/ }))
+    const g11 = screen.getByRole("row", { name: /G11/ })
+    fireEvent.click(g11)
+    expect(bridge.sftp.open).not.toHaveBeenCalled()
+    fireEvent.keyDown(g11, { key: "Enter" })
+    await waitFor(() => expect(bridge.sftp.list).toHaveBeenCalledWith(expect.any(String), "."))
+    const first = bridge.sftp.open.mock.calls[0][0]
+    fireEvent.click(sftp)
+    fireEvent.doubleClick(screen.getByRole("row", { name: /G12/ }))
+    await waitFor(() => expect(bridge.sftp.open).toHaveBeenLastCalledWith(expect.any(String), other.id))
+    expect(screen.getByRole("button", { name: "docs" })).toHaveAttribute("aria-current", "location")
+    openHostAction("G11, SSH, root", "Open SFTP")
+    expect(screen.getByRole("heading", { name: "G11" }).closest(".session-content-host")).toHaveAttribute("data-session-id", first)
+    expect(bridge.sftp.open).toHaveBeenCalledTimes(2)
+    expect(bridge.sftp.close).not.toHaveBeenCalled()
+    expect(bridge.sessions.open).not.toHaveBeenCalled()
+    expect(document.querySelectorAll(".session-activate-button")).toHaveLength(0)
+  })
+
   it("opens files inside the issuing SSH entry without adding a sidebar row", async () => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
     render(<App />)
 
     await waitFor(() => expect(workspace().sessions).toHaveLength(1))
     fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
-    fireEvent.click(screen.getByRole("menuitem", { name: "SFTP" }))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open SFTP" }))
 
     await waitFor(() => expect(screen.getByRole("heading", { name: "G11" })).toBeInTheDocument())
     const ssh = screen.getByRole("button", { name: "SSH G11" })
     expect(ssh).toHaveAttribute("aria-current", "page")
+    expect(screen.getByRole("button", { name: "SFTP" })).not.toHaveAttribute("aria-current")
     expect(screen.queryByRole("button", { name: "SFTP G11" })).toBeNull()
     expect(document.querySelector(".sftp-route-breadcrumb")).toBeNull()
     expect(workspace().activeSessionId).toBe(ssh.getAttribute("data-session-id"))
@@ -366,6 +399,36 @@ describe("desktop workspace shell", () => {
     expect(screen.getByRole("main")).toHaveAttribute("data-active-view", "sftp")
   })
 
+  it("switches views without reopening SFTP and samples the PTY directory again only after explicit close", async () => {
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
+    terminalHarness.controller.remoteDirectory.mockReturnValueOnce("/opt/rocker").mockReturnValueOnce("/var/log")
+    render(<App />)
+    await waitFor(() => expect(workspace().sessions[0]?.state).toBe("connected"))
+    const ssh = screen.getByRole("button", { name: "SSH G11" })
+    const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }))
+    click("Open SFTP")
+    await waitFor(() => expect(bridge.sftp.list).toHaveBeenCalledWith(expect.any(String), "/opt/rocker"))
+    const id = bridge.sftp.list.mock.calls[0][0]
+    fireEvent.click(ssh)
+    expect(screen.getByRole("main")).not.toHaveAttribute("data-active-view", "sftp")
+    click("Show SFTP")
+    fireEvent.contextMenu(ssh)
+    fireEvent.click(screen.getByRole("menuitem", { name: "Show Terminal" }))
+    fireEvent.contextMenu(ssh)
+    fireEvent.click(screen.getByRole("menuitem", { name: "Show SFTP" }))
+    expect(bridge.sftp.list).toHaveBeenCalledTimes(1)
+    expect(bridge.sftp.open).toHaveBeenCalledTimes(1)
+    expect(terminalHarness.controller.remoteDirectory).toHaveBeenCalledTimes(1)
+    fireEvent.contextMenu(ssh)
+    fireEvent.click(screen.getByRole("menuitem", { name: "Close SFTP" }))
+    await screen.findByRole("button", { name: "Open SFTP" })
+    expect(bridge.sftp.close).toHaveBeenCalledExactlyOnceWith(id)
+    click("Open SFTP")
+    await waitFor(() => expect(bridge.sftp.list).toHaveBeenLastCalledWith(expect.not.stringMatching(id), "/var/log"))
+    expect(bridge.sessions.close).not.toHaveBeenCalled()
+    expect(bridge.sessions.open).toHaveBeenCalledTimes(1)
+  })
+
   it("keeps the two file views of duplicate PTYs separate, including errors and explicit home fallback", async () => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshotWithTwoSessions(host.id)))
     terminalHarness.controller.remoteDirectory.mockReturnValueOnce("/opt/rocker").mockReturnValueOnce("/var/log")
@@ -373,7 +436,7 @@ describe("desktop workspace shell", () => {
     await waitFor(() => expect(workspace().sessions.map(item => item.state)).toEqual(["connected", "connected"]))
     const showFiles = (name: string) => {
       fireEvent.contextMenu(screen.getByRole("button", { name }))
-      fireEvent.click(screen.getByRole("menuitem", { name: "SFTP" }))
+      fireEvent.click(screen.getByRole("menuitem", { name: "Open SFTP" }))
     }
     showFiles("SSH G11")
     await waitFor(() => expect(bridge.sftp.list).toHaveBeenCalledWith(expect.any(String), "/opt/rocker"))
@@ -385,10 +448,45 @@ describe("desktop workspace shell", () => {
     const second = bridge.sftp.list.mock.calls[1][0]
     expect(first).not.toEqual(second)
     expect(bridge.sftp.list).toHaveBeenLastCalledWith(second, "/var/log")
+    fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
+    expect(screen.getByRole("menuitem", { name: "Show SFTP" })).toBeEnabled()
+    fireEvent.click(screen.getByRole("menuitem", { name: "Close SFTP" }))
+    await waitFor(() => expect(bridge.sftp.close).toHaveBeenCalledExactlyOnceWith(first))
+    expect(home).toBeVisible()
     fireEvent.click(home)
     await waitFor(() => expect(bridge.sftp.list).toHaveBeenLastCalledWith(second, "."))
     expect(bridge.sessions.open).toHaveBeenCalledTimes(2)
-    expect(bridge.sftp.close).not.toHaveBeenCalled()
+    expect(bridge.sftp.close).not.toHaveBeenCalledWith(second)
+  })
+
+  it("allows cancelling an attached SFTP close and never cancels background tasks on confirmation", async () => {
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true)
+    try {
+      render(<App />)
+      const ssh = await screen.findByRole("button", { name: "SSH G11" })
+      fireEvent.click(screen.getByRole("button", { name: "Open SFTP" }))
+      await waitFor(() => expect(bridge.sftp.list).toHaveBeenCalled())
+      const workspaceId = bridge.sftp.list.mock.calls[0][0]
+      bridge.sftp.listTransfers.mockResolvedValue([{
+        id: "queued", workspaceId, hostId: host.id, direction: "download", name: "a", remotePath: "/a",
+        status: "queued", bytesTransferred: 0, totalBytes: 100, attempt: 1,
+        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+      }])
+      const close = () => {
+        fireEvent.contextMenu(ssh)
+        fireEvent.click(screen.getByRole("menuitem", { name: "Close SFTP" }))
+      }
+      close()
+      await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/continue in the background/)))
+      expect(bridge.sftp.close).not.toHaveBeenCalled()
+      expect(screen.getByRole("button", { name: "Show Terminal" })).toBeVisible()
+      close()
+      await screen.findByRole("button", { name: "Open SFTP" })
+      expect(bridge.sftp.close).toHaveBeenCalledExactlyOnceWith(workspaceId)
+      expect(bridge.sftp.cancelTransfer).not.toHaveBeenCalled()
+      expect(bridge.sessions.close).not.toHaveBeenCalled()
+    } finally { confirm.mockRestore() }
   })
 
   it("keeps SSH unread and transfer progress independent, and protects both files and forwarding on close", async () => {
@@ -401,7 +499,7 @@ describe("desktop workspace shell", () => {
       const ssh = await screen.findByRole("button", { name: "SSH G11" })
       const other = screen.getByRole("button", { name: "SSH G11 copy" })
       fireEvent.contextMenu(ssh)
-      fireEvent.click(screen.getByRole("menuitem", { name: "SFTP" }))
+      fireEvent.click(screen.getByRole("menuitem", { name: "Open SFTP" }))
       await waitFor(() => expect(bridge.sftp.list).toHaveBeenCalled())
       const workspaceId = bridge.sftp.list.mock.calls[0][0]
       const task: SftpTransferTask = {
@@ -455,12 +553,11 @@ describe("desktop workspace shell", () => {
     })
 
     openHostAction("G11, SSH, root", "Open SFTP")
-    await waitFor(() => expect(screen.getByRole("button", { name: "SFTP G11" })).toBeInTheDocument())
+    expect(screen.getByRole("button", { name: "SFTP" })).toHaveAttribute("aria-current", "page")
     const etcRow = await screen.findByRole("row", { name: /etc/ })
     fireEvent.doubleClick(etcRow)
     await waitFor(() => expect(bridge.sftp.list).toHaveBeenLastCalledWith(expect.any(String), "/etc"))
-    fireEvent.contextMenu(screen.getByRole("button", { name: "SFTP G11" }))
-    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate in a new window" }))
+    fireEvent.click(screen.getByRole("button", { name: "Duplicate in a new window" }))
     expect(bridge.sessions.duplicateInNewWindow).toHaveBeenLastCalledWith({
       hostId: host.id,
       kind: "sftp",
@@ -490,7 +587,7 @@ describe("desktop workspace shell", () => {
       expect(screen.queryByRole("button", { name: /^PF / })).toBeNull()
       return
     }
-    await waitFor(() => expect(screen.getByRole("button", { name: `${kind.toUpperCase()} G11 copied` })).toHaveAttribute("aria-current", "page"))
+    await waitFor(() => expect(screen.getByRole("button", { name: kind === "sftp" ? "SFTP" : "SSH G11 copied" })).toHaveAttribute("aria-current", "page"))
     await waitFor(() => expect(bridge.workspace.save).toHaveBeenCalledWith(expect.objectContaining({ sessions: [expect.objectContaining({ ...(kind === "ssh" ? {} : { kind }), hostId: host.id, label: "G11 copied" })] })))
     if (kind === "ssh") await waitFor(() => expect(bridge.sessions.open).toHaveBeenCalledWith(expect.objectContaining({ hostId: host.id, forceNewConnection: true })))
     else expect(bridge.sessions.open).not.toHaveBeenCalled()
@@ -610,9 +707,8 @@ describe("desktop workspace shell", () => {
     expect(await screen.findByRole("row", { name: /config\.txt/ })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "etc" })).toHaveAttribute("aria-current", "location")
 
-    fireEvent.contextMenu(screen.getByRole("button", { name: "SFTP G11 files" }))
-    fireEvent.click(screen.getByRole("menuitem", { name: "Close" }))
-    await waitFor(() => expect(screen.queryByRole("button", { name: "SFTP G11 files" })).not.toBeInTheDocument())
+    fireEvent.click(screen.getByRole("button", { name: "Close SFTP" }))
+    await screen.findByRole("heading", { name: "Hosts" })
 
     act(() => sessionLaunchListener!({ hostId: host.id, kind: "pf", label: "G11 forward", profileId: "profile-1" }))
     expect(await screen.findByTitle("Switch host")).toHaveTextContent("G11")
@@ -1486,6 +1582,10 @@ describe("desktop workspace shell", () => {
     expect(addButtons.length).toBeGreaterThan(0)
     addButtons.forEach((button) => expect(button).toBeDisabled())
     expect(screen.getByRole("button", { name: "Import SSH config" })).toBeDisabled()
+    fireEvent.click(screen.getByRole("button", { name: "SFTP" }))
+    expect(screen.getByRole("heading", { name: "Local" })).toBeVisible()
+    expect(screen.queryByRole("row", { name: /G11/ })).toBeNull()
+    expect(bridge.sftp.open).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole("button", { name: "Settings" }))
     expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument()
     fireEvent.click(screen.getByRole("tab", { name: "Diagnostics" }))
@@ -1557,7 +1657,7 @@ describe("desktop workspace shell", () => {
     render(<App />)
 
     expect(screen.getByRole("button", { name: "Hosts" })).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "SFTP" })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "SFTP" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Port Forwarding" })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Snippets" })).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Connections" })).toBeInTheDocument()
@@ -1745,13 +1845,13 @@ describe("desktop workspace shell", () => {
     bridge.sftp.listTransfers.mockResolvedValue([task])
     act(() => sftpListener!({ kind: "transfer", task }))
 
-    const sftpButton = screen.getByRole("button", { name: "SFTP G11 files" })
-    await waitFor(() => expect(sftpButton.querySelector(".session-transfer-ring")).toBeInTheDocument())
+    const sftpButton = screen.getByRole("button", { name: "SFTP" })
+    await waitFor(() => expect(sftpButton).toHaveAttribute("aria-description", "Transfers: 1"))
     expect(sftpButton.querySelector(".session-activity-dot")).toBeNull()
 
     bridge.sftp.listTransfers.mockResolvedValue([{ ...task, status: "completed" }])
     act(() => sftpListener!({ kind: "transfer", task: { ...task, status: "completed" } }))
-    await waitFor(() => expect(sftpButton.querySelector(".session-transfer-ring")).toBeNull())
+    await waitFor(() => expect(sftpButton).not.toHaveAttribute("aria-description"))
   })
 
   it("keeps a missing restored host closable without opening a network session", async () => {
@@ -2168,7 +2268,8 @@ describe("desktop workspace shell", () => {
     await waitFor(() => expect(bridge.sessions.open).toHaveBeenCalledTimes(1))
 
     openHostAction("G11, SSH, root", "Open SFTP")
-    await waitFor(() => expect(screen.getByRole("button", { name: "SFTP G11" })).toHaveAttribute("data-active", "true"))
+    expect(screen.getByRole("button", { name: "SFTP" })).toHaveAttribute("aria-current", "page")
+    expect(screen.queryByRole("button", { name: "SFTP G11" })).toBeNull()
     expect(screen.getByRole("heading", { name: "G11" })).toBeInTheDocument()
     expect(screen.getByRole("heading", { name: "Local" })).toBeInTheDocument()
     expect(screen.getByTestId("terminal-workspace-mock").closest(".terminal-workspace-host")).toHaveAttribute("hidden")
@@ -2228,12 +2329,13 @@ describe("desktop workspace shell", () => {
     await openForwardingDetail("G11, SSH, root")
     expect(screen.getByTitle("Switch host")).toHaveTextContent("G11")
 
-    const sftpId = screen.getByRole("button", { name: "SFTP G11" }).getAttribute("data-session-id")
+    const sftpId = bridge.sftp.open.mock.calls[0][0]
     const sftpHost = document.querySelector(`.session-content-host[data-session-id="${sftpId}"]`) as HTMLElement
     expect(sftpHost).toHaveAttribute("hidden")
     expect(document.querySelector(".pf-screen")).toBeVisible()
 
-    fireEvent.click(screen.getByRole("button", { name: "SFTP G11" }))
+    fireEvent.click(screen.getByRole("button", { name: "SFTP" }))
+    fireEvent.doubleClick(screen.getByRole("row", { name: /G11/ }))
     expect(document.querySelector(`.session-content-host[data-session-id="${sftpId}"]`)).toBe(sftpHost)
     expect(sftpHost).toBeVisible()
     expect(screen.getAllByRole("checkbox", { name: "Show hidden files" })[1]).toBeChecked()
@@ -2255,7 +2357,7 @@ describe("desktop workspace shell", () => {
   })
 
   it.each([
-    ["Open SFTP", "SFTP G11", "Local"]
+    ["Open SFTP", "SFTP", "Local"]
   ])("returns to the selected session page after %s and closing a newer SSH session", async (action, label, heading) => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined))
     render(<App />)
@@ -2283,10 +2385,10 @@ describe("desktop workspace shell", () => {
     await openForwardingDetail("G11, SSH, root")
     expect(screen.getByTitle("Switch host")).toHaveTextContent("G11")
 
+    openHostAction("G11, SSH, root", "Open SFTP")
+    fireEvent.click(screen.getByRole("button", { name: "Close SFTP" }))
+    await screen.findByRole("heading", { name: "Hosts" })
     fireEvent.click(screen.getByRole("button", { name: "SSH G11" }))
-    fireEvent.contextMenu(screen.getByRole("button", { name: "SFTP G11" }))
-    fireEvent.click(screen.getByRole("menuitem", { name: "Close" }))
-    await waitFor(() => expect(screen.queryByRole("button", { name: "SFTP G11" })).not.toBeInTheDocument())
     expect(workspace().activeSessionId).toBe(sshSessionId)
     expect(screen.getByRole("button", { name: "SSH G11" })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "PF G11" })).toBeNull()
@@ -2333,13 +2435,10 @@ describe("desktop workspace shell", () => {
 
       await waitFor(() => expect(workspace().sessions).toHaveLength(1))
       openHostAction("G11, SSH, root", "Open SFTP")
-      await waitFor(() => expect(screen.getByRole("button", { name: "SFTP G11" })).toBeInTheDocument())
-
-      fireEvent.contextMenu(screen.getByRole("button", { name: "SFTP G11" }))
-      fireEvent.click(screen.getByRole("menuitem", { name: "Close" }))
+      fireEvent.click(await screen.findByRole("button", { name: "Close SFTP" }))
 
       await waitFor(() => expect(bridge.sftp.cancelTransfer).toHaveBeenCalledWith(transfer.id))
-      await waitFor(() => expect(screen.queryByRole("button", { name: "SFTP G11" })).not.toBeInTheDocument())
+      await screen.findByRole("heading", { name: "Hosts" })
       expect(confirm).toHaveBeenCalledWith(expect.stringContaining("1 transfer(s)"))
       expect(bridge.sftp.close).toHaveBeenCalledWith(expect.any(String))
     } finally {
@@ -2356,12 +2455,12 @@ describe("desktop workspace shell", () => {
     await waitFor(() => expect(screen.getByRole("heading", { name: "G11" })).toBeInTheDocument())
 
     fireEvent.click(document.querySelector(".sidebar-brand")!)
-    expect(screen.getByRole("button", { name: "SFTP G11" })).toHaveAttribute("aria-current", "page")
+    expect(screen.getByRole("button", { name: "SFTP" })).toHaveAttribute("aria-current", "page")
     expect(screen.queryByRole("heading", { name: "Hosts" })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "Hosts" }))
     await waitFor(() => expect(screen.getByRole("heading", { name: "Hosts" })).toBeInTheDocument())
     expect(screen.getByRole("button", { name: "SSH G11" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "SFTP G11" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "SFTP G11" })).toBeNull()
     expect(bridge.sessions.close).not.toHaveBeenCalled()
   })
 })

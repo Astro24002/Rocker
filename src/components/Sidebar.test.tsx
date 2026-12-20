@@ -21,7 +21,7 @@ describe("Sidebar session actions", () => {
     expect(screen.queryByText("Current host")).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Rocker" })).not.toBeInTheDocument()
     expect(screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
-      "Hosts", "Port Forwarding", "Connections", "Settings"
+      "Hosts", "SFTP", "Port Forwarding", "Connections", "Settings"
     ])
     expect(onNavigate).not.toHaveBeenCalled()
     expect(container.querySelector(".sidebar-resizer")).toBeNull()
@@ -193,7 +193,7 @@ describe("Sidebar session actions", () => {
       "Duplicate",
       "Duplicate in a new window",
       "Rename",
-      "SFTP",
+      "Open SFTP",
       "Port forwarding",
       "Close"
     ])
@@ -234,7 +234,7 @@ describe("Sidebar session actions", () => {
     render(<I18nProvider><Sidebar width={220} activeNav="terminal" sessions={[session]} onNavigate={vi.fn()} onSessionCommand={onSessionCommand} /></I18nProvider>)
 
     fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
-    fireEvent.click(screen.getByRole("menuitem", { name: "SFTP" }))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open SFTP" }))
 
     expect(onSessionCommand).toHaveBeenCalledExactlyOnceWith("session.sftp", session)
     expect(screen.queryByRole("menu", { name: "Session actions for G11" })).not.toBeInTheDocument()
@@ -268,7 +268,7 @@ describe("Sidebar session actions", () => {
       duplicate: "Duplicate",
       duplicateWindow: "Duplicate in a new window",
       rename: "Rename",
-      sftp: "SFTP",
+      sftp: "Open SFTP",
       forwarding: "Port forwarding",
       close: "Close"
     } as const
@@ -291,7 +291,7 @@ describe("Sidebar session actions", () => {
   it("renders mixed session kinds with aligned icons and accessible type names", () => {
     render(<I18nProvider><Sidebar width={220} activeNav="terminal" sessions={[
       session,
-      { id: "session-2", hostId: "host-1", label: "G11 files", state: "idle", kind: "sftp", browser: { path: "/", entries: [], loading: false } },
+      { id: "session-2", hostId: "host-1", label: "G11 files", state: "idle", kind: "sftp", detached: true, browser: { path: "/", entries: [], loading: false } },
       { id: "session-3", hostId: "host-1", label: "G11 forward", state: "disconnected", kind: "pf", profileId: "profile-1", forwardingStatus: "stopped" }
     ]} activeSessionId="session-2" onNavigate={vi.fn()} /></I18nProvider>)
 
@@ -311,7 +311,7 @@ describe("Sidebar session actions", () => {
     const sessions: WorkspaceSession[] = [
       { ...session, id: "ssh-unread", label: "SSH unread", hasUnreadActivity: true },
       { ...session, id: "ssh-connected", label: "SSH connected" },
-      { id: "sftp-running", hostId: "host-1", label: "SFTP running", state: "connected", kind: "sftp", activeTransferCount: 1, transferBadge: { kind: "upload", percent: 42 }, browser: { path: "/", entries: [], loading: false } },
+      { id: "sftp-running", hostId: "host-1", label: "SFTP running", state: "connected", kind: "sftp", detached: true, activeTransferCount: 1, transferBadge: { kind: "upload", percent: 42 }, browser: { path: "/", entries: [], loading: false } },
       { id: "pf-running", hostId: "host-1", label: "PF running", state: "connected", kind: "pf", profileId: "profile-1", forwardingStatus: "forwarding" },
       { id: "pf-stopped", hostId: "host-1", label: "PF stopped", state: "disconnected", kind: "pf", profileId: "profile-2", forwardingStatus: "stopped" }
     ]
@@ -327,7 +327,7 @@ describe("Sidebar session actions", () => {
   })
 
   it.each([
-    ["sftp", "SFTP G11", { id: "sftp-1", hostId: "host-1", label: "G11", state: "connected" as const, kind: "sftp" as const, browser: { path: "/", entries: [], loading: false } }],
+    ["sftp", "SFTP G11", { id: "sftp-1", hostId: "host-1", label: "G11", state: "connected" as const, kind: "sftp" as const, detached: true, browser: { path: "/", entries: [], loading: false } }],
   ] satisfies Array<[string, string, WorkspaceSession]>)("shows only cross-window duplication, rename, and close for %s sessions", (_kind, accessibleName, typedSession) => {
     const onSessionCommand = vi.fn()
     render(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[typedSession]} onNavigate={vi.fn()} onSessionCommand={onSessionCommand} /></I18nProvider>)

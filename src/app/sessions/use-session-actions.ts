@@ -25,8 +25,7 @@ interface Options {
 }
 
 function hostFiles(workspace: TerminalWorkspaceState, hostId: string) {
-  const pages = workspace.sessions.filter(isSftpSession).filter(page => page.hostId === hostId)
-  return pages.find(page => !page.detached) ?? pages[0]
+  return workspace.sessions.find(page => isSftpSession(page) && !page.detached && page.hostId === hostId)
 }
 
 export function useSessionActions({ bridge, navigation, hosts, sshAvailable, workspaceHydrated, opens, forget, directoryFor, hasForwarding }: Options) {
@@ -229,8 +228,24 @@ export function useSessionActions({ bridge, navigation, hosts, sshAvailable, wor
       if (!isSshSession(owner) || owner.state === "closing") return
       const host = hosts.find(candidate => candidate.id === owner.hostId)
       if (!host) return
-      const path = owner.state === "connected" ? directoryFor(owner.id, host.host, owner.channelGeneration) : undefined
+      const path = owner.files?.browser.path ?? (owner.state === "connected" ? directoryFor(owner.id, host.host, owner.channelGeneration) : undefined)
       navigate({ type: "files", ownerId: owner.id, id: owner.files?.id ?? crypto.randomUUID(), path: path ?? "." })
+    },
+    closeSftp: async (session) => {
+      if (!isSshSession(session) || !session.files || checkingClose.current.has(session.id)) return
+      const id = session.files.id
+      checkingClose.current.add(session.id)
+      try {
+        const tasks = await bridge.sftp.listTransfers(id).catch(() => undefined)
+        const latest = workspaceRef.current.sessions.find(item => item.id === session.id)
+        if (!isSshSession(latest) || latest.files?.id !== id) return
+        const busy = latest.files.activeTransferCount || tasks?.some(task => task.status === "running" || task.status === "queued")
+        if ((!tasks || busy) && !window.confirm(t("session.sftp.closeViewPrompt"))) return
+        void bridge.sftp.close(id).catch(() => undefined)
+        navigate({ type: "closeFiles", ownerId: session.id, id })
+      } finally {
+        checkingClose.current.delete(session.id)
+      }
     },
     portForwarding: openHostForwarding
   }

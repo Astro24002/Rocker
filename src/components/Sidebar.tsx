@@ -1,4 +1,5 @@
-import { Copy, ExternalLink, FolderClosed, Network, Pencil, Server, Settings, ShieldCheck, X } from "lucide-react"
+import { Copy, ExternalLink, FolderClosed, FolderMinus, Network, Pencil, Server, Settings, ShieldCheck, X } from "lucide-react"
+import { sessionViewAction } from "./session-view-action"
 import { forwardRef, useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactElement } from "react"
 import { createPortal } from "react-dom"
 import { useI18n } from "../i18n"
@@ -31,6 +32,7 @@ interface SidebarProps {
 
 const navItems: Array<{ key: NavKey; icon: typeof Server }> = [
   { key: "hosts", icon: Server },
+  { key: "sftp", icon: FolderClosed },
   { key: "port-forwarding", icon: Network },
   { key: "connections", icon: ShieldCheck }
 ]
@@ -38,7 +40,9 @@ const navItems: Array<{ key: NavKey; icon: typeof Server }> = [
 export const clampSidebarWidth = normalizeSidebarWidth
 
 export function Sidebar({ width, activeNav, sessions: entries = [], forwardingCount, activeSessionId, themeForHost, commandPaletteOpen = false, contextMenuOwner, onNavigate, onSessionActivate, onSessionCommand, onContextMenuOwnerChange, onRestoreFocus, commandContext }: SidebarProps) {
-  const sessions = entries.filter(entry => entry.kind !== "pf")
+  const sessions = entries.filter(entry => isSshSession(entry) || (isSftpSession(entry) && entry.detached))
+  const transferCount = entries.reduce((count, entry) =>
+    isSftpSession(entry) && !entry.detached ? count + (entry.activeTransferCount ?? 0) : count, 0)
   const { t } = useI18n()
   const [menuSessionId, setMenuSessionId] = useState<string>()
   const [menuPosition, setMenuPosition] = useState<{ left: number; top: number }>()
@@ -126,6 +130,9 @@ export function Sidebar({ width, activeNav, sessions: entries = [], forwardingCo
     setMenuSessionId(sessionId)
   }, [commandPaletteOpen, menuSessionId, onContextMenuOwnerChange])
 
+  const menuSession = sessions.find(session => session.id === menuSessionId)
+  const viewAction = sessionViewAction(menuSession, activeNav === "session-sftp" && menuSessionId === activeSessionId)
+
   return (
     <aside className="sidebar" data-compact={isCompactSidebar(width)} ref={sidebarRef} style={{ width: normalizeSidebarWidth(width) }}>
       <div className="sidebar-brand">
@@ -139,9 +146,10 @@ export function Sidebar({ width, activeNav, sessions: entries = [], forwardingCo
             key={key}
             icon={icon}
             label={t(`nav.${key === "port-forwarding" ? "portForwarding" : key}`)}
-            active={activeNav === key || (key === "port-forwarding" && activeNav === "host-port-forwarding") || (key === "connections" && (activeNav === "history" || activeNav === "trust"))}
-            count={key === "port-forwarding" ? forwardingCount : undefined}
-            description={key === "port-forwarding" && forwardingCount ? `${forwardingCount} ${t("ports.status.forwarding")}` : undefined}
+            active={activeNav === key || (key === "sftp" && activeNav === "host-sftp") || (key === "port-forwarding" && activeNav === "host-port-forwarding") || (key === "connections" && (activeNav === "history" || activeNav === "trust"))}
+            count={key === "sftp" ? transferCount : key === "port-forwarding" ? forwardingCount : undefined}
+            description={key === "sftp" && transferCount ? `${t("session.sftp.transfers")}: ${transferCount}`
+              : key === "port-forwarding" && forwardingCount ? `${forwardingCount} ${t("ports.status.forwarding")}` : undefined}
             onClick={() => onNavigate(key)}
           />
         ))}
@@ -179,7 +187,14 @@ export function Sidebar({ width, activeNav, sessions: entries = [], forwardingCo
                   {sessionKind(session) === "ssh" ? <SessionMenuItem commandId="session.duplicate" disabled={!isSessionCommandEnabled("session.duplicate", session, commandContext)} onClick={() => dispatchSessionCommand("session.duplicate", session, commandContext, onSessionCommand, closeSessionMenu)}><Copy aria-hidden="true" size={14} /><span>{t("sidebar.duplicate")}</span></SessionMenuItem> : null}
                   <SessionMenuItem commandId="session.duplicate-window" disabled={!isSessionCommandEnabled("session.duplicate-window", session, commandContext)} onClick={() => dispatchSessionCommand("session.duplicate-window", session, commandContext, onSessionCommand, closeSessionMenu)}><ExternalLink aria-hidden="true" size={14} /><span>{t("sidebar.duplicateWindow")}</span></SessionMenuItem>
                   <SessionMenuItem commandId="session.rename" disabled={!isSessionCommandEnabled("session.rename", session, commandContext)} onClick={() => dispatchSessionCommand("session.rename", session, commandContext, onSessionCommand, closeSessionMenu)}><Pencil aria-hidden="true" size={14} /><span>{t("sidebar.rename")}</span></SessionMenuItem>
-                  {sessionKind(session) === "ssh" ? <SessionMenuItem commandId="session.sftp" disabled={!isSessionCommandEnabled("session.sftp", session, commandContext)} onClick={() => dispatchSessionCommand("session.sftp", session, commandContext, onSessionCommand, closeSessionMenu)}><FolderClosed aria-hidden="true" size={14} /><span>{t("commands.sftp")}</span></SessionMenuItem> : null}
+                  {viewAction && <SessionMenuItem commandId={viewAction.id} disabled={!isSessionCommandEnabled(viewAction.id, session, commandContext)}
+                    onClick={() => dispatchSessionCommand(viewAction.id, session, commandContext, onSessionCommand, closeSessionMenu)}>
+                    <viewAction.icon aria-hidden="true" size={14} /><span>{t(viewAction.label)}</span>
+                  </SessionMenuItem>}
+                  {isSshSession(session) && session.files && <SessionMenuItem commandId="session.close-sftp" disabled={!isSessionCommandEnabled("session.close-sftp", session, commandContext)}
+                    onClick={() => dispatchSessionCommand("session.close-sftp", session, commandContext, onSessionCommand, closeSessionMenu)}>
+                    <FolderMinus aria-hidden="true" size={14} /><span>{t("commands.closeSftp")}</span>
+                  </SessionMenuItem>}
                   {sessionKind(session) === "ssh" ? <SessionMenuItem commandId="session.port-forwarding" disabled={!isSessionCommandEnabled("session.port-forwarding", session, commandContext)} onClick={() => dispatchSessionCommand("session.port-forwarding", session, commandContext, onSessionCommand, closeSessionMenu)}><Network aria-hidden="true" size={14} /><span>{t("commands.portForwarding")}</span></SessionMenuItem> : null}
                   <SessionMenuItem className="session-menu-danger" commandId="session.close" disabled={!isSessionCommandEnabled("session.close", session, commandContext)} onClick={() => dispatchSessionCommand("session.close", session, commandContext, onSessionCommand, closeSessionMenu)}><X aria-hidden="true" size={14} /><span>{t("sidebar.close")}</span></SessionMenuItem>
                 </div>, sidebarRef.current?.parentElement ?? document.body)}
@@ -216,7 +231,7 @@ function kindBadge(kind: SessionKind): string {
 }
 
 function isSessionDestinationActive(session: WorkspaceSession, activeNav: SidebarProps["activeNav"]): boolean {
-  return activeNav === sessionRoute(session) || (activeNav === "sftp" && isSshSession(session) && !!session.files)
+  return activeNav === sessionRoute(session) || (activeNav === "session-sftp" && isSshSession(session) && !!session.files)
 }
 
 function SessionName({ label }: { label: string }) {

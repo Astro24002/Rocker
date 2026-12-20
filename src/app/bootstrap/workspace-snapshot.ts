@@ -15,6 +15,7 @@ interface RestoredWorkspace {
 export function restoreWorkspace(snapshot: StoredWorkspaceWindow, hosts: readonly Pick<HostProfile, "id">[], hostsKnown = true): RestoredWorkspace {
   const availableHostIds = new Set(hosts.map((host) => host.id))
   const seenSessionIds = new Set<string>()
+  const fileHosts = new Set<string>()
   const restorableSessionIds: string[] = []
   let workspace = createTerminalWorkspaceState()
   let forwardingHostId: string | undefined
@@ -24,7 +25,10 @@ export function restoreWorkspace(snapshot: StoredWorkspaceWindow, hosts: readonl
     seenSessionIds.add(stored.sessionId)
     const kind = stored.kind ?? "ssh"
     if (kind === "sftp") {
-      workspace = openSession(workspace, { id: stored.sessionId, hostId: stored.hostId, label: stored.label, kind, path: stored.path ?? "/" })
+      // Older snapshots can have multiple file pages for a host. Keep extras reachable separately.
+      workspace = openSession(workspace, { id: stored.sessionId, hostId: stored.hostId, label: stored.label,
+        kind, path: stored.path ?? "/", detached: fileHosts.has(stored.hostId) })
+      fileHosts.add(stored.hostId)
       continue
     }
     if (kind === "pf") {

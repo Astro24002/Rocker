@@ -14,9 +14,9 @@ describe("session navigation", () => {
   it("preserves the original standalone file page when an attached one outlives its terminal", () => {
     const initial = { workspace: mixedWorkspace(), destination: "session" as const }
     const attached = navigationReducer(initial, { type: "files", ownerId: "ssh", id: "files", path: "/opt" })
-    expect(resolveNavigation(attached)).toMatchObject({ activeSession: { id: "ssh" }, activeNav: "sftp" })
+    expect(resolveNavigation(attached)).toMatchObject({ activeSession: { id: "ssh" }, activeNav: "session-sftp" })
     const closed = navigationReducer(attached, { type: "close", id: "ssh" })
-    expect(resolveNavigation(closed)).toMatchObject({ activeSession: { id: "files", label: "G11 (1)", browser: { path: "/opt" } }, activeNav: "sftp" })
+    expect(resolveNavigation(closed)).toMatchObject({ activeSession: { id: "files", label: "G11 (1)", browser: { path: "/opt" } }, activeNav: "session-sftp" })
     expect(closed.workspace.sessions.find(item => item.id === "sftp")).toBe(initial.workspace.sessions[1])
   })
   it("preserves the selected terminal and never adds a row when switching PF hosts", () => {
@@ -29,8 +29,8 @@ describe("session navigation", () => {
     expect(resolveNavigation(navigationReducer(next, { type: "close", id: "ssh" })).activeNav).toBe("host-port-forwarding")
   })
   it.each([
-    ["ssh", "sftp", "sftp"],
-    ["sftp", "ssh", "terminal"],
+    ["ssh", "sftp", "host-sftp"],
+    ["sftp", "ssh", "sftp"],
     ["pf", "sftp", "port-forwarding"]
   ])("closing active %s derives the visible destination from the next selection or PF overview", (id, next, page) => {
     const state = { workspace: activateSession(mixedWorkspace(), id), destination: "session" as const }

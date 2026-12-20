@@ -1,9 +1,9 @@
 import { Copy, Minus, Square, X } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { getRockerBridge } from "../app/bridge"
 import { useI18n } from "../i18n"
 
-export function WindowChrome() {
+export function WindowChrome({ children }: { children?: ReactNode }) {
   const bridge = useMemo(() => getRockerBridge(), [])
   const { t } = useI18n()
   const [maximized, setMaximized] = useState(false)
@@ -61,6 +61,7 @@ export function WindowChrome() {
     <header className="window-chrome" data-maximized={String(maximized)} data-platform={platform}>
       {isMac ? controls : null}
       <div aria-hidden="true" className="window-drag-region" />
+      {children && <div className="window-controls window-view-switch">{children}</div>}
       {isMac ? null : controls}
     </header>
   )
