@@ -1,0 +1,87 @@
+name: Publish original RC7 packages after SSH smoke
+on:
+  push:
+    branches: ['release/v0.8.1-rc.7']
+    paths: ['.github/workflows/publish-rc7.yml']
+permissions: {}
+jobs:
+  smoke:
+    if: github.repository == 'Astro24002/Rocker' && github.event.before == '5f1feac27d5434924f7b8c6c31f3999e7faca5d4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5f1feac27d5434924f7b8c6c31f3999e7faca5d4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:soak -- --duration-ms=180000
+  release:
+    needs: smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    concurrency: publish-refs/tags/v0.8.1-rc.7
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_REPO: Astro24002/Rocker
+      SOURCE: 5f1feac27d5434924f7b8c6c31f3999e7faca5d4
+      BUILD_ID: '50619416246'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify original source, jobs and disclosure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$SOURCE"
+          git diff --exit-code "$SOURCE" HEAD -- . ':!docs/releases/v0.8.1-rc.7-notes.md' ':!.github/workflows/publish-rc7.yml'
+          grep -Fq '50.9%' docs/releases/v0.8.1-rc.7-notes.md
+          build="repos/$GH_REPO/actions/runs/$BUILD_ID"
+          gh api "$build" | jq -e --arg source "$SOURCE" '.head_sha==$source and .head_branch=="v0.8.1-rc.7" and .event=="push" and .path==".github/workflows/build.yml"'
+          gh api "$build/attempts/1/jobs" | jq -e '[.jobs[] | select(.conclusion=="success") | .id] | contains([156193423966,156193766584,156193766623])'
+      - name: Check original archive digests and extract
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          fetch_artifact() {
+            local archive="$RUNNER_TEMP/$1.zip"
+            mkdir -p "$3"
+            gh api "repos/$GH_REPO/actions/artifacts/$1/zip" > "$archive"
+            echo "$2  $archive" | sha256sum -c -
+            unzip -q "$archive" -d "$3"
+          }
+          fetch_artifact 17363682320 23c581f13f6331b93b0545e51fded1ecc7e13e6bdd7ccd5fa4d0737bacc4e600 proofs
+          fetch_artifact 17363087845 b182f6fc02b59c1f3b246a705695062f278a0045b14743b402d77bda1818c327 proofs
+          fetch_artifact 17362989658 503e502ee4d46cd55631a732943fa1f679c0c594e8edba2f2db650ede27d3a53 release/Windows
+          fetch_artifact 17363348405 6b72df3f8d08a6369e120398fdcb37b2053349ab92e9c65d6a509b5ad546c658 release/macOS
+      - name: Verify package proofs and publish RC7 only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs'
+          import { verifyCandidate } from './scripts/release-candidate.mjs'
+          import { publishCandidate } from './scripts/publish-candidate.mjs'
+          const version = '0.8.1-rc.7'
+          if (JSON.parse(readFileSync('package.json')).version !== version) throw Error('Wrong version')
+          const source = {version, commit: process.env.SOURCE, runId: process.env.BUILD_ID}
+          const proofs = ['Windows','macOS'].map(os => JSON.parse(readFileSync(`proofs/proof-${os}.json`)))
+          const candidate = await verifyCandidate('release', proofs, source)
+          if (candidate.size !== 6) throw Error('Expected six installers')
+          await publishCandidate(candidate, `v${version}`, source.commit)
+          JS
