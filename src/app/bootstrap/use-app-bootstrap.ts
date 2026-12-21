@@ -73,7 +73,7 @@ export function useAppBootstrap(bridge: RockerBridge, navigation: WorkspaceNavig
         if (cancelled) return
 
         const snapshotCapabilities = deriveBootstrapCapabilities(snapshot)
-        workspaceWritable.current = snapshotCapabilities.workspaceWritable
+        workspaceWritable.current = !bridge.app.settingsPage && snapshotCapabilities.workspaceWritable
         dispatchBootstrap({ type: "load-success", snapshot })
         if (snapshot.hostKeys.health.status === "blocked") {
           setHostKeyInventory({ entries: [], history: [] })
@@ -164,18 +164,18 @@ export function useAppBootstrap(bridge: RockerBridge, navigation: WorkspaceNavig
 
       let restoredWorkspace: TerminalWorkspaceState | undefined
       const availableHosts = result.hosts?.health.status === "blocked" ? [] : result.hosts?.value ?? hosts
-      if (mergedCapabilities.workspaceWritable && result.workspace?.value && nextSettings.restorePreviousWorkspace) {
+      if (!bridge.app.settingsPage && mergedCapabilities.workspaceWritable && result.workspace?.value && nextSettings.restorePreviousWorkspace) {
         restoredWorkspace = await hydrate({
           snapshot: result.workspace.value, hosts: availableHosts, isActive, sshAvailable: mergedCapabilities.sshAvailable,
           hostsKnown: mergedResources.hosts?.health.status !== undefined && mergedResources.hosts.health.status !== "blocked"
         })
         if (!isActive()) return
       }
-      if (mergedCapabilities.sshAvailable) {
+      if (!bridge.app.settingsPage && mergedCapabilities.sshAvailable) {
         await resume(restoredWorkspace, availableHosts, isActive)
         if (!isActive()) return
       }
-      if (selectedResources.includes("workspace") && !result.workspace) workspaceWritable.current = false
+      if (bridge.app.settingsPage || (selectedResources.includes("workspace") && !result.workspace)) workspaceWritable.current = false
       else workspaceWritable.current = mergedCapabilities.workspaceWritable
       setWorkspaceHydrated(true)
       dispatchBootstrap({ type: "retry-success", resources: result })

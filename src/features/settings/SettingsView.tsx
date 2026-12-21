@@ -8,6 +8,9 @@ import { ThemePreview } from "./ThemePreview"
 import { DataProtectionSettings } from "./DataProtectionSettings"
 
 interface SettingsViewProps {
+  trust?: ReactNode
+  showTrust?: boolean
+  onTrustChange?(show: boolean): void
   locale: Locale
   disabled?: boolean
   terminalAppearanceDisabled?: boolean
@@ -27,12 +30,17 @@ type ExportStatus =
   | { kind: "cancelled" }
   | { kind: "error" }
 
-export function SettingsView({ locale, disabled = false, terminalAppearanceDisabled = disabled, persistenceUnavailable = false, onLocaleChange, settings, onUpdate, onExportDiagnostics, bridge, onConfigurationImported }: SettingsViewProps) {
+export function SettingsView({ trust, showTrust, onTrustChange, locale, disabled = false, terminalAppearanceDisabled = disabled, persistenceUnavailable = false, onLocaleChange, settings, onUpdate, onExportDiagnostics, bridge, onConfigurationImported }: SettingsViewProps) {
   const { t } = useI18n()
   const [exporting, setExporting] = useState(false)
   const [exportStatus, setExportStatus] = useState<ExportStatus>({ kind: "idle" })
-  const [tab, setTab] = useState<"general" | "terminal" | "connection" | "data" | "diagnostics">("general")
-  const tabs = ["general", "terminal", "connection", "data", "diagnostics"] as const
+  const tabs = ["general", "terminal", "connection", ...(trust ? ["trust" as const] : []), "data", "diagnostics"] as const
+  const [section, setSection] = useState<typeof tabs[number]>("general")
+  const tab = showTrust ? "trust" : section
+  const setTab = (next: typeof tabs[number]) => {
+    if (next !== "trust") setSection(next)
+    if ((next === "trust") !== Boolean(showTrust)) onTrustChange?.(next === "trust")
+  }
 
   const exportDiagnostics = async (): Promise<void> => {
     if (exporting) return
@@ -57,10 +65,11 @@ export function SettingsView({ locale, disabled = false, terminalAppearanceDisab
           if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
           event.preventDefault()
           const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length
-          setTab(tabs[next]); document.getElementById(`settings-tab-${tabs[next]}`)?.focus()
-        }}>{t(`settings.tab.${item}`)}</button>)}
+          setTab(tabs[next]); event.currentTarget.ownerDocument.getElementById(`settings-tab-${tabs[next]}`)?.focus()
+        }}>{item === "trust" ? t("nav.trust") : t(`settings.tab.${item}`)}</button>)}
       </div>
       <div className="settings-list">
+        {trust && <div role="tabpanel" id="settings-panel-trust" aria-labelledby="settings-tab-trust" hidden={!showTrust}>{showTrust && trust}</div>}
         <div role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general" hidden={tab !== "general"}>
         <h2 className="settings-group-title">{t("settings.appearance")}</h2>
         <ThemePreview themeId={settings.globalThemeId ?? "forest"} />

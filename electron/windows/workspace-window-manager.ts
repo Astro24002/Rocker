@@ -6,6 +6,7 @@ import type { StoredWorkspaceDocument, StoredWorkspaceWindow } from "../storage/
 import type { BootstrapResource } from "../ipc/bridge-contract"
 
 export interface WorkspaceWindowOptions {
+  settingsPage?: "settings" | "trust"
   x?: number
   y?: number
   width?: number
@@ -13,6 +14,7 @@ export interface WorkspaceWindowOptions {
 }
 
 export interface WorkspaceWindow {
+  close(): void
   readonly webContents: {
     readonly id: number
     send(channel: string, ...args: unknown[]): void
@@ -72,6 +74,7 @@ export class RendererReadinessError extends Error {
 }
 
 export class WorkspaceWindowManager {
+  private readonly settingsByWorkspace = new Map<number, WorkspaceWindow>()
   private readonly workspaceByWebContentsId = new Map<number, string>()
   private readonly windows = new Map<number, WorkspaceWindow>()
   private readonly focusedWebContentsIds = new Set<number>()
@@ -88,16 +91,43 @@ export class WorkspaceWindowManager {
     const ownerWebContentsId = window.webContents.id
     const workspaceId = snapshot?.workspaceId ?? randomUUID()
     this.workspaceByWebContentsId.set(ownerWebContentsId, workspaceId)
+    this.registerWindow(window)
+    if (snapshot?.maximized) {
+      if (this.options.windowPlacement) this.options.windowPlacement.maximize(window)
+      else window.maximize()
+    }
+    window.on("move", () => this.captureWindowBounds(ownerWebContentsId))
+    window.on("resize", () => this.captureWindowBounds(ownerWebContentsId))
+    window.on("close", () => this.captureWindowBounds(ownerWebContentsId))
+    window.on("focus", () => this.recordFocus(window, ownerWebContentsId))
+    return window
+  }
+
+  public openSettings(owner: RuntimeOwner, page: "settings" | "trust"): WorkspaceWindow {
+    const id = owner.webContentsId
+    if (!this.windowForOwner(owner) || !this.workspaceByWebContentsId.has(id) || this.quitting) throw new Error("Workspace unavailable")
+    const current = this.settingsByWorkspace.get(id)
+    if (current && !current.isDestroyed()) {
+      if (current.isMinimized()) current.restore()
+      current.show()
+      current.focus()
+      return current
+    }
+    const window = this.options.createWindow({ settingsPage: page })
+    this.settingsByWorkspace.set(id, window)
+    // A settings renderer needs its own IPC owner, but never a workspace snapshot.
+    this.registerWindow(window)
+    return window
+  }
+
+  private registerWindow(window: WorkspaceWindow): void {
+    const ownerWebContentsId = window.webContents.id
     this.windows.set(ownerWebContentsId, window)
     const rendererRecord = this.rendererGenerations.get(ownerWebContentsId)
     if (rendererRecord) {
       this.cancelReadyWaiters(rendererRecord)
       rendererRecord.owner = undefined
     } else this.rendererGenerations.set(ownerWebContentsId, { generation: 0, readyWaiters: new Set() })
-    if (snapshot?.maximized) {
-      if (this.options.windowPlacement) this.options.windowPlacement.maximize(window)
-      else window.maximize()
-    }
     window.webContents.on("did-finish-load", () => {
       const record = this.rendererGenerations.get(ownerWebContentsId)
       if (!record || this.windows.get(ownerWebContentsId) !== window) return
@@ -116,14 +146,9 @@ export class WorkspaceWindowManager {
     window.webContents.on("render-process-gone", () => {
       this.invalidateRenderer(window, ownerWebContentsId, "renderer-gone")
     })
-    window.on("move", () => this.captureWindowBounds(ownerWebContentsId))
-    window.on("resize", () => this.captureWindowBounds(ownerWebContentsId))
-    window.on("close", () => this.captureWindowBounds(ownerWebContentsId))
-    window.on("focus", () => this.recordFocus(window, ownerWebContentsId))
     window.once("closed", () => {
       void this.handleClosed(ownerWebContentsId)
     })
-    return window
   }
 
   public focusMostRecentOrCreate(): WorkspaceWindow {
@@ -274,9 +299,15 @@ export class WorkspaceWindowManager {
 
   public async handleClosed(ownerWebContentsId: number): Promise<void> {
     const workspaceId = this.workspaceForWebContents(ownerWebContentsId)
-    const preserveLastWindowWorkspace = this.options.preserveLastWindowWorkspace === true && this.windows.size === 1
+    const preserveLastWindowWorkspace = this.options.preserveLastWindowWorkspace === true && this.workspaceByWebContentsId.size === 1
     const removeWorkspace = !this.quitting && !preserveLastWindowWorkspace && workspaceId !== undefined
+    const closing = this.windows.get(ownerWebContentsId)
     this.removeWorkspaceForWindow(ownerWebContentsId)
+    const settings = this.settingsByWorkspace.get(ownerWebContentsId)
+    for (const [id, child] of this.settingsByWorkspace) {
+      if (id === ownerWebContentsId || child === closing) this.settingsByWorkspace.delete(id)
+    }
+    if (settings && !settings.isDestroyed()) settings.close()
     this.emitLifecycle({ kind: "window-closed", webContentsId: ownerWebContentsId })
     if (removeWorkspace && !this.workspacePersistenceBlocked) this.options.snapshots.removeWindow(workspaceId)
     try {
@@ -347,7 +378,7 @@ export class WorkspaceWindowManager {
       if (window) return window
     }
 
-    const entries = [...this.windows.entries()].reverse()
+    const entries = [...this.workspaceByWebContentsId.entries()].reverse()
     for (const [ownerWebContentsId] of entries) {
       const window = this.windowForLiveWebContents(ownerWebContentsId)
       if (window) return window

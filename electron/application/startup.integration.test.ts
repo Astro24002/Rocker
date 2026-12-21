@@ -61,6 +61,7 @@ function createWindowHarness(id = 21) {
   let destroyed = false
   const events = new EventEmitter()
   const contents = Object.assign(new EventEmitter(), {
+    setWindowOpenHandler: vi.fn(),
     id, send: vi.fn(),
     mainFrame: { processId: 123, routingId: id, frameToken: `frame-${id}`, detached: false, isDestroyed: () => destroyed }
   })
@@ -300,6 +301,7 @@ describe("main startup failure", () => {
     const contentsListeners = new Map<string, () => void>()
     const window = {
       webContents: {
+        setWindowOpenHandler: vi.fn(),
         id: 21, send: vi.fn(), once: vi.fn(),
         on: vi.fn((event: string, listener: () => void) => { contentsListeners.set(event, listener) })
       },

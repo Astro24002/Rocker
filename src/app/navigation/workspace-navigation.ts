@@ -4,7 +4,7 @@ import {
   type TerminalWorkspaceState, type WorkspaceSession
 } from "../../features/terminal/session-state"
 
-export type NavKey = "hosts" | "sftp" | "port-forwarding" | "connections" | "settings"
+export type NavKey = "hosts" | "sftp" | "port-forwarding" | "history"
 export type WorkspaceNavKey = NavKey | "terminal" | "host-sftp" | "session-sftp" | "host-port-forwarding"
 type WorkspaceUpdate = (current: TerminalWorkspaceState) => TerminalWorkspaceState
 export type PaneSide = "left" | "right"

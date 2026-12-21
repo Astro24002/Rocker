@@ -1,10 +1,11 @@
-import { Copy, ExternalLink, FolderClosed, FolderMinus, Network, Pencil, Server, Settings, ShieldCheck, X } from "lucide-react"
+import { Copy, ExternalLink, FolderClosed, FolderMinus, History, Network, Pencil, Server, Settings, X } from "lucide-react"
 import { sessionViewAction } from "./session-view-action"
 import { forwardRef, useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactElement } from "react"
 import { createPortal } from "react-dom"
 import { useI18n } from "../i18n"
 import { isCommandEnabled, type CommandContext, type CommandId } from "../features/commands/command-registry"
 import { NavItem } from "./NavItem"
+import { IconButton } from "./IconButton"
 import { isCompactSidebar, normalizeSidebarWidth } from "../shared/sidebar-width"
 import rockerMark from "../../build/icon.svg"
 import { filesFor, isSftpSession, isSshSession, sessionKind, type SessionKind, type TransferBadge, type WorkspaceSession } from "../features/terminal/session-state"
@@ -15,14 +16,15 @@ export type ContextMenuOwner = "sidebar" | "terminal"
 
 interface SidebarProps {
   width: number
-  activeNav: WorkspaceNavKey | "history" | "trust"
+  activeNav: WorkspaceNavKey
+  sftpTheme?: string
   sessions?: WorkspaceSession[]
   activeSessionId?: string
   forwardingCount?: number
   themeForHost?(hostId: string): string
   commandPaletteOpen?: boolean
   contextMenuOwner?: ContextMenuOwner
-  onNavigate(nav: NavKey): void
+  onNavigate(nav: NavKey | "settings"): void
   onSessionActivate?(id: string): void
   onSessionCommand?(commandId: SessionCommandId, session: WorkspaceSession): void
   onContextMenuOwnerChange?(owner: ContextMenuOwner | undefined): void
@@ -34,12 +36,12 @@ const navItems: Array<{ key: NavKey; icon: typeof Server }> = [
   { key: "hosts", icon: Server },
   { key: "sftp", icon: FolderClosed },
   { key: "port-forwarding", icon: Network },
-  { key: "connections", icon: ShieldCheck }
+  { key: "history", icon: History }
 ]
 
 export const clampSidebarWidth = normalizeSidebarWidth
 
-export function Sidebar({ width, activeNav, sessions: entries = [], forwardingCount, activeSessionId, themeForHost, commandPaletteOpen = false, contextMenuOwner, onNavigate, onSessionActivate, onSessionCommand, onContextMenuOwnerChange, onRestoreFocus, commandContext }: SidebarProps) {
+export function Sidebar({ width, activeNav, sftpTheme, sessions: entries = [], forwardingCount, activeSessionId, themeForHost, commandPaletteOpen = false, contextMenuOwner, onNavigate, onSessionActivate, onSessionCommand, onContextMenuOwnerChange, onRestoreFocus, commandContext }: SidebarProps) {
   const sessions = entries.filter(entry => isSshSession(entry) || (isSftpSession(entry) && entry.detached))
   const transferCount = entries.reduce((count, entry) =>
     isSftpSession(entry) && !entry.detached ? count + (entry.activeTransferCount ?? 0) : count, 0)
@@ -136,8 +138,13 @@ export function Sidebar({ width, activeNav, sessions: entries = [], forwardingCo
   return (
     <aside className="sidebar" data-compact={isCompactSidebar(width)} ref={sidebarRef} style={{ width: normalizeSidebarWidth(width) }}>
       <div className="sidebar-brand">
-        <img alt="" aria-hidden="true" src={rockerMark} />
-        <span>Rocker</span>
+        {!isCompactSidebar(width) && <>
+          <img alt="" aria-hidden="true" src={rockerMark} />
+          <span>Rocker</span>
+        </>}
+        <IconButton className="brand-settings" label={t("nav.settings")} onClick={() => onNavigate("settings")}>
+          <Settings size={20} aria-hidden="true" />
+        </IconButton>
       </div>
 
       <nav className="primary-nav" aria-label={t("sidebar.primaryNavigation")}>
@@ -146,7 +153,8 @@ export function Sidebar({ width, activeNav, sessions: entries = [], forwardingCo
             key={key}
             icon={icon}
             label={t(`nav.${key === "port-forwarding" ? "portForwarding" : key}`)}
-            active={activeNav === key || (key === "sftp" && activeNav === "host-sftp") || (key === "port-forwarding" && activeNav === "host-port-forwarding") || (key === "connections" && (activeNav === "history" || activeNav === "trust"))}
+            theme={key === "sftp" ? sftpTheme : undefined}
+            active={activeNav === key || (key === "sftp" && activeNav === "host-sftp") || (key === "port-forwarding" && activeNav === "host-port-forwarding")}
             count={key === "sftp" ? transferCount : key === "port-forwarding" ? forwardingCount : undefined}
             description={key === "sftp" && transferCount ? `${t("session.sftp.transfers")}: ${transferCount}`
               : key === "port-forwarding" && forwardingCount ? `${forwardingCount} ${t("ports.status.forwarding")}` : undefined}
@@ -203,9 +211,6 @@ export function Sidebar({ width, activeNav, sessions: entries = [], forwardingCo
           </div>
         )}
       </section>
-      <div className="sidebar-settings">
-        <NavItem icon={Settings} label={t("nav.settings")} active={activeNav === "settings"} onClick={() => onNavigate("settings")} />
-      </div>
     </aside>
   )
 }

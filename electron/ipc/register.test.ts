@@ -57,7 +57,7 @@ describe("registerIpcHandlers", () => {
   })
 
   it("registers each request once and never removes events or handlers from a later registration", () => {
-    const events = new Set<string>([ipcChannels.authPrompt, ipcChannels.sessionEvent, ipcChannels.sessionLaunch, ipcChannels.sftpEvent, ipcChannels.portsEvent])
+    const events = new Set<string>([ipcChannels.authPrompt, ipcChannels.sessionEvent, ipcChannels.sessionLaunch, ipcChannels.sftpEvent, ipcChannels.portsEvent, ipcChannels.settingsChanged, ipcChannels.windowShowTrust])
     const requests = Object.values(ipcChannels).filter(channel => !events.has(channel)).sort()
     const dispose = registerIpcHandlers(createHarness().dependencies)
     expect(electron.ipcMain.handle.mock.calls.map(([channel]) => channel).sort()).toEqual(requests)
@@ -612,6 +612,8 @@ describe("registerIpcHandlers", () => {
 
     await expect(invokeFrom(21, ipcChannels.settingsUpdate, { autoReconnect: false })).resolves.toEqual(nextSettings)
     expect(harness.connections.updateRetryPolicy).toHaveBeenCalledWith(nextSettings)
+    expect(harness.other.webContents.send).toHaveBeenCalledWith(ipcChannels.settingsChanged, nextSettings)
+    expect(harness.owner.webContents.send).not.toHaveBeenCalled()
   })
 
   it("returns a canceled diagnostics export without writing a file", async () => {
@@ -1510,6 +1512,7 @@ function createHarness() {
     return true
   })
   const windows = {
+    ownerWebContentsIds: () => [21, 22],
     currentOwnerForWebContents,
     waitForCurrentOwner: vi.fn<(id: number) => Promise<RuntimeOwner>>(),
     windowForWebContents,

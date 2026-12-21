@@ -138,6 +138,9 @@ export interface RockerBridge {
     answer(id: string, values?: string[]): Promise<boolean>
   }
   app: {
+    settingsPage?: "settings" | "trust"
+    openSettings?(page: "settings" | "trust"): Promise<void>
+    onShowTrust?(listener: () => void): () => void
     platform: NodeJS.Platform
     minimize(): Promise<void>
     toggleMaximize(): Promise<void>
@@ -208,6 +211,7 @@ export interface RockerBridge {
     clear(): Promise<void>
   }
   settings: {
+    onChange?(listener: (settings: AppSettings | "import") => void): () => void
     get(): Promise<AppSettings>
     update(update: Partial<AppSettings>): Promise<AppSettings>
   }
@@ -304,6 +308,9 @@ export const ipcChannels = {
   historyList: "rocker:history:list",
   historyClear: "rocker:history:clear",
   settingsGet: "rocker:settings:get",
+  settingsChanged: "rocker:settings:changed",
+  windowSettings: "rocker:window:settings",
+  windowShowTrust: "rocker:window:show-trust",
   settingsUpdate: "rocker:settings:update",
   diagnosticsExport: "rocker:diagnostics:export",
   configExportTemplate: "rocker:config:export-template",

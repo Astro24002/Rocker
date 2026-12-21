@@ -95,6 +95,8 @@ function normalizeHistoryItem(value: unknown): ConnectionHistoryItem | undefined
   if (!isRecord(value)) return undefined
   if (!isBoundedString(value.id, 128) || !isBoundedString(value.hostId, 128) || !isBoundedString(value.connectedAt, 80)) return undefined
   if (!isFiniteNumber(value.durationMs) || value.durationMs < 0) return undefined
+  if (value.kind !== undefined && value.kind !== "connection" && value.kind !== "ssh" && value.kind !== "sftp" && value.kind !== "pf") return undefined
+  if (value.parentId !== undefined && (!isBoundedString(value.parentId, 128) || value.kind === "connection" || !value.kind)) return undefined
   if (value.outcome !== "connected" && value.outcome !== "failed" && value.outcome !== "disconnected") return undefined
   if (value.timingVersion !== undefined && value.timingVersion !== 1) return undefined
   if (value.timingVersion === 1 && !Number.isFinite(Date.parse(value.connectedAt))) return undefined
@@ -104,6 +106,8 @@ function normalizeHistoryItem(value: unknown): ConnectionHistoryItem | undefined
   return {
     id: value.id,
     hostId: value.hostId,
+    ...(value.kind ? { kind: value.kind } : {}),
+    ...(typeof value.parentId === "string" ? { parentId: value.parentId } : {}),
     connectedAt: value.connectedAt,
     durationMs: value.durationMs,
     outcome: value.outcome,

@@ -19,6 +19,13 @@ const bridge: RockerBridge = {
     answer: (id, values) => ipcRenderer.invoke(ipcChannels.authAnswer, id, values)
   },
   app: {
+    settingsPage: process.argv.includes("--rocker-settings=trust") ? "trust" : process.argv.includes("--rocker-settings=settings") ? "settings" : undefined,
+    openSettings: page => ipcRenderer.invoke(ipcChannels.windowSettings, page),
+    onShowTrust(listener) {
+      const handler = () => listener()
+      ipcRenderer.on(ipcChannels.windowShowTrust, handler)
+      return () => ipcRenderer.removeListener(ipcChannels.windowShowTrust, handler)
+    },
     platform: process.platform,
     minimize: () => ipcRenderer.invoke(ipcChannels.windowMinimize),
     toggleMaximize: () => ipcRenderer.invoke(ipcChannels.windowToggleMaximize),
@@ -93,6 +100,11 @@ const bridge: RockerBridge = {
     clear: () => ipcRenderer.invoke(ipcChannels.historyClear)
   },
   settings: {
+    onChange(listener) {
+      const handler = (_event: Electron.IpcRendererEvent, change: Parameters<typeof listener>[0]) => listener(change)
+      ipcRenderer.on(ipcChannels.settingsChanged, handler)
+      return () => ipcRenderer.removeListener(ipcChannels.settingsChanged, handler)
+    },
     get: () => ipcRenderer.invoke(ipcChannels.settingsGet),
     update: (update) => ipcRenderer.invoke(ipcChannels.settingsUpdate, update)
   },

@@ -66,17 +66,20 @@ const windowMaximizer = process.platform === "win32"
 app.setName("Rocker")
 
 function createNativeWindow(options: WorkspaceWindowOptions, diagnostics: DiagnosticLogger): BrowserWindow {
+  const settingsPage = options.settingsPage
   const window = new BrowserWindow({
-    minWidth: 1040,
-    minHeight: 680,
-    width: options.width ?? 1440,
-    height: options.height ?? 900,
+    minWidth: settingsPage ? 660 : 1040,
+    minHeight: settingsPage ? 480 : 680,
+    width: settingsPage ? 900 : options.width ?? 1440,
+    height: settingsPage ? 720 : options.height ?? 900,
+    skipTaskbar: false,
     ...(options.x === undefined ? {} : { x: options.x }),
     ...(options.y === undefined ? {} : { y: options.y }),
     backgroundColor: "#0A0E0C",
     frame: false,
     titleBarStyle: "hidden",
     webPreferences: {
+      additionalArguments: settingsPage ? [`--rocker-settings=${settingsPage}`] : [],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -86,6 +89,7 @@ function createNativeWindow(options: WorkspaceWindowOptions, diagnostics: Diagno
   window.webContents.on("preload-error", () => {
     diagnostics.record({ category: "window", action: "preload-error", reason: "configuration", details: { webContentsId: window.webContents.id } })
   })
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
   windowMaximizer?.track(window)
   const rendererUrl = process.env.ELECTRON_RENDERER_URL
   void loadWindowRenderer({
@@ -162,7 +166,11 @@ async function startApplication(): Promise<void> {
   })
   let windows: WorkspaceWindowManager
   const authPrompts = new AuthPrompts((owner, event) => windows.sendToOwner(owner, ipcChannels.authPrompt, event))
+  const history = new SessionHistoryRecorder(historyStore, {
+    onError: (error) => recordUnexpectedStorageFailure(diagnostics, "history", "session-recorder", error)
+  })
   const connections = new SshConnectionManager({
+    onLifecycle: (id, hostId, state) => history.recordConnection(id, hostId, state),
     promptForAuth: authPrompts.ask,
     resolve: createConnectionResolver({ hosts, credentials, settings, hostKeys }),
     hostKeys,
@@ -173,9 +181,6 @@ async function startApplication(): Promise<void> {
   const sessions = new TerminalSessionManager({
     connections,
     onEvent: (event) => recordSessionDiagnostic(diagnostics, event)
-  })
-  const history = new SessionHistoryRecorder(historyStore, {
-    onError: (error) => recordUnexpectedStorageFailure(diagnostics, "history", "session-recorder", error)
   })
   try {
     await history.recoverInterrupted()
@@ -188,7 +193,7 @@ async function startApplication(): Promise<void> {
   const forwarding = new ForwardingManager(connections, {
     onEvent: (event) => recordForwardingDiagnostic(diagnostics, event)
   })
-  const sftp = new SftpManager(connections)
+  const sftp = new SftpManager(connections, (lease, hostId, open) => history.recordWorkspace("sftp", lease.id, lease.connectionId, hostId, open))
   const configuration = new ConfigBundleService({
     listHosts: () => hosts.list(),
     saveHost: (profile) => hosts.save(profile),
@@ -208,7 +213,7 @@ async function startApplication(): Promise<void> {
     importCredentials: (values) => credentials.importValues(values),
     journal: importJournal
   })
-  const ports = new PortService(connections)
+  const ports = new PortService(connections, (lease, hostId, open) => history.recordWorkspace("pf", lease.id, lease.connectionId, hostId, open))
   windows = new WorkspaceWindowManager({
     snapshots,
     createWindow: (options) => createNativeWindow(options ?? {}, diagnostics),

@@ -45,9 +45,9 @@ describe("session navigation", () => {
     const focused = navigationReducer(initial, { type: "showSession", update: current => activateSession(current, "pf") })
     const closed = navigationReducer(focused, { type: "close", id: "sftp" })
     expect(resolveNavigation(closed)).toMatchObject({ activeNav: "host-port-forwarding", activeSession: { id: "pf" } })
-    const settings = navigationReducer(closed, { type: "navigate", destination: "settings" })
-    const after = navigationReducer(settings, { type: "close", id: "pf" })
-    expect(resolveNavigation(after).activeNav).toBe("settings")
+    const history = navigationReducer(closed, { type: "navigate", destination: "history" })
+    const after = navigationReducer(history, { type: "close", id: "pf" })
+    expect(resolveNavigation(after).activeNav).toBe("history")
     expect(after.workspace.activeSessionId).toBe("ssh")
   })
 

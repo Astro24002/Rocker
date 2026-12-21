@@ -3,14 +3,23 @@ import { ipcChannels } from "./bridge-contract"
 import type { IpcDependencies, RegisterRequest } from "./dependencies"
 import { assertCurrentOwner, currentOwnerForWebContents, isRecord } from "./guards"
 
+export function notifySettingsChange(dependencies: IpcDependencies, senderId: number, change: AppSettings | "import"): void {
+  for (const id of dependencies.windows.ownerWebContentsIds()) {
+    if (id === senderId) continue
+    const owner = dependencies.windows.currentOwnerForWebContents(id)
+    if (owner) dependencies.windows.sendToOwner(owner, ipcChannels.settingsChanged, change)
+  }
+}
+
 export function registerSettingsHandlers(dependencies: IpcDependencies, handle: RegisterRequest): void {
   handle(ipcChannels.historyList, () => dependencies.history.list())
   handle(ipcChannels.historyClear, () => dependencies.history.clear())
   handle(ipcChannels.settingsGet, () => dependencies.settings.get())
-  handle(ipcChannels.settingsUpdate, async (_event, update: unknown) => {
+  handle(ipcChannels.settingsUpdate, async (event, update: unknown) => {
     return dependencies.mutations.run(async () => {
       const next = await dependencies.settings.update(normalizeSettingsUpdate(update))
       dependencies.connections.updateRetryPolicy(next)
+      notifySettingsChange(dependencies, event.sender.id, next)
       return next
     })
   })
@@ -73,6 +82,7 @@ function normalizeSettingsUpdate(value: unknown): Partial<AppSettings> {
   if (!isRecord(value)) throw new Error("Invalid settings update")
   const update: Partial<AppSettings> = {}
   if (value.locale === "en" || value.locale === "zh-CN") update.locale = value.locale
+  if (value.globalThemeId === "forest" || value.globalThemeId === "paper" || value.globalThemeId === "dracula") update.globalThemeId = value.globalThemeId
   if (typeof value.sidebarWidth === "number") update.sidebarWidth = value.sidebarWidth
   if (typeof value.terminalFont === "string") update.terminalFont = value.terminalFont
   if (typeof value.terminalFontSize === "number") update.terminalFontSize = value.terminalFontSize

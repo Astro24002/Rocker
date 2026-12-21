@@ -12,8 +12,8 @@ import { HistoryView } from "../features/history/HistoryView"
 import { PortsView } from "../features/ports/PortsView"
 import { useForwarding, usePortDiscovery } from "../features/ports/use-forwarding"
 import { SettingsView } from "../features/settings/SettingsView"
+import { useSettingsWindow } from "../features/settings/use-settings-window"
 import { TrustView } from "../features/trust/TrustView"
-import { ConnectionsView } from "../features/connections/ConnectionsView"
 import { useWorkspaceNavigation } from "./navigation/workspace-navigation"
 import { useTerminalControllers } from "./terminal/use-terminal-controllers"
 import { useSessionActions } from "./sessions/use-session-actions"
@@ -31,7 +31,7 @@ import { TerminalWorkspace } from "../features/terminal/TerminalWorkspace"
 import { I18nProvider, useI18n } from "../i18n"
 import { desktopBridgeUnavailable, getRockerBridge } from "./bridge"
 import { AuthenticationDialog } from "../features/hosts/AuthenticationDialog"
-import type { HostKeyInventoryEntry, HostSaveProfile } from "../../electron/ipc/bridge-contract"
+import type { HostKeyInventoryEntry, HostSaveProfile, RockerBridge } from "../../electron/ipc/bridge-contract"
 import type { HostProfile } from "./types"
 
 export default function App() {
@@ -40,7 +40,10 @@ export default function App() {
 
 function RendererEntry() {
   const { t } = useI18n()
-  if (!desktopBridgeUnavailable()) return <Workspace />
+  if (!desktopBridgeUnavailable()) {
+    const bridge = getRockerBridge()
+    return bridge.app.settingsPage ? <SettingsWindow bridge={bridge} /> : <Workspace />
+  }
   return (
     <main className="renderer-startup-error">
       <div className="window-drag-region renderer-startup-drag-region" aria-hidden="true" />
@@ -53,18 +56,57 @@ function RendererEntry() {
   )
 }
 
+function SettingsWindow({ bridge }: { bridge: RockerBridge }) {
+  const { t } = useI18n()
+  const navigation = useWorkspaceNavigation()
+  const bootstrap = useAppBootstrap(bridge, navigation)
+  const [trust, setTrust] = useState(bridge.app.settingsPage === "trust")
+  useEffect(() => bridge.app.onShowTrust?.(() => setTrust(true)), [bridge])
+  useEffect(() => { document.title = `${t("settings.title")} — Rocker` }, [t])
+  return <main className="app-shell settings-window" data-theme={bootstrap.settings.globalThemeId ?? "forest"} data-ui-style="modern-professional">
+    <WindowChrome />
+    <RecoveryBanner state={bootstrap.bootstrapState} onRetry={bootstrap.retryBootstrap} onExportDiagnostics={() => bridge.diagnostics.export()} />
+    {bootstrap.bootstrapState.phase !== "loading" && <SettingsContent bridge={bridge} bootstrap={bootstrap} showTrust={trust} onTrustChange={setTrust} />}
+  </main>
+}
+
+function SettingsContent({ bridge, bootstrap, showTrust, onTrustChange }: {
+  bridge: RockerBridge
+  bootstrap: ReturnType<typeof useAppBootstrap>
+  showTrust: boolean
+  onTrustChange(show: boolean): void
+}) {
+  const { locale, setLocale } = useI18n()
+  const { hosts, hostKeyInventory, hostKeysAvailable, hostKeyLoading, hostKeyLoadError, refreshHostKeys,
+    settings, capabilities, settingsPersistenceFailed, refreshConfigurationAfterImport, updateSettings } = bootstrap
+  const removeHostKey = async (entry: HostKeyInventoryEntry): Promise<void> => {
+    if (!hostKeysAvailable) throw new Error("Host Key storage is unavailable")
+    await bridge.hostKeys.remove(entry)
+    await refreshHostKeys()
+  }
+  return <SettingsView showTrust={showTrust} onTrustChange={onTrustChange}
+    trust={<TrustView entries={hostKeyInventory.entries} history={hostKeyInventory.history} hosts={hosts} disabled={!hostKeysAvailable} loading={hostKeyLoading} error={hostKeyLoadError} onRemove={removeHostKey} />}
+    locale={locale} settings={settings} hosts={hosts} bridge={hasDataProtectionBridge(bridge) ? bridge : undefined}
+    onConfigurationImported={refreshConfigurationAfterImport} disabled={!capabilities.settingsWritable} terminalAppearanceDisabled={false}
+    persistenceUnavailable={!capabilities.settingsWritable || settingsPersistenceFailed} onLocaleChange={next => {
+      if (!capabilities.settingsWritable) return
+      setLocale(next)
+      updateSettings({ locale: next })
+    }} onUpdate={updateSettings} onExportDiagnostics={() => bridge.diagnostics.export()} />
+}
+
 function Workspace() {
   const bridge = useMemo(() => getRockerBridge(), [])
-  const { locale, setLocale, t } = useI18n()
+  const { t } = useI18n()
   const refreshVisibleHistory = useRef<() => void>(() => undefined)
   const [editor, setEditor] = useState<{ open: boolean; profile?: HostProfile; connectOnSave?: boolean }>({ open: false })
   const navigation = useWorkspaceNavigation()
   const { workspace, activeNav, activeSession, forwardingTarget, dispatch: navigate } = navigation
+  const bootstrap = useAppBootstrap(bridge, navigation)
   const {
-    hosts, setHosts, history, setHistory, historyReadVersion, hostKeyInventory, hostKeyLoading, hostKeyLoadError,
-    refreshHostKeys, hostKeysAvailable, bootstrapState, capabilities, retryBootstrap, workspaceHydrated, opens,
-    settings, settingsRef, settingsPersistenceFailed, sidebarWidth, changeSidebarWidth, updateSettings, refreshConfigurationAfterImport
-  } = useAppBootstrap(bridge, navigation)
+    hosts, setHosts, history, setHistory, historyReadVersion, bootstrapState, capabilities, retryBootstrap, workspaceHydrated, opens,
+    settings, settingsRef, settingsPersistenceFailed, sidebarWidth, changeSidebarWidth, updateSettings
+  } = bootstrap
   const settingsMutationsAvailable = capabilities.settingsWritable
   const terminalPreferences = useMemo(() => terminalPreferencesForSettings(settings), [
     settings.terminalFont,
@@ -98,8 +140,7 @@ function Workspace() {
   }, [workspaceHydrated, forwardingTarget, pfHost, pfVisible, navigate])
 
   useEffect(() => {
-    const historyVisible = activeNav === "connections" && (settings.connectionsTab ?? "history") === "history"
-    if (!historyVisible) return
+    if (activeNav !== "history") return
 
     let cancelled = false
     let inFlight = false
@@ -127,7 +168,7 @@ function Workspace() {
       window.clearInterval(timer)
       document.removeEventListener("visibilitychange", refreshWhenVisible)
     }
-  }, [activeNav, bridge, settings.connectionsTab])
+  }, [activeNav, bridge])
 
   const connectSshCommand = (command: string): void => {
     if (!capabilities.hostMutationsAvailable) return
@@ -154,15 +195,12 @@ function Workspace() {
     })
   }
 
+  const settingsWindow = useSettingsWindow(bridge)
+  const { open: openSettings } = settingsWindow
   const navigateWorkspace = useCallback((destination: NavigationCommand): void => {
-    // Sidebar and navigation commands always target the global workspace view.
-    if (destination === "history" || destination === "trust") {
-      updateSettings({ connectionsTab: destination })
-      navigate({ type: "navigate", destination: "connections" })
-      return
-    }
+    if (destination === "settings" || destination === "trust") return openSettings(destination)
     navigate({ type: "navigate", destination })
-  }, [updateSettings])
+  }, [navigate, openSettings])
 
   const {
     workspaceStageRef, restorePaletteFocus, restoreSidebarFocus, restoreCurrentFocus,
@@ -208,12 +246,6 @@ function Workspace() {
     setHosts((current) => current.filter((candidate) => candidate.id !== host.id))
   }
 
-  const removeHostKey = async (entry: HostKeyInventoryEntry): Promise<void> => {
-    if (!hostKeysAvailable) throw new Error("Host Key storage is unavailable")
-    await bridge.hostKeys.remove(entry)
-    await refreshHostKeys()
-  }
-
   const hostList = (
     <HostList
       hosts={hosts}
@@ -244,6 +276,9 @@ function Workspace() {
   const viewAction = activeNav === "terminal" || activeNav === "session-sftp"
     ? sessionViewAction(activeSession, activeNav === "session-sftp") : undefined
   const sftpVisible = activeNav === "sftp" || activeNav === "host-sftp" || activeNav === "session-sftp"
+  const leftPage = navigation.panes.left === "local" ? navigation.panes.right : navigation.panes.left
+  const edgeHost = activeNav === "host-sftp" && typeof leftPage === "object"
+    ? workspace.sessions.find(session => session.id === leftPage.id)?.hostId : undefined
 
   return (
     <div className="app-shell" data-theme={settings.globalThemeId ?? "forest"} data-ui-style="modern-professional">
@@ -251,6 +286,7 @@ function Workspace() {
       <Sidebar
         width={sidebarWidth}
         activeNav={activeNav}
+        sftpTheme={edgeHost ? themeForHost(edgeHost) : undefined}
         forwardingCount={forwarding.running}
         sessions={workspace.sessions}
         activeSessionId={workspace.activeSessionId}
@@ -280,7 +316,8 @@ function Workspace() {
             </>}
           </WindowChrome>
           <RecoveryBanner state={bootstrapState} onRetry={retryBootstrap} onExportDiagnostics={() => bridge.diagnostics.export()} />
-          {settingsPersistenceFailed && activeNav !== "settings" && <p className="settings-persistence-status" role="status">{t("settings.persistenceUnavailable")}</p>}
+          {settingsWindow.blocked && <p className="settings-persistence-status" role="alert">{t("settings.windowBlocked")}</p>}
+          {settingsPersistenceFailed && !settingsWindow.visible && <p className="settings-persistence-status" role="status">{t("settings.persistenceUnavailable")}</p>}
           <ContentStage
             stageRef={workspaceStageRef}
             activeNav={activeNav}
@@ -328,26 +365,15 @@ function Workspace() {
               />
             }
           >
-          {activeNav === "settings" ? (
-            <SettingsView locale={locale} settings={settings} hosts={hosts} bridge={hasDataProtectionBridge(bridge) ? bridge : undefined} onConfigurationImported={refreshConfigurationAfterImport} disabled={!settingsMutationsAvailable} terminalAppearanceDisabled={false} persistenceUnavailable={!settingsMutationsAvailable || settingsPersistenceFailed} onLocaleChange={(next) => {
-              if (!settingsMutationsAvailable) return
-              setLocale(next)
-              updateSettings({ locale: next })
-            }} onUpdate={updateSettings} onExportDiagnostics={() => bridge.diagnostics.export()} />
-          ) : activeNav === "connections" ? (
-            <ConnectionsView
-              tab={settings.connectionsTab ?? "history"}
-              onTabChange={(connectionsTab) => updateSettings({ connectionsTab })}
-              history={<HistoryView items={history} hosts={hosts} disabled={!capabilities.historyWritable} reconnectDisabled={!capabilities.sshAvailable} onReconnect={connectHost} onClear={() => {
+          {activeNav === "history" ? (
+            <HistoryView items={history} hosts={hosts} disabled={!capabilities.historyWritable} reconnectDisabled={!capabilities.sshAvailable} onReconnect={openNewHostSession} onClear={() => {
                 if (!capabilities.historyWritable) return
                 historyReadVersion.current += 1
                 void bridge.history.clear().then(() => {
                   historyReadVersion.current += 1
                   setHistory([])
                 }).catch(() => refreshVisibleHistory.current())
-              }} />}
-              trust={<TrustView entries={hostKeyInventory.entries} history={hostKeyInventory.history} hosts={hosts} disabled={!hostKeysAvailable} loading={hostKeyLoading} error={hostKeyLoadError} onRemove={removeHostKey} />}
-            />
+              }} />
           ) : pfVisible ? (
             <PortsView bridge={bridge} hosts={hosts} host={pfHost} forwarding={forwarding} discovery={discovery} sshAvailable={capabilities.sshAvailable}
               missingHost={missingPfHost} bindAddress={settings.bindAddress} onHost={openHostForwardingFromHost}
@@ -355,6 +381,10 @@ function Workspace() {
           ) : null}
           </ContentStage>
       </main>
+      {settingsWindow.render(
+        <SettingsContent bridge={bridge} bootstrap={bootstrap} showTrust={settingsWindow.showTrust} onTrustChange={settingsWindow.setShowTrust} />,
+        settings.globalThemeId ?? "forest"
+      )}
       <HostEditor open={editor.open} profile={editor.profile} connectOnSave={editor.connectOnSave} hosts={hosts} themeOverride={editor.profile ? settings.hostThemeOverrides?.[editor.profile.id] ?? "" : ""} themeDisabled={!settingsMutationsAvailable} onClose={() => setEditor({ open: false })} onSave={saveHost} onChooseIdentityFile={bridge.hosts.chooseIdentityFile} />
       <CommandPalette open={paletteOpen} context={commandContext} onClose={() => setPaletteOpen(false)} onRestoreFocus={restorePaletteFocus} />
       {!paletteOpen && terminalContextMenu && terminalMenuSession && <TerminalContextMenu open x={terminalContextMenu.x} y={terminalContextMenu.y} context={terminalMenuContext} onClose={closeTerminalContextMenu} onRestoreFocus={(request) => {

@@ -12,7 +12,8 @@ describe("Sidebar session actions", () => {
     const { container } = render(<I18nProvider><Sidebar width={58} activeNav="hosts" sessions={[]} onNavigate={onNavigate} /></I18nProvider>)
 
     expect(screen.queryByRole("button", { name: "Personal" })).not.toBeInTheDocument()
-    expect(screen.getByAltText("")).toBeInTheDocument()
+    expect(container.querySelector(".sidebar-brand img")).toBeNull()
+    expect(screen.queryByText("Rocker")).toBeNull()
     expect(container.querySelector(".sidebar[data-compact='true']")).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Local Terminal" })).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument()
@@ -21,21 +22,34 @@ describe("Sidebar session actions", () => {
     expect(screen.queryByText("Current host")).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Rocker" })).not.toBeInTheDocument()
     expect(screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
-      "Hosts", "SFTP", "Port Forwarding", "Connections", "Settings"
+      "Settings", "Hosts", "SFTP", "Port Forwarding", "History"
     ])
     expect(onNavigate).not.toHaveBeenCalled()
     expect(container.querySelector(".sidebar-resizer")).toBeNull()
 
     fireEvent.click(container.querySelector(".sidebar-brand")!)
     expect(onNavigate).not.toHaveBeenCalled()
+    const settings = screen.getByRole("button", { name: "Settings" })
+    expect(settings.closest(".sidebar-brand")).not.toBeNull()
+    expect(settings.textContent).toBe("")
+    fireEvent.click(settings)
+    expect(onNavigate).toHaveBeenCalledWith("settings")
     fireEvent.click(screen.getByRole("button", { name: "Port Forwarding" }))
     expect(onNavigate).toHaveBeenCalledWith("port-forwarding")
   })
 
-  it.each(["connections", "history", "trust"] as const)("marks Connections as the current workspace for %s", (activeNav) => {
+  it("keeps the brand and gear together only when expanded", () => {
+    const { container } = render(<I18nProvider><Sidebar width={180} activeNav="hosts" onNavigate={vi.fn()} /></I18nProvider>)
+    const brand = container.querySelector(".sidebar-brand")
+    expect(brand).toContainElement(screen.getByAltText(""))
+    expect(brand).toContainElement(screen.getByText("Rocker"))
+    expect(brand).toContainElement(screen.getByRole("button", { name: "Settings" }))
+  })
+
+  it.each([["history", "History"], ["hosts", "Hosts"]] as const)("marks the correct destination for %s", (activeNav, name) => {
     render(<I18nProvider><Sidebar width={220} activeNav={activeNav} sessions={[session]} activeSessionId={session.id} onNavigate={vi.fn()} /></I18nProvider>)
 
-    expect(screen.getByRole("button", { name: "Connections" })).toHaveAttribute("aria-current", "page")
+    expect(screen.getByRole("button", { name })).toHaveAttribute("aria-current", "page")
     expect(screen.getByRole("button", { name: "SSH G11" })).not.toHaveAttribute("aria-current")
   })
 

@@ -179,6 +179,8 @@ export function useSettingsPersistence(
     if (!settingsMutationsAvailable) return
     if (Object.keys(nonAppearanceUpdate).length > 0) queueSettingsWrite(nonAppearanceUpdate)
     if (Object.keys(appearanceUpdate).length === 0) return
+    // The separate settings window can be closed immediately after a change.
+    if (bridge.app.settingsPage) return queueSettingsWrite(appearanceUpdate)
 
     pendingAppearanceUpdate.current = { ...pendingAppearanceUpdate.current, ...appearanceUpdate }
     if (settingsPersistTimer.current !== undefined) window.clearTimeout(settingsPersistTimer.current)
@@ -217,6 +219,11 @@ export function useSettingsPersistence(
       if (bootstrapMounted.current) setSettingsPersistenceFailed(true)
     })
   }, [bridge, refreshHostKeys, setHosts, setLocale])
+
+  useEffect(() => bridge.settings.onChange?.(change => {
+    if (change === "import") refreshConfigurationAfterImport()
+    else applySnapshot(change)
+  }), [bridge, refreshConfigurationAfterImport, applySnapshot])
 
   return {
     settings, settingsRef, settingsPersistenceFailed, sidebarWidth, changeSidebarWidth, updateSettings,

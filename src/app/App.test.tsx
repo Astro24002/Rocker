@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import type { ReactNode } from "react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type {
   AppBootstrapSnapshot,
   BootstrapHostProfile,
@@ -107,6 +107,10 @@ let forwardingListener: (() => void) | undefined
 let sftpListener: ((event: SftpRuntimeEvent) => void) | undefined
 
 beforeEach(() => {
+  // jsdom has no window manager. Mount the preview portal outside the workspace.
+  vi.spyOn(window, "open").mockImplementation(() => Object.assign(new EventTarget(), {
+    document, closed: false, focus: vi.fn(), close: vi.fn()
+  }) as unknown as Window)
   localStorage.clear()
   terminalHarness.controller.acceptOutput.mockReset()
   terminalHarness.controller.remoteDirectory.mockReset()
@@ -126,6 +130,8 @@ beforeEach(() => {
   window.rocker = bridge as unknown as RockerBridge
 })
 
+afterEach(() => vi.mocked(window.open).mockRestore())
+
 function openPaletteShortcut(): void {
   act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "p", ctrlKey: true, shiftKey: true })))
 }
@@ -135,6 +141,32 @@ function openSearchShortcut(): void {
 }
 
 describe("desktop workspace shell", () => {
+  it("opens native settings without navigating away from a live terminal", async () => {
+    const openSettings = vi.fn(async () => undefined)
+    Object.assign(bridge.app, { openSettings })
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
+    render(<App />)
+    const active = await screen.findByRole("button", { name: "SSH G11" })
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+    expect(openSettings).toHaveBeenCalledWith("settings")
+    expect(window.open).not.toHaveBeenCalled()
+    expect(active).toHaveAttribute("aria-current", "page")
+    expect(screen.queryByRole("heading", { name: "Settings" })).toBeNull()
+    expect(screen.getByTestId("terminal-workspace-mock")).toBeVisible()
+    expect(bridge.sessions.close).not.toHaveBeenCalled()
+  })
+
+  it("opens a settings-only renderer without hydrating or saving a workspace", async () => {
+    Object.assign(bridge.app, { settingsPage: "trust" })
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
+    render(<App />)
+    await screen.findByRole("heading", { name: "Trust" })
+    await waitFor(() => expect(bridge.hostKeys.list).toHaveBeenCalled())
+    expect(document.querySelector(".sidebar, .workspace-stage")).toBeNull()
+    expect(bridge.sessions.open).not.toHaveBeenCalled()
+    expect(bridge.workspace.save).not.toHaveBeenCalled()
+  })
+
   it("persists a host theme override only after the Host saves", async () => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined))
     render(<App />)
@@ -150,7 +182,7 @@ describe("desktop workspace shell", () => {
     let resolveList!: (items: ConnectionHistoryItem[]) => void
     bridge.history.list.mockReturnValueOnce(new Promise((resolve) => { resolveList = resolve }))
     render(<App />)
-    fireEvent.click(await screen.findByRole("button", { name: "Connections" }))
+    fireEvent.click(await screen.findByRole("button", { name: "History" }))
     await waitFor(() => expect(bridge.history.list).toHaveBeenCalledOnce())
     fireEvent.click(screen.getByRole("button", { name: "Clear history" }))
     await waitFor(() => expect(bridge.history.clear).toHaveBeenCalledOnce())
@@ -165,7 +197,7 @@ describe("desktop workspace shell", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
     const view = render(<App />)
     try {
-      fireEvent.click(await screen.findByRole("button", { name: "Connections" }))
+      fireEvent.click(await screen.findByRole("button", { name: "History" }))
       await waitFor(() => expect(bridge.history.list).toHaveBeenCalledOnce())
       await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
       expect(bridge.history.list).toHaveBeenCalledOnce()
@@ -263,15 +295,15 @@ describe("desktop workspace shell", () => {
     render(<App />)
 
     await waitFor(() => expect(workspace().sessions).toHaveLength(1))
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }))
-    expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "History" }))
+    expect(screen.getByRole("heading", { name: "History" })).toBeInTheDocument()
 
     openSearchShortcut()
 
     const terminalHost = screen.getByTestId("terminal-workspace-mock").closest(".terminal-workspace-host") as HTMLElement
     await waitFor(() => expect(terminalHost).not.toHaveAttribute("hidden"))
     expect(screen.getByRole("search", { name: "Search terminal" })).toBeInTheDocument()
-    expect(screen.queryByRole("heading", { name: "Settings" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("heading", { name: "History" })).not.toBeInTheDocument()
   })
 
   it("closes Search when navigating away from the terminal destination", async () => {
@@ -282,7 +314,7 @@ describe("desktop workspace shell", () => {
     openSearchShortcut()
     expect(screen.getByRole("search", { name: "Search terminal" })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+    fireEvent.click(screen.getByRole("button", { name: "History" }))
     expect(screen.queryByRole("search", { name: "Search terminal" })).not.toBeInTheDocument()
     expect(document.querySelector(".terminal-search-overlay")).toBeNull()
   })
@@ -921,8 +953,7 @@ describe("desktop workspace shell", () => {
   it.each([
     ["hosts", "Hosts"],
     ["history", "History"],
-    ["ports", "Port Forwarding"],
-    ["settings", "Settings"]
+    ["ports", "Port Forwarding"]
   ])("restores palette focus to the visible %s destination", async (queryValue, heading) => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
     render(<App />)
@@ -1410,10 +1441,10 @@ describe("desktop workspace shell", () => {
 
     act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "p", ctrlKey: true, shiftKey: true })))
     const query = await screen.findByRole("searchbox", { name: "Search commands" })
-    fireEvent.change(query, { target: { value: "settings" } })
+    fireEvent.change(query, { target: { value: "history" } })
     fireEvent.keyDown(query, { key: "Enter" })
 
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole("heading", { name: "History" })).toBeInTheDocument())
     await waitFor(() => expect(screen.queryByRole("menu", { name: "Terminal actions" })).not.toBeInTheDocument())
     expect(screen.getByTestId("workspace-stage")).toHaveFocus()
   })
@@ -1716,7 +1747,21 @@ describe("desktop workspace shell", () => {
     expect(screen.getByRole("button", { name: "SFTP" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Port Forwarding" })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Snippets" })).not.toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Connections" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "History" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Connections" })).toBeNull()
+  })
+
+  it("opens Trust inside Settings and preserves the tab keyboard order", async () => {
+    render(<App />)
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }))
+    const trust = screen.getByRole("tab", { name: "Trust" })
+    fireEvent.click(trust)
+    expect(screen.getByRole("button", { name: "Settings" })).not.toHaveAttribute("aria-current")
+    expect(screen.getByRole("button", { name: "Hosts" })).toHaveAttribute("aria-current", "page")
+    expect(screen.getByRole("heading", { name: "Trust" })).toBeVisible()
+    fireEvent.keyDown(trust, { key: "ArrowLeft" })
+    expect(trust).toHaveAttribute("aria-selected", "false")
+    expect(screen.queryByRole("heading", { name: "Trust" })).toBeNull()
   })
 
   it("switches locale without reloading", async () => {
@@ -2621,6 +2666,7 @@ function workspaceSnapshotWithSplitLayout(hostId: string) {
 function createBridge() {
   return {
     app: { platform: "linux" as NodeJS.Platform, minimize: vi.fn(async () => undefined), toggleMaximize: vi.fn(async () => undefined), close: vi.fn(async () => undefined) },
+    hostKeys: { list: vi.fn(async () => ({ entries: [], history: [] })), remove: vi.fn(async () => undefined) },
     hosts: {
       list: vi.fn(async (): Promise<HostProfile[]> => []),
       save: vi.fn(async () => undefined),

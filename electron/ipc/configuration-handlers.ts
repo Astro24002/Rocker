@@ -6,6 +6,7 @@ import type { OpenDialogOptions } from "electron"
 import { sameRuntimeOwner, type RuntimeOwner } from "../runtime/owner"
 import { exportEncryptedBundle, exportTemplate, type ConflictResolution } from "../storage/config-bundle"
 import { ipcChannels } from "./bridge-contract"
+import { notifySettingsChange } from "./settings-handlers"
 import { isValidSessionId } from "./validation"
 import type { IpcDependencies, RegisterRequest } from "./dependencies"
 import { assertCurrentOwner, currentOwnerForWebContents, isPlainRecord, isBoundedString } from "./guards"
@@ -100,6 +101,7 @@ export function registerConfigurationHandlers(dependencies: IpcDependencies, han
     pending.inFlight = true
     try {
       const imported = await dependencies.mutations.run(() => dependencies.configuration.import(pending.bytes, request.password, request.resolution))
+      notifySettingsChange(dependencies, owner.webContentsId, "import")
       assertCurrentOwner(dependencies, owner)
       pendingConfigurationImports.delete(request.importId)
       return imported

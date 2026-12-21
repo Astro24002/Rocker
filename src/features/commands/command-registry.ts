@@ -31,7 +31,7 @@ export type CommandId =
   | "palette.open"
 
 export type CommandCategory = "terminal" | "session" | "navigation" | "palette"
-export type NavigationCommand = "hosts" | "sftp" | "trust" | "history" | "connections" | "port-forwarding" | "settings"
+export type NavigationCommand = "hosts" | "sftp" | "trust" | "history" | "port-forwarding" | "settings"
 
 export interface TerminalCommandSurface {
   hasSelection(): boolean

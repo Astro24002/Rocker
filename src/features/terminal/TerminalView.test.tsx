@@ -175,6 +175,7 @@ describe("TerminalView", () => {
   it("keeps one xterm instance while applying live appearance preferences", async () => {
     const { rerender } = render(<TerminalView {...createProps()} />)
     const terminal = xterm.terminals[0]
+    expect(terminal.options.fontFamily).toBe("JetBrains Mono, monospace")
 
     rerender(<TerminalView {...createProps({ preferences: {
       fontFamily: "Cascadia Mono",
@@ -186,7 +187,7 @@ describe("TerminalView", () => {
     } })} />)
 
     expect(xterm.terminals).toHaveLength(1)
-    expect(terminal.options.fontFamily).toBe("Cascadia Mono")
+    expect(terminal.options.fontFamily).toBe("Cascadia Mono, monospace")
     expect(terminal.options.fontSize).toBe(15)
     expect(terminal.options.scrollback).toBe(25000)
     expect(terminal.options.cursorStyle).toBe("underline")

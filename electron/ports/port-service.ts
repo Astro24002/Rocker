@@ -16,7 +16,10 @@ export class PortService {
     scans: Set<Promise<DiscoveredPort[]>>
   }>()
 
-  public constructor(private readonly sessions: Pick<SshConnectionManager, "acquire" | "release" | "execOnConnection">) {}
+  public constructor(
+    private readonly sessions: Pick<SshConnectionManager, "acquire" | "release" | "execOnConnection">,
+    private readonly onWorkspace?: (lease: ConnectionLease, hostId: string, open: boolean) => void
+  ) {}
 
   public async openWorkspace(workspaceId: string, hostId: string, owner: RuntimeOwner): Promise<void> {
     const key = this.workspaceKey(workspaceId, owner)
@@ -30,7 +33,8 @@ export class PortService {
     const record = { hostId, owner, controller, lease: this.sessions.acquire({ hostId, owner, kind: "forward", signal: controller.signal }), scans: new Set<Promise<DiscoveredPort[]>>() }
     this.workspaces.set(key, record)
     try {
-      await record.lease
+      const lease = await record.lease
+      if (this.workspaces.get(key) === record) this.onWorkspace?.(lease, hostId, true)
     } catch (error) {
       if (this.workspaces.get(key) === record) this.workspaces.delete(key)
       throw error
@@ -87,7 +91,10 @@ export class PortService {
     record.controller.abort()
     await Promise.allSettled([...record.scans])
     const lease = await record.lease.catch(() => undefined)
-    if (lease) await this.sessions.release(lease.id)
+    if (lease) {
+      this.onWorkspace?.(lease, record.hostId, false)
+      await this.sessions.release(lease.id)
+    }
   }
 
   public async scan(connectionId: string, options?: RemoteExecOptions): Promise<DiscoveredPort[]> {

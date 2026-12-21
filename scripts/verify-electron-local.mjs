@@ -244,13 +244,66 @@ export async function verifyElectron({ repository, directory, username, port, fi
     assert.equal(await page.locator('[data-session-id], .terminal-surface').count(), 0)
     await button("Hosts").click()
     await host.dblclick()
-    await page.waitForFunction(async () => (await window.rocker.history.list()).some(item => item.outcome === "connected" && !item.endedAt))
+    await page.waitForFunction(async () => (await window.rocker.history.list()).some(item => item.kind === "ssh" && item.outcome === "connected" && !item.endedAt))
     await checkTerminal(page, "FIRST")
     const firstSsh = button("SSH Fixture")
+    const terminalRows = page.locator('.terminal-surface[data-visible="true"] .xterm-rows')
+    await page.keyboard.type("LS_COLORS=di=34:ex=32 ls --color=always -1d /bin/ls /etc; printf 'ROCKER_%s\\n' RESET", { delay: 10 })
+    await page.keyboard.press("Enter")
+    await terminalRows.filter({ hasText: "ROCKER_RESET" }).waitFor()
+    const readOutput = () => terminalRows.evaluate(container => {
+      const rows = Array.from(container.children)
+      const end = rows.findIndex(row => row.textContent.trim() === "ROCKER_RESET")
+      const sample = rows.slice(end - 2, end + 1)
+      return {
+        background: getComputedStyle(container.closest('.xterm').querySelector('.xterm-viewport')).backgroundColor,
+        text: sample.map(row => row.textContent.trim()),
+        colors: sample.map(row => getComputedStyle(row.firstElementChild).color),
+        spacing: sample.map(row => row.getBoundingClientRect().top - sample[0].getBoundingClientRect().top),
+        height: sample[0].getBoundingClientRect().height
+      }
+    })
+    const output = await readOutput()
+    console.log('ROCKER_TERMINAL_OUTPUT', output)
+    assert.equal(output.background, 'rgb(0, 0, 0)')
+    assert.deepEqual(output.text, ['/bin/ls', '/etc', 'ROCKER_RESET'])
+    assert.deepEqual(output.colors, ['rgb(89, 185, 127)', 'rgb(113, 168, 216)', 'rgb(10, 163, 68)'])
+    assert.deepEqual(output.spacing, [0, output.height, 2 * output.height])
+    await button("Hosts").click()
+    await firstSsh.click()
+    assert.deepEqual(await readOutput(), output)
+    const [settings] = await Promise.all([
+      app.waitForEvent("window", { timeout: 10000 }), button("Settings").click()
+    ])
+    settings.setDefaultTimeout(10000)
+    await settings.getByRole("heading", { name: "Settings" }).waitFor()
+    assert.equal(await settings.locator(".sidebar, .workspace-stage").count(), 0)
+    assert.equal(await firstSsh.getAttribute("aria-current"), "page")
+    await settings.getByRole("combobox", { name: "Theme", exact: true }).selectOption("paper")
+    await page.locator('.app-shell[data-theme="paper"]').waitFor()
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.xterm-rows > div')).color === 'rgb(29, 44, 35)')
+    await button("Settings").click()
+    assert.equal(app.windows().length, 2)
+    await page.evaluate(() => window.rocker.app.openSettings("trust"))
+    await settings.getByRole("heading", { name: "Trust", exact: true }).waitFor()
+    await settings.close()
+    const [reopened] = await Promise.all([
+      app.waitForEvent("window", { timeout: 10000 }), button("Settings").click()
+    ])
+    await reopened.locator('.settings-window[data-theme="paper"]').waitFor({ timeout: 10000 })
+    assert.equal(await reopened.locator('#settings-panel-general select').evaluate(el =>
+      getComputedStyle(el).backgroundColor === getComputedStyle(document.querySelector('.theme-preview')).backgroundColor), true)
+    await reopened.getByRole("combobox", { name: "Theme", exact: true }).selectOption("forest", { timeout: 10000 })
+    await page.locator('.app-shell[data-theme="forest"]').waitFor()
+    await reopened.close()
+    assert.deepEqual(await readOutput(), output)
+    assert.equal(await page.locator('.terminal-surface[data-visible="true"] .xterm-rows').evaluate(el => el.textContent.includes("ROCKER_FIRST")), true)
+    await checkTerminal(page, "AFTER_SETTINGS")
+    console.log("ROCKER_SETTINGS_WINDOW=PASS native,reuse,trust,theme-sync,reopen,live-PTY")
     await menu(firstSsh, "Duplicate")
     const secondSsh = button("SSH Fixture (1)")
     await secondSsh.waitFor()
-    await page.waitForFunction(async () => (await window.rocker.history.list()).filter(item => item.outcome === "connected" && !item.endedAt).length === 2)
+    await page.waitForFunction(async () => (await window.rocker.history.list()).filter(item => item.kind === "ssh" && item.outcome === "connected" && !item.endedAt).length === 2)
     await checkTerminal(page, "SECOND")
     // Only this controlled fixture emits a shell integration signal. The client never types it.
     await page.keyboard.type("cd /tmp && printf '\\033]7;file://127.0.0.1/tmp\\007'", { delay: 15 })
@@ -262,6 +315,8 @@ export async function verifyElectron({ repository, directory, username, port, fi
     })
     const terminalBounds = await bounds('.terminal-surface[data-visible="true"] .xterm')
     const stageBounds = await bounds('.workspace-stage')
+    assert.equal(await page.locator('.terminal-surface[data-visible="true"] .xterm-viewport').evaluate(node =>
+      getComputedStyle(node).backgroundColor === getComputedStyle(document.querySelector('.session-activate-button[aria-current="page"]')).backgroundColor), true)
     const location = page.locator('[data-pane="remote"]:visible .sftp-pane-breadcrumb [aria-current="location"]')
     await button("Open SFTP").click()
     await location.filter({ hasText: /^tmp$/ }).waitFor()
@@ -307,6 +362,13 @@ export async function verifyElectron({ repository, directory, username, port, fi
     }
     await checkForward()
     await page.locator('.pf-parent').click()
+    await page.waitForFunction(async () => (await window.rocker.history.list()).filter(item => item.kind === 'pf' && item.endedAt).length >= 2)
+    const history = await page.evaluate(async () => window.rocker.history.list())
+    for (const kind of ['ssh', 'sftp', 'pf']) {
+      const child = history.find(item => item.kind === kind)
+      assert.ok(child && history.some(parent => parent.kind === 'connection' && parent.id === child.parentId && parent.hostId === child.hostId), kind)
+    }
+    assert.ok(history.some(item => item.kind === 'connection' && !item.endedAt))
     await page.locator('.pf-screen[data-mode="global"]').waitFor()
     await checkForward()
     // The headless Linux backend cannot display native dialogs. Decline once, then accept.
@@ -344,7 +406,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
       app.waitForEvent("window", { timeout: 10000 }), menu(secondSsh, "Duplicate in a new window")
     ])
     other.on("pageerror", error => errors.push(error.name))
-    await other.waitForFunction(async () => window.rocker && (await window.rocker.history.list()).filter(item => item.outcome === "connected" && !item.endedAt).length === 2, undefined, { timeout: 10000 })
+    await other.waitForFunction(async () => window.rocker && (await window.rocker.history.list()).filter(item => item.kind === "ssh" && item.outcome === "connected" && !item.endedAt).length === 2, undefined, { timeout: 10000 })
     await checkTerminal(other, "WINDOW")
     const blocked = await other.evaluate(async id => {
       try { await window.rocker.ports.removeProfile(id); return false }

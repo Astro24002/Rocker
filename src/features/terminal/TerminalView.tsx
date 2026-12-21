@@ -11,6 +11,11 @@ import { TerminalController, type TerminalPreferences } from "./terminal-control
 type TerminalOptionsWithBell = ConstructorParameters<typeof Terminal>[0] & { bellStyle?: "sound" | "none" }
 type TerminalRuntimeOptions = TerminalOptionsWithBell & { bellStyle: "sound" | "none" }
 
+function terminalFontFamily(preferred: string): string {
+  const family = preferred.trim()
+  return !family || /(?:^|,)\s*monospace$/i.test(family) ? family || "monospace" : `${family}, monospace`
+}
+
 export interface TerminalViewProps {
   session: SshWorkspaceSession
   visible: boolean
@@ -62,7 +67,7 @@ export function TerminalView(props: TerminalViewProps) {
       cursorBlink: propsRef.current.preferences.cursorBlink,
       cursorStyle: propsRef.current.preferences.cursorStyle,
       disableStdin: propsRef.current.session.state !== "connected",
-      fontFamily: propsRef.current.preferences.fontFamily,
+      fontFamily: terminalFontFamily(propsRef.current.preferences.fontFamily),
       fontSize: propsRef.current.preferences.fontSize,
       lineHeight: 1.25,
       scrollback: propsRef.current.preferences.scrollback,
@@ -83,7 +88,7 @@ export function TerminalView(props: TerminalViewProps) {
         dispose: () => terminal.dispose(),
         setDisableStdin: (disabled) => { terminal.options.disableStdin = disabled },
         setPreferences: (preferences) => {
-          terminalOptions.fontFamily = preferences.fontFamily
+          terminalOptions.fontFamily = terminalFontFamily(preferences.fontFamily)
           terminalOptions.fontSize = preferences.fontSize
           terminalOptions.scrollback = preferences.scrollback
           terminalOptions.cursorStyle = preferences.cursorStyle

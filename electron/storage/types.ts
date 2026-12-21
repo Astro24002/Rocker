@@ -48,6 +48,8 @@ export interface StoredHostDocument {
 export interface ConnectionHistoryItem {
   id: string
   hostId: string
+  kind?: "connection" | "ssh" | "sftp" | "pf"
+  parentId?: string
   connectedAt: string
   durationMs: number
   outcome: "connected" | "failed" | "disconnected"

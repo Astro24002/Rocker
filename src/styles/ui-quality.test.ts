@@ -67,8 +67,8 @@ describe("UI quality stylesheet contract", () => {
     expect(tokenStyles).toMatch(/--sftp-workspace-pane:\s*#f5f6f7;/)
     expect(tokenStyles).toMatch(/--sftp-workspace-header:\s*#eceff1;/)
     expect(layoutStyles).toMatch(/--sftp-line-subtle:\s*var\(--sftp-workspace-line-subtle\);/)
-    expect(tokenStyles).toMatch(/\[data-theme="dracula"\]\s*\{[\s\S]*?--sftp-workspace-canvas:\s*var\(--workspace-bg\);[\s\S]*?--sftp-workspace-header:\s*var\(--workspace-raised\);/)
-    expect(tokenStyles).toMatch(/\[data-theme="paper"\]\s*\{[\s\S]*?--sftp-workspace-canvas:\s*var\(--workspace-bg\);[\s\S]*?--sftp-workspace-header:\s*var\(--workspace-raised\);/)
+    expect(tokenStyles).toMatch(/\[data-theme="dracula"\]\s*\{[^}]*--sftp-workspace-canvas:\s*var\(--workspace-bg\);[^}]*--sftp-workspace-header:\s*var\(--workspace-bg\);/)
+    expect(tokenStyles).toMatch(/\[data-theme="paper"\]\s*\{[^}]*--sftp-workspace-canvas:\s*var\(--workspace-bg\);[^}]*--sftp-workspace-header:\s*var\(--raised\);/)
   })
 
   it("matches the window chrome to SFTP only while that workspace is active", () => {
@@ -86,13 +86,21 @@ describe("UI quality stylesheet contract", () => {
     for (const style of [navActive, sessionActive]) {
       expect(style).toMatch(/width:\s*100%;/)
       expect(style).toMatch(/border-radius:\s*14px 0 0 14px;/)
-      expect(style).toMatch(/background:\s*var\(--workspace-bg\);/)
+      expect(style).toContain("background: var(--sidebar-join, var(--workspace-bg));")
       expect(style).not.toMatch(/inset\s+2px\s+0\s+0\s+var\(--accent\)/)
       expect(style).not.toMatch(/box-shadow:/)
     }
     expect(componentStyles).toMatch(/\.nav-item:focus-visible,[\s\S]*?\.sidebar-session-list button:focus-visible,[\s\S]*?outline:\s*2px solid var\(--focus\);/)
     expect(componentStyles).toMatch(/\.nav-item\[data-active="true"\]:focus-visible,[\s\S]*?\.sidebar-session-row > button\[aria-current="page"\]:focus-visible\s*\{\s*outline:\s*none;/)
     expect(componentStyles).toMatch(/\.nav-item\[data-active="true"\]:focus-visible > svg,[\s\S]*?\.sidebar-session-row > button\[aria-current="page"\]:focus-visible \.session-type-icon\s*\{[^}]*outline:\s*2px solid var\(--focus\);/)
+  })
+
+  it("keeps the scrollbar and xterm fallback background out of the sidebar join", () => {
+    expect(componentStyles).toMatch(/\.sidebar-session-list\s*\{[^}]*direction: rtl;/)
+    expect(componentStyles).toMatch(/\.sidebar-session-row\s*\{[^}]*direction: ltr;[^}]*width: calc\(100cqi - 12px\);/)
+    expect(layoutStyles).toMatch(/\.terminal-surface \.xterm \.xterm-viewport\s*\{[^}]*background-color: var\(--terminal-bg\);/)
+    expect(componentStyles).toContain("--sidebar-join: var(--sftp-workspace-pane);")
+    expect(componentStyles).toContain("--sidebar-join: var(--sftp-workspace-header);")
   })
 
   it("rounds both concave openings into the stage without blocking sidebar interaction", () => {

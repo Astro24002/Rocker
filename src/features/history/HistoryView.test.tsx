@@ -35,10 +35,29 @@ describe("HistoryView", () => {
     localStorage.setItem("rocker.locale", "zh-CN")
     render(<I18nProvider><HistoryView items={[item]} hosts={[host]} onReconnect={vi.fn()} onClear={vi.fn()} /></I18nProvider>)
 
-    expect(screen.getByText("主机", { selector: ".history-heading span" })).toBeInTheDocument()
-    expect(screen.getByText("时间", { selector: ".history-heading span" })).toBeInTheDocument()
+    expect(screen.getByLabelText("主机")).toBeInTheDocument()
+    expect(screen.getByText("开始时间")).toBeInTheDocument()
+    expect(screen.getByText("结束时间")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "清除历史记录" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "重新连接" })).toBeInTheDocument()
+  })
+
+  it("links windows only to their connection, drills into one host and reconnects SSH only", () => {
+    const other = { ...host, id: "b", name: "Server B" }
+    const onReconnect = vi.fn()
+    const items = [
+      { ...item, kind: "connection" as const },
+      ...(["ssh", "sftp", "pf"] as const).map(kind => ({ ...item, id: kind, kind, parentId: item.id })),
+      { ...item, hostId: other.id, id: "other", kind: "sftp" as const, parentId: item.id }
+    ]
+    const { container } = render(<I18nProvider><HistoryView items={items} hosts={[host, other]} onReconnect={onReconnect} onClear={vi.fn()} /></I18nProvider>)
+    expect(container.querySelectorAll('.history-row[data-child="true"]')).toHaveLength(3)
+    fireEvent.click(screen.getByRole("button", { name: /Server A/ }))
+    expect(screen.queryByText("Server B")).toBeNull()
+    const reconnect = screen.getByRole("button", { name: "Reconnect" })
+    expect(reconnect.closest(".history-row")).toHaveAttribute("data-kind", "ssh")
+    fireEvent.click(reconnect)
+    expect(onReconnect).toHaveBeenCalledWith(host)
   })
 
   it("shows legacy duration as unknown and interrupted duration as a lower bound", () => {

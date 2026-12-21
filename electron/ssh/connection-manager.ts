@@ -49,6 +49,7 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
     this.transport = new DirectTransport(options, this.requests, {
       isCurrent: record => this.isCurrent(record),
       ready: record => {
+        this.options.onLifecycle?.(record.connectionId, record.hostId, "ready")
         this.leases.resolveReadyWaiters(record)
         this.emit({ kind: "ready", connectionId: record.connectionId, owner: record.owner, transportGeneration: record.transportGeneration })
       },
@@ -201,12 +202,13 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
       return
     }
     record.state = "retrying"
+    this.options.onLifecycle?.(record.connectionId, record.hostId, "lost")
     this.transport.closeTransport(record)
     this.emit({ kind: "lost", connectionId: record.connectionId, owner: record.owner, reason })
     this.retries.scheduleRetry(record, reason)
   }
 
-  private close(record: ConnectionRecord, error: Error = cancelledFailure()): void {
+  private close(record: ConnectionRecord, error: Error = cancelledFailure(), result: "closed" | "failed" = "closed"): void {
     if (!this.isCurrent(record) || record.state === "closed") return
     record.state = "closed"
     this.retries.cancel(record)
@@ -216,11 +218,12 @@ export class SshConnectionManager implements ConnectionLeaseController, Connecti
     this.connections.delete(record.connectionId)
     this.leases.rejectReadyWaiters(record, error)
     this.transport.closeTransport(record)
+    this.options.onLifecycle?.(record.connectionId, record.hostId, result)
   }
 
   private discard(record: ConnectionRecord, reason: ConnectionFailureReason, error?: unknown): void {
     if (!this.isCurrent(record)) return
-    this.close(record, withFailureReason(error ?? new Error("SSH connection failed"), reason))
+    this.close(record, withFailureReason(error ?? new Error("SSH connection failed"), reason), "failed")
     this.leases.discard(record)
     this.emit({ kind: "failed", connectionId: record.connectionId, owner: record.owner, reason })
   }

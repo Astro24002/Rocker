@@ -7,7 +7,8 @@ import type { OwnedTerminalSessionEvent } from "./types"
 
 interface HistoryCycle {
   key: string
-  sessionId: string
+  kind: NonNullable<ConnectionHistoryItem["kind"]>
+  parentId?: string
   hostId: string
   id: string
   startedAt: string
@@ -46,6 +47,43 @@ export class SessionHistoryRecorder {
     this.onError = options.onError
   }
 
+  public recordConnection(connectionId: string, hostId: string, state: "ready" | "lost" | "failed" | "closed"): void {
+    const key = `connection:${connectionId}`
+    const current = this.cycles.get(key)
+    if (state === "ready") {
+      const cycle = current ?? this.createCycle(key, "connection", hostId)
+      this.cycles.set(key, cycle)
+      this.markConnected(cycle)
+    } else if (current) {
+      if (state === "lost") this.pauseCycle(current)
+      else {
+        if (state === "failed") this.finishCycle(current, "failed", "connection-error")
+        else this.finishCycle(current, "disconnected", "closed")
+        this.cycles.delete(key)
+      }
+    }
+  }
+
+  // Count page leases only, not the short-lived leases for scans and transfers.
+  public recordWorkspace(kind: "sftp" | "pf", leaseId: string, connectionId: string, hostId: string, open: boolean): void {
+    const key = `${kind}:${leaseId}`
+    const current = this.cycles.get(key)
+    if (open && !current) {
+      const cycle = this.createCycle(key, kind, hostId)
+      cycle.parentId = this.parentId(connectionId)
+      this.cycles.set(key, cycle)
+      this.markConnected(cycle)
+    } else if (!open && current) {
+      this.finishCycle(current, "disconnected", "closed")
+      this.cycles.delete(key)
+    }
+  }
+
+  private parentId(connectionId: string): string | undefined {
+    const parent = this.cycles.get(`connection:${connectionId}`)
+    return parent && !parent.suppressed && !parent.evicted ? parent.id : undefined
+  }
+
   public recordSessionEvent(owned: OwnedTerminalSessionEvent, hostId: string | undefined): void {
     const event = owned.event
     if (event.kind !== "state" || !hostId) return
@@ -56,7 +94,7 @@ export class SessionHistoryRecorder {
     const beginsCycle = event.state === "connecting" || event.state === "restoring" || event.state === "reconnecting" ||
       (event.state === "connected" && cycle !== undefined && event.channelGeneration > cycle.lastChannelGeneration)
     if ((!cycle || cycle.endedAt) && beginsCycle) {
-      cycle = this.createCycle(key, event.sessionId, hostId, event.channelGeneration)
+      cycle = this.createCycle(key, "ssh", hostId, event.channelGeneration)
       this.cycles.set(key, cycle)
     }
     if (!cycle) return
@@ -71,15 +109,11 @@ export class SessionHistoryRecorder {
       case "restoring":
         break
       case "connected":
+        if (event.connectionId) cycle.parentId = this.parentId(event.connectionId)
         this.markConnected(cycle)
         break
       case "reconnecting":
-        this.pauseConnectedInterval(cycle)
-        if (cycle.connectedAt) {
-          cycle.outcome = "disconnected"
-          this.persistCycle(cycle)
-        }
-        this.updateCheckpointTimer()
+        this.pauseCycle(cycle)
         break
       case "error":
         this.finishCycle(cycle, "failed", "connection-error")
@@ -122,10 +156,10 @@ export class SessionHistoryRecorder {
     this.stopCheckpointTimer()
   }
 
-  private createCycle(key: string, sessionId: string, hostId: string, channelGeneration: number): HistoryCycle {
+  private createCycle(key: string, kind: HistoryCycle["kind"], hostId: string, channelGeneration = 0): HistoryCycle {
     return {
       key,
-      sessionId,
+      kind,
       hostId,
       id: randomUUID(),
       startedAt: this.now().toISOString(),
@@ -146,6 +180,15 @@ export class SessionHistoryRecorder {
     cycle.endedAt = undefined
     cycle.endReason = undefined
     this.persistCycle(cycle)
+    this.updateCheckpointTimer()
+  }
+
+  private pauseCycle(cycle: HistoryCycle): void {
+    this.pauseConnectedInterval(cycle)
+    if (cycle.connectedAt) {
+      cycle.outcome = "disconnected"
+      this.persistCycle(cycle)
+    }
     this.updateCheckpointTimer()
   }
 
@@ -198,6 +241,8 @@ export class SessionHistoryRecorder {
   private toItem(cycle: HistoryCycle): ConnectionHistoryItem {
     return {
       id: cycle.id,
+      kind: cycle.kind,
+      ...(cycle.parentId ? { parentId: cycle.parentId } : {}),
       hostId: cycle.hostId,
       connectedAt: cycle.connectedAt ?? cycle.startedAt,
       durationMs: this.durationMs(cycle),

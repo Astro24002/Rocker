@@ -14,6 +14,38 @@ const temporaryDirectories: string[] = []
 afterEach(async () => Promise.all(temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true, force: true }))))
 
 describe("SessionHistoryRecorder", () => {
+  it("tracks shared connections independently of their SSH, PF and SFTP windows", async () => {
+    const clock = createClock()
+    const recorder = await createRecorder(clock)
+    recorder.recordConnection("one", "host-a", "ready")
+    recorder.recordConnection("two", "host-a", "ready")
+    emit(recorder, sessionId, "connecting", 0)
+    recorder.recordSessionEvent({ owner, event: { kind: "state", sessionId, connectionId: "one", state: "connected", channelGeneration: 1 } }, "host-a")
+    recorder.recordWorkspace("sftp", "files", "one", "host-a", true)
+    recorder.recordWorkspace("pf", "ports", "two", "host-a", true)
+    clock.advance(2000)
+    recorder.recordWorkspace("pf", "ports", "two", "host-a", false)
+    emit(recorder, sessionId, "closing", 1)
+    recorder.recordConnection("one", "host-a", "lost")
+    clock.advance(3000)
+    recorder.recordConnection("one", "host-a", "ready")
+    clock.advance(1000)
+    recorder.recordWorkspace("sftp", "files", "one", "host-a", false)
+    recorder.recordConnection("one", "host-a", "closed")
+    const rows = await recorder.list()
+    expect(rows).toHaveLength(5)
+    const first = rows.find(row => row.kind === "connection" && row.endedAt)!
+    const second = rows.find(row => row.kind === "connection" && !row.endedAt)!
+    expect(first.durationMs).toBe(3000)
+    expect(second.durationMs).toBe(6000)
+    expect(rows).toContainEqual(expect.objectContaining({ kind: "ssh", parentId: first.id, durationMs: 2000 }))
+    expect(rows).toContainEqual(expect.objectContaining({ kind: "sftp", parentId: first.id, durationMs: 6000 }))
+    expect(rows).toContainEqual(expect.objectContaining({ kind: "pf", parentId: second.id, durationMs: 2000 }))
+    await recorder.clear()
+    recorder.recordConnection("two", "host-a", "closed")
+    expect(await recorder.list()).toEqual([])
+  })
+
   it("ignores duplicate connected, final and stale generation events", async () => {
     const clock = createClock()
     const recorder = await createRecorder(clock)

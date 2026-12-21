@@ -1,4 +1,5 @@
-:root {
+:root,
+[data-theme="forest"] {
   color-scheme: dark;
   --canvas: #0a0e0c;
   --sidebar-bg: #151b17;
@@ -30,8 +31,8 @@
   --danger-hover: rgba(213, 118, 126, 0.14);
   --info: #70a9d8;
   --teal: #5ec5bc;
-  --terminal-bg: #0b0f0d;
-  --terminal-fg: #dce7df;
+  --terminal-bg: #000000;
+  --terminal-fg: var(--accent);
   --terminal-dim: #829086;
   --terminal-cursor: #74d79a;
   --terminal-selection: #204d32;
@@ -170,7 +171,7 @@
   --terminal-bright-white: #ffffff;
   --sftp-workspace-canvas: var(--workspace-bg);
   --sftp-workspace-pane: var(--workspace-bg);
-  --sftp-workspace-header: var(--workspace-raised);
+  --sftp-workspace-header: var(--workspace-bg);
   --sftp-workspace-line: var(--line);
   --sftp-workspace-line-strong: var(--line-strong);
   --sftp-workspace-line-subtle: var(--line-subtle);
@@ -228,7 +229,7 @@
   --terminal-bright-white: #ffffff;
   --sftp-workspace-canvas: var(--workspace-bg);
   --sftp-workspace-pane: var(--workspace-bg);
-  --sftp-workspace-header: var(--workspace-raised);
+  --sftp-workspace-header: var(--raised);
   --sftp-workspace-line: var(--line);
   --sftp-workspace-line-strong: var(--line-strong);
   --sftp-workspace-line-subtle: var(--line-subtle);

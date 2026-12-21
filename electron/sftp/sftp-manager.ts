@@ -101,7 +101,10 @@ export class SftpManager {
   private readonly listeners = new Set<(event: OwnedSftpRuntimeEvent) => void>()
   private readonly unsubscribeConnectionEvents: () => void
 
-  public constructor(private readonly connections: SftpConnectionAccess) {
+  public constructor(
+    private readonly connections: SftpConnectionAccess,
+    private readonly onWorkspace?: (lease: ConnectionLease, hostId: string, open: boolean) => void
+  ) {
     this.unsubscribeConnectionEvents = connections.onEvent((event) => this.handleConnectionEvent(event))
   }
 
@@ -419,6 +422,7 @@ export class SftpManager {
     const info: SftpWorkspaceInfo = { workspaceId, hostId, connectionId: lease.connectionId, state: "ready" }
     const record: SftpWorkspaceRecord = { info, owner, lease, controller: new AbortController(), operations: new Set() }
     this.workspaces.set(workspaceId, record)
+    this.onWorkspace?.(lease, hostId, true)
     this.emit(owner, { kind: "workspace", workspace: { ...info } })
     return { ...info }
   }
@@ -471,6 +475,7 @@ export class SftpManager {
     const workspaceId = record.info.workspaceId
     this.closing.add(workspaceId)
     this.workspaces.delete(workspaceId)
+    this.onWorkspace?.(record.lease, record.info.hostId, false)
     this.clearSelections(workspaceId, record.owner)
     record.controller.abort()
     const failures: unknown[] = []

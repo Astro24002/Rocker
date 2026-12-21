@@ -29,6 +29,30 @@ type LoadWorkspaceOwnerIsExact = Assert<IsExactRuntimeOwner<Parameters<Workspace
 type SaveWorkspaceOwnerIsExact = Assert<IsExactRuntimeOwner<Parameters<WorkspaceWindowManager["saveWorkspace"]>[0]>>
 
 describe("WorkspaceWindowManager", () => {
+  it("restores an existing settings window and excludes it from workspace selection and persistence", () => {
+    const snapshots = createStore()
+    const factory = createWindowFactory()
+    const manager = new WorkspaceWindowManager({ snapshots, createWindow: factory.create, preserveLastWindowWorkspace: true })
+    const main = manager.createNew() as FakeWindow
+    main.webContents.emit("did-finish-load")
+    const owner = manager.currentOwnerForWebContents(21)!
+    const child = manager.openSettings(owner, "settings") as FakeWindow
+    child.webContents.emit("did-finish-load")
+    child.isMinimized.mockReturnValue(true)
+    expect(manager.openSettings(owner, "trust")).toBe(child)
+    expect(child.restore).toHaveBeenCalledOnce()
+    expect(child.focus).toHaveBeenCalledOnce()
+    expect(manager.workspaceForWebContents(22)).toBeUndefined()
+    expect(manager.focusMostRecentOrCreate()).toBe(main)
+    expect(() => manager.openSettings(manager.currentOwnerForWebContents(22)!, "settings")).toThrow()
+    child.close()
+    expect(manager.ownerWebContentsIds()).toEqual([21])
+    expect(manager.openSettings(owner, "settings")).not.toBe(child)
+    main.close()
+    expect(manager.ownerWebContentsIds()).toEqual([])
+    expect(snapshots.removeWindow).not.toHaveBeenCalled()
+  })
+
   it("waits for the current renderer to finish without allocating another generation", async () => {
     vi.useFakeTimers()
     const manager = new WorkspaceWindowManager({ snapshots: createStore(), createWindow: createWindowFactory().create })

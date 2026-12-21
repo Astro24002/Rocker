@@ -75,6 +75,7 @@ export interface HostKeyPromptRequest {
 }
 
 export interface SshConnectionManagerOptions {
+  onLifecycle?: (connectionId: string, hostId: string, state: "ready" | "lost" | "closed" | "failed") => void
   promptForAuth?: import("./auth-prompts").AuthPromptHandler
   createClient?: () => Client
   scheduler?: RetryScheduler
