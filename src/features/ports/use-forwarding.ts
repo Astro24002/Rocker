@@ -1,14 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { RockerBridge } from "../../../electron/ipc/bridge-contract"
 import type { DiscoveredPort, ForwardingProfileView } from "../../../electron/ports/types"
+import { overviewOrder } from "./forwarding-list"
 
 export function message(reason: unknown) {
   return reason instanceof Error ? reason.message : String(reason)
 }
 
+type ReadMode = "runtime" | "profiles" | "overview"
+
 // One subscription per window. A refresh triggered by an event supersedes any older read.
-export function useForwarding(bridge: RockerBridge, enabled: boolean, visible: boolean) {
+export function useForwarding(bridge: RockerBridge, enabled: boolean, view: "overview" | "detail" | "hidden") {
   const [rows, setRows] = useState<ForwardingProfileView[]>([])
+  const [order, setOrder] = useState<string[]>([])
+  const inventory = useRef<ForwardingProfileView[]>([])
+  const requested = useRef<ReadMode>("profiles")
   const [running, setRunning] = useState(0)
   const [error, setError] = useState<string>()
   const [loading, setLoading] = useState(true)
@@ -18,12 +24,20 @@ export function useForwarding(bridge: RockerBridge, enabled: boolean, visible: b
   const revision = useRef(0)
   const activeHosts = useRef<Set<string> | undefined>(undefined)
   const hasForwarding = useCallback((hostId: string) => activeHosts.current?.has(hostId), [])
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (mode: ReadMode = "profiles") => {
     const request = ++revision.current
+    // A runtime event racing an entry/refresh must not discard the pending snapshot.
+    if (mode === "overview" || requested.current === "runtime") requested.current = mode
+    const read = requested.current
     try {
-      const [profiles, instances] = await Promise.all([bridge.ports.listOverview(), bridge.ports.list()])
+      const [snapshot, instances] = await Promise.all([read === "runtime" ? undefined : bridge.ports.listOverview(), bridge.ports.list()])
       if (request !== revision.current) return
-      const live = new Set(instances.filter(item => !item.profileId && item.status === "forwarding").map(item => item.id))
+      const byProfile = new Map(instances.map(item => [item.profileId, item]))
+      const profiles = snapshot ?? inventory.current.map(({ profile }) => ({ profile, runtime: byProfile.get(profile.id) }))
+      inventory.current = profiles
+      if (read === "overview") setOrder(overviewOrder(profiles))
+      requested.current = "runtime"
+      const live = new Set(instances.filter(item => item.status === "forwarding").map(item => item.id))
       for (const { runtime } of profiles) if (runtime?.status === "forwarding") live.add(runtime.id)
       const hosts = new Set<string>()
       const active = (status: string) => ["forwarding", "starting", "suspended"].includes(status)
@@ -35,6 +49,7 @@ export function useForwarding(bridge: RockerBridge, enabled: boolean, visible: b
       setError(undefined)
     } catch (reason) {
       if (request === revision.current) {
+        requested.current = "profiles"
         activeHosts.current = undefined
         setError(message(reason))
       }
@@ -45,17 +60,22 @@ export function useForwarding(bridge: RockerBridge, enabled: boolean, visible: b
 
   useEffect(() => {
     if (!enabled) return
-    const unsubscribe = bridge.events.onForwardingEvent(refresh)
-    window.addEventListener("focus", refresh)
+    const updateRuntime = () => void refresh("runtime")
+    const unsubscribe = bridge.events.onForwardingEvent(updateRuntime)
+    window.addEventListener("focus", updateRuntime)
     return () => {
       revision.current++
       unsubscribe()
-      window.removeEventListener("focus", refresh)
+      window.removeEventListener("focus", updateRuntime)
     }
   }, [bridge, enabled, refresh])
-  useEffect(() => { if (enabled) void refresh() }, [enabled, visible, refresh])
+  useEffect(() => {
+    // Seed the close guard on startup. Leaving PF needs no read; events remain subscribed.
+    if (!enabled || (view === "hidden" && requested.current === "runtime")) return
+    void refresh(view === "overview" ? "overview" : "profiles")
+  }, [enabled, view, refresh])
   // Operations can outlive a detail page. Never issue a second request on re-entry.
-  async function perform(id: string, action: () => Promise<unknown>) {
+  async function perform(id: string, action: () => Promise<unknown>, read: "runtime" | "profiles" = "runtime") {
     if (pending.current.has(id)) return false
     pending.current.add(id)
     setBusy(new Set(pending.current))
@@ -72,12 +92,12 @@ export function useForwarding(bridge: RockerBridge, enabled: boolean, visible: b
       setLogs(current => new Map(current).set(id, message(reason)))
       return false
     } finally {
-      await refresh()
+      await refresh(read)
       pending.current.delete(id)
       setBusy(new Set(pending.current))
     }
   }
-  return { rows, running, error, loading, refresh, busy, logs, perform, hasForwarding }
+  return { rows, order, running, error, loading, refresh, busy, logs, perform, hasForwarding }
 }
 
 type Target = { hostId: string; restored?: boolean }

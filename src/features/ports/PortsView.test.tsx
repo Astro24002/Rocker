@@ -35,7 +35,7 @@ function fixture(data = rows) {
   function TestWindow({ initial }: { initial?: HostProfile }) {
     const [host, setHost] = useState(initial)
     const target = useMemo(() => host && { hostId: host.id }, [host])
-    const forwarding = useForwarding(bridge, true, true)
+    const forwarding = useForwarding(bridge, true, host ? "detail" : "overview")
     const discovery = usePortDiscovery(bridge, target)
     return <I18nProvider><output data-testid="count">{forwarding.running}</output>
       <PortsView bridge={bridge} host={host} hosts={hosts} forwarding={forwarding} discovery={discovery} sshAvailable
@@ -72,6 +72,40 @@ describe("PF feature", () => {
     expect(list("8080").rules.map(row => row.profile.name)).toEqual(["Admin console"])
     expect(list("8080").total).toBe(4)
     expect(list("", hosts[0]).rules.map(row => row.profile.remotePort)).toEqual([3000, 5432, 6379, 8080])
+  })
+
+  it("updates live switches without re-reading recency until refresh or re-entry", async () => {
+    const data = ["One", "Two", "Three", "Four"].map((name, i) => sample(0, name, 5000 + i, 3000 + i, "stopped"))
+    const { mount, ports, emit } = fixture(data)
+    ports.startProfile.mockImplementation((name: string) => {
+      const index = data.findIndex(row => row.profile.id === name)
+      const row = data[index]
+      data[index] = { profile: { ...row.profile, lastForwardedAt: "2026-12-01" }, runtime: { ...row.runtime!, status: "forwarding" } }
+    })
+    mount()
+    await screen.findByText("One")
+    const names = () => screen.getAllByText(/^(One|Two|Three|Four)$/).map(node => node.textContent)
+    fireEvent.click(screen.getAllByRole("switch")[2])
+    await waitFor(() => expect(screen.getAllByRole("switch")[2]).toHaveAttribute("aria-checked", "true"))
+    expect(names()).toEqual(["One", "Two", "Three"])
+    ports.stop.mockImplementation(() => { data[2] = { profile: data[2].profile } })
+    fireEvent.click(screen.getAllByRole("switch")[2])
+    await waitFor(() => expect(screen.getAllByRole("switch")[2]).toHaveAttribute("aria-checked", "false"))
+    expect(names()).toEqual(["One", "Two", "Three"])
+    search("Four")
+    fireEvent.click(screen.getByRole("switch"))
+    await waitFor(() => expect(screen.getByTestId("count")).toHaveTextContent("1"))
+    search("")
+    await act(async () => { emit(); window.dispatchEvent(new Event("focus")) })
+    expect(ports.listOverview).toHaveBeenCalledOnce()
+    expect(names()).toEqual(["One", "Two", "Three"])
+    fireEvent.click(button("Refresh overview"))
+    await waitFor(() => expect(names()).toEqual(["Three", "Four", "One"]))
+    fireEvent.click(button("Details G11"))
+    await screen.findByText("Two")
+    data[1].profile.lastForwardedAt = "2026-12-02"
+    fireEvent.click(button("Forwarding overview"))
+    await waitFor(() => expect(names()).toEqual(["Two", "Three", "Four"]))
   })
 
   it("preserves filtered cards, scroll and global running count across host switches", async () => {

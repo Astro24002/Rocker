@@ -1,17 +1,11 @@
-import { Check, ChevronDown, CircleAlert, Copy, Ellipsis, Pencil, Server, Share2, Square, Trash2 } from "lucide-react"
+import { Check, ChevronDown, CircleAlert, Copy, Ellipsis, Pencil, Share2, Square, Trash2 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import type { ForwardingProfileView, HostProfile } from "../../app/types"
 import { useI18n } from "../../i18n"
-import debian from "../../assets/platforms/debian.svg"
-import ubuntu from "../../assets/platforms/ubuntu.svg"
+import { HostIcon } from "../../components/HostIcon"
 import { endpoints, status } from "./forwarding-list"
 import { formatAddress, statusKey } from "./port-format"
 import { forwardingSshCommand } from "./forwarding-command"
-
-export function HostIcon({ host }: { host?: HostProfile }) {
-  const icon = host?.platform === "ubuntu" ? ubuntu : host?.platform === "debian" ? debian : undefined
-  return icon ? <img alt="" width={16} height={16} src={icon} /> : <Server aria-hidden size={16} />
-}
 
 export function HostTitle({ hosts, host, onHost, onBack }: {
   hosts: HostProfile[]; host: HostProfile; onHost(host: HostProfile): void; onBack(): void

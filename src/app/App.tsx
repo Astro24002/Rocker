@@ -124,7 +124,7 @@ function Workspace() {
   const { handleTerminalResize } = opens
   useEffect(() => applyPreferences(terminalPreferences), [applyPreferences, terminalPreferences])
   const pfVisible = activeNav === "port-forwarding" || activeNav === "host-port-forwarding"
-  const forwarding = useForwarding(bridge, workspaceHydrated, pfVisible)
+  const forwarding = useForwarding(bridge, workspaceHydrated, activeNav === "port-forwarding" ? "overview" : pfVisible ? "detail" : "hidden")
   const {
     actions: sessionActions, recentSessionState, activateExistingSession, closeTerminalSession, openSftpSession,
     openHostForwardingFromHost, openNewHostSession, connectHost, patchWorkspaceSession

@@ -30,12 +30,34 @@ function byRecentForward(a: ForwardingProfileView, b: ForwardingProfileView) {
     || b.profile.createdAt.localeCompare(a.profile.createdAt) || byRemotePort(a, b)
 }
 
-export function forwardingList(rows: ForwardingProfileView[], hosts: HostProfile[], query: Query, host?: HostProfile, services: DiscoveredPort[] = []) {
+// Freeze IDs, not runtime objects. Search still needs the profiles beyond the first three.
+export function overviewOrder(rows: ForwardingProfileView[]) {
+  const groups = new Map<string, ForwardingProfileView[]>()
+  for (const row of rows) {
+    const group = groups.get(row.profile.hostId) ?? []
+    group.push(row)
+    groups.set(row.profile.hostId, group)
+  }
+  return [...groups.values()].flatMap(group => group.sort(byRecentForward).map(row => row.profile.id))
+}
+
+function orderedRows(rows: ForwardingProfileView[], order: string[]) {
+  const remaining = new Map(rows.map(row => [row.profile.id, row]))
+  const ordered: ForwardingProfileView[] = []
+  for (const id of order) {
+    const row = remaining.get(id)
+    if (row) ordered.push(row)
+    remaining.delete(id)
+  }
+  return ordered.concat([...remaining.values()])
+}
+
+export function forwardingList(rows: ForwardingProfileView[], hosts: HostProfile[], query: Query, host?: HostProfile, services: DiscoveredPort[] = [], order?: string[]) {
   const text = query.text.trim().toLowerCase()
   const filtering = !!text || query.status !== "all"
   const matches = (...fields: (string | number | undefined)[]) => fields.some(field => String(field ?? "").toLowerCase().includes(text))
   const inventory = new Map(hosts.map(item => [item.id, item]))
-  const scoped = host ? rows.filter(row => row.profile.hostId === host.id) : rows
+  const scoped = host ? rows.filter(row => row.profile.hostId === host.id) : orderedRows(rows, order ?? overviewOrder(rows))
   const totals = new Map<string, number>()
   const counts = { all: 0, forwarding: 0, stopped: 0, error: 0 }
   const byHost = new Map<string, ForwardingProfileView[]>()
@@ -55,7 +77,7 @@ export function forwardingList(rows: ForwardingProfileView[], hosts: HostProfile
   }
   const groups = Array.from(byHost, ([id, rules]) => ({
     id, host: inventory.get(id), total: totals.get(id) ?? rules.length,
-    rules: host ? rules.sort(byRemotePort) : rules.sort(byRecentForward).slice(0, overviewLimit)
+    rules: host ? rules.sort(byRemotePort) : rules.slice(0, overviewLimit)
   }))
   const available = host && query.status === "all" ? services.filter(service =>
     matches(service.process, service.remotePort) && !scoped.some(({ profile }) =>

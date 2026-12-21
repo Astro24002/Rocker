@@ -62,10 +62,13 @@ describe("UI quality stylesheet contract", () => {
     expect(readFileSync("src/features/sftp/source-picker.css", "utf8")).toContain(".source-trigger:focus-visible")
   })
 
-  it("uses the approved light gray SFTP surfaces in Forest while preserving other themes", () => {
-    expect(tokenStyles).toMatch(/--sftp-workspace-canvas:\s*#e6e9ec;/)
-    expect(tokenStyles).toMatch(/--sftp-workspace-pane:\s*#f5f6f7;/)
-    expect(tokenStyles).toMatch(/--sftp-workspace-header:\s*#eceff1;/)
+  it("matches Forest SFTP to the charcoal workspace without changing xterm or other themes", () => {
+    const forest = readFileSync("src/styles/forest.css", "utf8")
+    expect(forest).toContain('.workspace:not([data-active-view="terminal"])')
+    expect(forest).toContain("--workspace-bg: #212428;")
+    for (const surface of ["canvas", "pane", "header"]) {
+      expect(forest).toContain(`--sftp-workspace-${surface}: var(--workspace-bg);`)
+    }
     expect(layoutStyles).toMatch(/--sftp-line-subtle:\s*var\(--sftp-workspace-line-subtle\);/)
     expect(tokenStyles).toMatch(/\[data-theme="dracula"\]\s*\{[^}]*--sftp-workspace-canvas:\s*var\(--workspace-bg\);[^}]*--sftp-workspace-header:\s*var\(--workspace-bg\);/)
     expect(tokenStyles).toMatch(/\[data-theme="paper"\]\s*\{[^}]*--sftp-workspace-canvas:\s*var\(--workspace-bg\);[^}]*--sftp-workspace-header:\s*var\(--raised\);/)

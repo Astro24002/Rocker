@@ -1,6 +1,7 @@
-import { ArrowLeft, ChevronRight, FolderClosed, Network, RotateCcw, Search, Server, SquareTerminal, Trash2, Unplug } from "lucide-react"
+import { ArrowLeft, ChevronRight, FolderClosed, Network, RotateCcw, Search, SquareTerminal, Trash2, Unplug } from "lucide-react"
 import { useMemo, useState } from "react"
 import type { ConnectionHistoryItem, HostProfile } from "../../app/types"
+import { HostIcon } from "../../components/HostIcon"
 import { IconButton } from "../../components/IconButton"
 import { useI18n } from "../../i18n"
 
@@ -35,15 +36,55 @@ function groupHistory(items: ConnectionHistoryItem[]) {
 }
 
 const icons = { connection: Unplug, ssh: SquareTerminal, sftp: FolderClosed, pf: Network }
+const states = ["active", "disconnected", "failed"] as const
+const types = ["ssh", "sftp", "pf"] as const
+type Status = typeof states[number]
+type Filters = { status?: Status; kind?: typeof types[number] }
+
+function statusOf(record: ConnectionHistoryItem): Status {
+  if (record.outcome === "failed" || record.endReason === "interrupted") return "failed"
+  return record.endedAt || record.outcome === "disconnected" ? "disconnected" : "active"
+}
+
+function filterHistory(groups: (ReturnType<typeof groupHistory>[number] & { host?: HostProfile })[], { kind, status }: Filters) {
+  const counts = { all: 0, active: 0, disconnected: 0, failed: 0 }
+  const visible = groups.map(group => {
+    const children = new Map<string, ConnectionHistoryItem[]>()
+    const roots = group.roots.filter(root => {
+      const related = group.children.get(root.id) ?? []
+      const matches = kind ? related.filter(item => (item.kind ?? "ssh") === kind) : related
+      if (kind && !matches.length && (root.kind ?? "ssh") !== kind) return false
+      // Count the connection once even if several matching windows share it.
+      const state = statusOf(root)
+      counts.all++
+      counts[state]++
+      if (status && status !== state) return false
+      children.set(root.id, matches)
+      return true
+    })
+    return { ...group, roots, children }
+  }).filter(group => group.roots.length).sort((a, b) => b.roots[0].connectedAt.localeCompare(a.roots[0].connectedAt))
+  return { visible, counts }
+}
 
 export function HistoryView({ items, hosts, disabled = false, reconnectDisabled = false, onReconnect, onClear }: HistoryViewProps) {
   const { locale, t } = useI18n()
   const [query, setQuery] = useState("")
-  const [selected, setSelected] = useState<string>()
+  const [overview, setOverview] = useState<Filters>({})
+  const [selected, setSelected] = useState<{ hostId: string; filters: Filters }>()
   const groups = useMemo(() => groupHistory(items).map(group => ({ ...group, host: hosts.find(h => h.id === group.hostId) })), [items, hosts])
-  const detail = groups.find(group => group.hostId === selected)
-  const visible = detail ? [detail] : groups.filter(({ host }) =>
-    `${host?.name ?? t("history.removedHost")} ${host?.host ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()))
+  const detail = groups.find(group => group.hostId === selected?.hostId)
+  const filters = detail && selected ? selected.filters : overview
+  const labels = { ssh: "SSH", sftp: "SFTP", pf: t("nav.portForwarding") }
+  const search = query.trim().toLowerCase()
+  const scoped = detail ? [detail] : groups.filter(({ host }) =>
+    `${host?.name ?? t("history.removedHost")} ${host?.host ?? ""}`.toLowerCase().includes(search))
+  const { visible, counts } = filterHistory(scoped, filters)
+
+  function update(next: Filters) {
+    if (detail) setSelected({ hostId: detail.hostId, filters: next })
+    else setOverview(next)
+  }
 
   function stamp(value: string, label: string) {
     const date = new Date(value)
@@ -76,11 +117,30 @@ export function HistoryView({ items, hosts, disabled = false, reconnectDisabled 
         {detail ? <IconButton label={t("history.title")} onClick={() => setSelected(undefined)}><ArrowLeft size={16} /></IconButton>
           : <IconButton label={t("history.clear")} disabled={disabled} onClick={() => { if (!disabled) onClear() }}><Trash2 size={16} /></IconButton>}
       </header>
-      <div className="history-content" data-cards={!detail}>
-        {!visible.length && <p>{t("history.empty")}</p>}
+      <div className="history-filters">
+        <div role="group" aria-label={t("history.status")}>
+          <button type="button" aria-pressed={!filters.status} onClick={() => update({ kind: filters.kind })}>{t("ports.all")} <b>{counts.all}</b></button>
+          {states.map(status => <button key={status} type="button" data-status={status} aria-pressed={filters.status === status}
+            onClick={() => update({ ...filters, status: filters.status === status ? undefined : status })}>
+            <i aria-hidden="true" />{t(`history.filter.${status}`)} <b>{counts[status]}</b>
+          </button>)}
+        </div>
+        <div role="group" aria-label={t("history.type")}>
+          <button type="button" aria-pressed={!filters.kind} onClick={() => update({ status: filters.status })}>{t("ports.all")}</button>
+          {types.map(kind => {
+            const Icon = icons[kind]
+            return <button type="button" key={kind} aria-pressed={filters.kind === kind}
+              onClick={() => update({ ...filters, kind: filters.kind === kind ? undefined : kind })}>
+              <Icon size={15} aria-hidden="true" />{labels[kind]}
+            </button>
+          })}
+        </div>
+      </div>
+      <div className={detail ? "history-content" : "history-content host-overview"} data-cards={!detail}>
+        {!visible.length && <p className="history-none">{t("history.empty")}</p>}
         {visible.map(({ hostId, host, roots, children }) => <section className="history-table" key={hostId}>
-          {!detail && <button className="history-host" type="button" onClick={() => setSelected(hostId)}>
-            <Server size={16} /><strong>{host?.name ?? t("history.removedHost")}</strong><small>{host?.host}</small>
+          {!detail && <button className="history-host" type="button" onClick={() => setSelected({ hostId, filters })}>
+            <HostIcon host={host} /><strong title={host?.name}>{host?.name ?? t("history.removedHost")}</strong><small title={host?.host}>{host?.host}</small>
             <span>{t("history.viewAll")}<ChevronRight size={15} /></span>
           </button>}
           <div className="history-heading"><span>{t("history.type")}</span><span>{t("history.start")}</span><span>{t("history.end")}</span><span>{t("history.duration")}</span><span>{t("history.outcome")}</span></div>

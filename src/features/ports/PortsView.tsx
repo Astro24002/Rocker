@@ -4,7 +4,8 @@ import type { RockerBridge } from "../../../electron/ipc/bridge-contract"
 import type { AppSettings, DiscoveredPort, ForwardingProfileView, HostProfile } from "../../app/types"
 import { useI18n } from "../../i18n"
 import { ForwardingEditor } from "./ForwardingEditor"
-import { ForwardingRow, HostIcon, HostTitle, type RuleAction } from "./ForwardingRow"
+import { HostIcon } from "../../components/HostIcon"
+import { ForwardingRow, HostTitle, type RuleAction } from "./ForwardingRow"
 import { filters, forwardingList, initialQuery, type Query } from "./forwarding-list"
 import { statusKey } from "./port-format"
 import type { useForwarding, usePortDiscovery } from "./use-forwarding"
@@ -74,9 +75,9 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
   const search = useRef<HTMLInputElement>(null)
   const create = useRef<HTMLButtonElement>(null)
   const alive = useRef(false)
-  const { rows, refresh, loading, busy, logs, perform } = forwarding
-  const { groups, counts, filtering, available } = useMemo(() => forwardingList(rows, hosts, query, host, discovery.services),
-    [rows, hosts, query, host, discovery.services])
+  const { rows, order, refresh, loading, busy, logs, perform } = forwarding
+  const { groups, counts, filtering, available } = useMemo(() => forwardingList(rows, hosts, query, host, discovery.services, order),
+    [rows, hosts, query, host, discovery.services, order])
   const placeholder = t(host ? "ports.searchHost" : "ports.searchAll")
   useLayoutEffect(() => {
     alive.current = true
@@ -113,7 +114,7 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
       setFeedback(t(command ? "ports.shareFailed" : "ports.copyFailed"))
     }
   }
-  async function act({ profile, runtime }: ForwardingProfileView, action: RuleAction) {
+  async function act({ profile, runtime }: ForwardingProfileView, action: RuleAction, saved = false) {
     if (busy.has(profile.id)) return
     if (action === "remove" && !window.confirm(t("ports.removeConfirm").replace("{name}", profile.name))) return
     const ok = await perform(profile.id, async () => {
@@ -121,7 +122,7 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
       else if (action === "start") await bridge.ports.startProfile(profile.id)
       else if (action === "resume" && runtime) await bridge.ports.resume(runtime.id)
       else if (action === "stop" && runtime) await bridge.ports.stop(runtime.id)
-    })
+    }, action === "remove" || saved ? "profiles" : "runtime")
     if (ok && action === "remove" && alive.current) create.current?.focus()
   }
   function renderRows(group: Group) {
@@ -136,7 +137,7 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
         {host ? <HostTitle host={host} hosts={hosts} onHost={show} onBack={onBack}/> : <h1>{t("ports.title")}</h1>}
         <label><Search size={16}/><input ref={search} type="search" placeholder={placeholder} aria-label={placeholder} value={query.text}
           onChange={e => setQuery({ ...query, text: e.target.value })}/>{!query.text && <kbd>/</kbd>}</label>
-        <button className="tone" title={t("ports.refreshOverview")} aria-label={t("ports.refreshOverview")} onClick={() => void refresh()}><RefreshCw size={16}/></button>
+        <button className="tone" title={t("ports.refreshOverview")} aria-label={t("ports.refreshOverview")} onClick={() => void refresh(host ? "profiles" : "overview")}><RefreshCw size={16}/></button>
         <button className="create" ref={create} disabled={!hosts.length} onClick={() => setEditor({ owner: host })}><Plus size={17}/>{t("ports.new")}</button>
       </header>
       <div className="bay-filter" role="group" aria-label={t("ports.status")}>
@@ -157,7 +158,7 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
           onClick={() => setQuery(initialQuery)}>{t("ports.clear")}</button></> :
           t(host ? "ports.hostEmptyTitle" : "ports.globalEmptyTitle")}</div>
       ) : host ? <HostMap group={groups[0]}>{renderRows(groups[0])}</HostMap> : (
-        <div className="overview">{groups.map(group =>
+        <div className="overview host-overview">{groups.map(group =>
           <HostMap key={group.id} group={group} show={show}>{renderRows(group)}</HostMap>)}</div>
       )}
       {host && available.length > 0 && <section className="bay-discovery">
@@ -173,7 +174,7 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
         const profile = editor.row ? await bridge.ports.updateProfile(editor.row.profile.id, request)
           : await bridge.ports.createProfile(owner.id, request)
         setEditor(undefined)
-        if (start) await act({ profile }, "start")
+        if (start) await act({ profile }, "start", true)
         else await refresh()
         if (alive.current && !editor.row && !host) show(owner)
       }}/>}
