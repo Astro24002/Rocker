@@ -1,4 +1,4 @@
-import { ArrowRight, Check, ChevronDown, CircleAlert, Copy, Ellipsis, Pencil, Server, Share2, Square, Trash2 } from "lucide-react"
+import { Check, ChevronDown, CircleAlert, Copy, Ellipsis, Pencil, Server, Share2, Square, Trash2 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import type { ForwardingProfileView, HostProfile } from "../../app/types"
 import { useI18n } from "../../i18n"
@@ -76,7 +76,6 @@ export type RuleAction = "start" | "stop" | "resume" | "remove"
 interface Props {
   row: ForwardingProfileView
   host?: HostProfile
-  detail: boolean
   index: number
   count: number
   busy: boolean
@@ -87,7 +86,7 @@ interface Props {
   copy(value: string, command?: boolean): void
 }
 
-export function ForwardingRow({ row, host, detail, index, count, busy, failure, edit, act, copy, sshAvailable }: Props) {
+export function ForwardingRow({ row, host, index, count, busy, failure, edit, act, copy, sshAvailable }: Props) {
   const { t } = useI18n()
   const { profile } = row
   const state = status(row)
@@ -118,15 +117,10 @@ export function ForwardingRow({ row, host, detail, index, count, busy, failure, 
     <Copy size={14} /><code><span>{address.slice(0, -String(localPort).length)}</span>{localPort}</code>
   </button>
   return <div className="wire" data-state={state} role="group" aria-label={`${host?.name ?? profile.hostId}, ${profile.name}`}>
-    {detail ? <>
-      {local}<Cable index={index} count={count}/>
-      <button className="destination" disabled={disabled} onClick={edit} title={`${profile.name} · ${target}`}>
-        <code>{remotePort}</code><span>{profile.name}</span>
-      </button>
-    </> : <>
-      <button className="rule-name" disabled={!host || disabled} onClick={edit} title={profile.name}><span>{profile.name}</span></button>
-      {local}<ArrowRight aria-hidden className="port-arrow" size={17}/><code className="remote-number" title={target}>{remotePort}</code>
-    </>}
+    {local}<Cable index={index} count={count}/>
+    <button className="destination" disabled={!host || disabled} onClick={edit} title={`${profile.name} · ${target}`}>
+      <code>{remotePort}</code><span>{profile.name}</span>
+    </button>
     <div className="route-state">{(state === "error" || failure) && host ? <button disabled={disabled} onClick={edit} title={t("ports.log")}>
       <CircleAlert size={14}/>{t(statusKey(state))}</button> : t(statusKey(state))}</div>
     <button className="power" role="switch" disabled={disabled || ((!host || !sshAvailable) && !active)} aria-checked={active} aria-label={`${toggle} ${profile.name}`}

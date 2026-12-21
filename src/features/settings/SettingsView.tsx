@@ -73,6 +73,13 @@ export function SettingsView({ trust, showTrust, onTrustChange, locale, disabled
         <div role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general" hidden={tab !== "general"}>
         <h2 className="settings-group-title">{t("settings.appearance")}</h2>
         <ThemePreview themeId={settings.globalThemeId ?? "forest"} />
+        <SettingRow title={t("settings.sidebarSize")} description={t("settings.sidebarSizeHint")}>
+          <select aria-label={t("settings.sidebarSize")} disabled={disabled} value={settings.sidebarFontSize ?? 14}
+            onChange={event => onUpdate({ sidebarFontSize: event.currentTarget.value === "12" ? 12 : 14 })}>
+            <option value="14">{t("settings.sidebarDefault")}</option>
+            <option value="12">12 px</option>
+          </select>
+        </SettingRow>
         <SettingRow title={t("settings.theme")} description={t("settings.themeHint")}>
           <select aria-label={t("settings.theme")} disabled={disabled} value={settings.globalThemeId ?? "forest"} onChange={(event) => onUpdate({ globalThemeId: event.target.value as ThemeId })}><ThemeOptions /></select>
         </SettingRow>

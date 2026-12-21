@@ -72,7 +72,7 @@ const bridge: RockerBridge = {
   },
   sftp: {
     listLocal: (path) => ipcRenderer.invoke(ipcChannels.sftpListLocal, path),
-    open: (workspaceId, hostId) => ipcRenderer.invoke(ipcChannels.sftpOpen, workspaceId, hostId),
+    open: (workspaceId, hostId, terminal) => ipcRenderer.invoke(ipcChannels.sftpOpen, workspaceId, hostId, terminal),
     close: (workspaceId) => ipcRenderer.invoke(ipcChannels.sftpClose, workspaceId),
     list: (workspaceId, path) => ipcRenderer.invoke(ipcChannels.sftpList, workspaceId, path),
     mkdir: (workspaceId, path) => ipcRenderer.invoke(ipcChannels.sftpMkdir, workspaceId, path),

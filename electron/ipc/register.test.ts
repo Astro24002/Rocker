@@ -78,6 +78,25 @@ describe("registerIpcHandlers", () => {
     expect(electron.ipcMain.removeHandler).toHaveBeenCalledTimes(1)
   })
 
+  it("limits SFTP directory lookup to the owning terminal window, host and generation", async () => {
+    const harness = createHarness()
+    harness.hosts.list.mockResolvedValue([{ id: "host-1" }, { id: "host-2" }])
+    harness.sessions.ownerForSession.mockReturnValue(owner21)
+    harness.sessions.hostIdForSession.mockReturnValue("host-1")
+    harness.sessions.terminalDirectory.mockResolvedValue("/opt/current")
+    harness.sftp.open.mockResolvedValue({ state: "ready" })
+    registerIpcHandlers(harness.dependencies)
+    const terminal = { sessionId, channelGeneration: 3 }
+    await expect(invokeFrom(22, ipcChannels.sftpOpen, "files", "host-1", terminal)).rejects.toThrow("another window")
+    await expect(invokeFrom(21, ipcChannels.sftpOpen, "files", "host-2", terminal)).rejects.toThrow("Invalid SFTP terminal")
+    await expect(invokeFrom(21, ipcChannels.sftpOpen, "files", "host-1", { ...terminal, channelGeneration: 0 })).rejects.toThrow("Invalid SFTP terminal")
+    expect(harness.sftp.open).not.toHaveBeenCalled()
+    await expect(invokeFrom(21, ipcChannels.sftpOpen, "standalone", "host-1")).resolves.toEqual({ state: "ready" })
+    expect(harness.sessions.terminalDirectory).not.toHaveBeenCalled()
+    await expect(invokeFrom(21, ipcChannels.sftpOpen, "files", "host-1", terminal)).resolves.toMatchObject({ initialDirectory: "/opt/current" })
+    expect(harness.sessions.terminalDirectory).toHaveBeenCalledExactlyOnceWith(sessionId, 3)
+  })
+
   it("routes output only to the session owner", () => {
     const harness = createHarness()
     registerIpcHandlers(harness.dependencies)
@@ -1456,6 +1475,8 @@ function createHarness() {
       return vi.fn()
     }),
     ownerForSession: vi.fn(),
+    hostIdForSession: vi.fn(),
+    terminalDirectory: vi.fn(),
     open: vi.fn(),
     write: vi.fn(),
     resize: vi.fn(),
@@ -1524,6 +1545,7 @@ function createHarness() {
   }
   const forwarding = { start: vi.fn(), stop: vi.fn(), stopProfile: vi.fn(), list: vi.fn(() => [] as ForwardingInfo[]), get: vi.fn(), resume: vi.fn(), ownerForForwarding: vi.fn(), releaseOwner: vi.fn(), onEvent: vi.fn(() => vi.fn()), startProfile: vi.fn() }
   const sftp = {
+    open: vi.fn(),
     rename: vi.fn(),
     move: vi.fn(),
     selectUpload: vi.fn(),

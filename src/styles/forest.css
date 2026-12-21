@@ -1,0 +1,84 @@
+.app-shell[data-theme="forest"] > .sidebar {
+  --sidebar-bg: #1c1e20;
+  --sidebar-hover: #292c2f;
+  --text-secondary: #b8bdc2;
+  --text-primary: #e2e5e7;
+  --accent: #43b870;
+}
+.app-shell[data-theme="forest"] .sidebar-brand > span { color: #0aa344; }
+.app-shell[data-theme="forest"] .nav-count { color: var(--success); background: #383c40; }
+.app-shell[data-theme="forest"] .session-activate-button[aria-current=page] { color: #27a85a; }
+.app-shell[data-theme="forest"] .sidebar .nav-item[data-active=true]:not([data-theme=dracula],[data-theme=paper]),
+.sidebar:has(+ .workspace[data-active-view=sftp]) .nav-item[data-theme=forest][data-active=true],
+.sidebar:has(+ .workspace[data-active-view=sftp]) .session-activate-button[data-theme=forest][aria-current=page] {
+  --sidebar-join: #f4f5f3;
+  --accent: #12613f;
+  color: var(--accent);
+}
+.app-shell[data-theme="forest"] .nav-item[data-active=true] .nav-count { color: var(--accent); background: #e4e8e5; }
+
+/* Host theme overrides and xterm retain their own tokens. */
+.app-shell[data-theme="forest"] > .workspace:not([data-active-view="terminal"]),
+.session-content-host[data-theme="forest"]:has(.sftp-workspace-shell),
+.app-shell.settings-window[data-theme="forest"] {
+  color-scheme: light;
+  --canvas: #f4f5f3;
+  --workspace-bg: #f4f5f3;
+  --management-bg: #f4f5f3;
+  --raised: #fdfdfc;
+  --overlay: #fdfdfc;
+  --field: #fdfdfc;
+  --workspace-raised: var(--raised);
+  --workspace-hover: #e8ebe9;
+  --sidebar-hover: #e6ebe8;
+  --line: #dce0dd;
+  --line-strong: #c2cac6;
+  --line-subtle: #e5e9e6;
+  --text-primary: #242b2a;
+  --text-secondary: #505b59;
+  --text-muted: #606b67;
+  --text-disabled: #828b87;
+  --accent: #12613f;
+  --brand-green: #12613f;
+  --active-green: #12613f;
+  --accent-hover: #0c5033;
+  --accent-pressed: #073c25;
+  --accent-soft: #e4ece7;
+  --accent-soft-hover: #dae6df;
+  --accent-ink: #fff;
+  --focus: var(--accent);
+  --selection: #dce9e2;
+  --success: #177144;
+  --warning: #8b560d;
+  --danger: #b4323c;
+  --info: #256395;
+  --overlay-shadow-soft: #1c2c2510;
+  --overlay-shadow: #1c2c2524;
+  --sftp-workspace-canvas: #f4f5f3;
+  --sftp-workspace-pane: #f4f5f3;
+  --sftp-workspace-header: #f4f5f3;
+  --sftp-workspace-line: var(--line);
+  --sftp-workspace-line-strong: var(--line-strong);
+  --sftp-workspace-text: var(--text-primary);
+  --sftp-workspace-secondary: var(--text-secondary);
+  --sftp-workspace-muted: var(--text-muted);
+  --sftp-workspace-hover: var(--workspace-hover);
+  --sftp-workspace-selected: var(--selection);
+  color: var(--text-primary);
+}
+
+.app-shell[data-theme="forest"] .pf-screen {
+  --wire: #208251;
+  --off: #7b8781;
+  --over: #eef1ee;
+  --lift: 0 1px 3px #1c2c2509;
+}
+.app-shell[data-theme="forest"] .pf-screen :is(.pf-parent,.scan,.host-title span,.overview .hub,.bay-filter button[aria-pressed=true]) {color:var(--accent);}
+.app-shell[data-theme="forest"] .pf-screen .bay-toolbar .create {
+  color:var(--accent); background:var(--raised); box-shadow:inset 0 0 0 1px var(--line-strong);
+}
+.app-shell[data-theme="forest"] .pf-screen .bay-toolbar .create:hover {background:var(--over);}
+.app-shell[data-theme="forest"] .pf-screen .power[aria-checked] span {background:var(--raised); box-shadow:inset 0 0 0 1.5px var(--off);}
+.app-shell[data-theme="forest"] .pf-screen .power[aria-checked=true] span {box-shadow:inset 0 0 0 1.5px var(--wire);}
+.app-shell[data-theme="forest"] .pf-screen .power[aria-checked=true] span::before {background:var(--success);}
+.app-shell[data-theme="forest"] .pf-screen .power[aria-checked=false] span::before {background:var(--off);}

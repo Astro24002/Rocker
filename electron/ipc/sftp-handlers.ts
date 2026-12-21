@@ -4,7 +4,7 @@ import { app, BrowserWindow, dialog } from "electron"
 import type { SftpDirectory } from "../sftp/types"
 import { ipcChannels } from "./bridge-contract"
 import type { IpcDependencies, RegisterRequest } from "./dependencies"
-import { assertCurrentOwner, currentOwnerForWebContents, assertId, requireHost } from "./guards"
+import { assertCurrentOwner, assertOwnedSession, currentOwnerForWebContents, assertId, isPlainRecord, requireHost } from "./guards"
 
 export function registerSftpHandlers(dependencies: IpcDependencies, handle: RegisterRequest): void {
   handle(ipcChannels.sftpListLocal, async (event, path: unknown) => {
@@ -12,13 +12,26 @@ export function registerSftpHandlers(dependencies: IpcDependencies, handle: Regi
     if (path !== undefined && typeof path !== "string") throw new Error("Invalid local path")
     return listLocalDirectory(path)
   })
-  handle(ipcChannels.sftpOpen, async (event, workspaceId: unknown, hostId: unknown) => {
+  handle(ipcChannels.sftpOpen, async (event, workspaceId: unknown, hostId: unknown, terminal: unknown) => {
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
     assertId(workspaceId, "SFTP workspace")
     assertId(hostId, "host")
     await requireHost(dependencies, hostId)
     assertCurrentOwner(dependencies, owner)
-    return dependencies.sftp.open(workspaceId, hostId, owner)
+    if (terminal === undefined) return dependencies.sftp.open(workspaceId, hostId, owner)
+    if (!isPlainRecord(terminal)) throw new Error("Invalid SFTP terminal")
+    const { sessionId, channelGeneration } = terminal
+    assertOwnedSession(dependencies, owner, sessionId)
+    if (dependencies.sessions.hostIdForSession(sessionId) !== hostId ||
+      typeof channelGeneration !== "number" || !Number.isSafeInteger(channelGeneration) || channelGeneration < 1) {
+      throw new Error("Invalid SFTP terminal")
+    }
+    const [info, initialDirectory] = await Promise.all([
+      dependencies.sftp.open(workspaceId, hostId, owner),
+      dependencies.sessions.terminalDirectory(sessionId, channelGeneration)
+    ])
+    assertCurrentOwner(dependencies, owner)
+    return { ...info, initialDirectory }
   })
   handle(ipcChannels.sftpClose, async (event, workspaceId: unknown) => {
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)

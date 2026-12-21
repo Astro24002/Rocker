@@ -53,6 +53,14 @@ export class ForwardingProfileStore {
     }))
   }
 
+  public async recordForwarded(id: string, hostId: string, at: string): Promise<void> {
+    await this.trackWrite(this.store.update((document) => {
+      const profile = document.profiles.find(item => item.id === id && item.hostId === hostId)
+      if (profile) profile.lastForwardedAt = at
+      return document
+    }))
+  }
+
   public async remove(id: string): Promise<void> {
     await this.trackWrite(this.store.update((document) => {
       const next = normalizeForwardingDocument(document) ?? structuredClone(defaultDocument)
@@ -109,6 +117,7 @@ export function normalizeForwardingProfile(value: unknown): ForwardingProfile | 
   if (typeof value.autoStart !== "boolean" || !isBoundedString(value.createdAt, 80) || !isBoundedString(value.updatedAt, 80)) return undefined
   if (value.description !== undefined && !isString(value.description, 10_000)) return undefined
   const description = typeof value.description === "string" ? value.description.trim() : ""
+  const last = value.lastForwardedAt
   return {
     id: value.id,
     hostId: value.hostId,
@@ -119,6 +128,8 @@ export function normalizeForwardingProfile(value: unknown): ForwardingProfile | 
     remoteAddress: value.remoteAddress.trim(),
     remotePort: value.remotePort,
     autoStart: value.autoStart,
+    ...(typeof last === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(last) && Number.isFinite(Date.parse(last))
+      ? { lastForwardedAt: last } : {}),
     createdAt: value.createdAt,
     updatedAt: value.updatedAt
   }

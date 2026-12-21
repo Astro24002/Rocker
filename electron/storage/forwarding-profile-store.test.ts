@@ -56,6 +56,23 @@ describe("forwarding profile normalization", () => {
 })
 
 describe("ForwardingProfileStore", () => {
+  it("records activation separately from edits, tolerating missing or malformed activity", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "rocker-forwarding-profiles-"))
+    temporaryDirectories.push(directory)
+    const path = join(directory, "forwarding.json")
+    const store = new ForwardingProfileStore(path)
+    await store.save(profileA)
+    expect(normalizeForwardingProfile({ ...profileA, lastForwardedAt: "invalid" })).toEqual(profileA)
+    const at = "2026-12-21T12:00:00.000Z"
+    await store.recordForwarded(profileA.id, profileB.hostId, at)
+    expect(await store.get(profileA.id)).toEqual(profileA)
+    await store.recordForwarded(profileA.id, profileA.hostId, at)
+    expect(await new ForwardingProfileStore(path).list()).toEqual([{ ...profileA, lastForwardedAt: at }])
+    await store.remove(profileA.id)
+    await store.recordForwarded(profileA.id, profileA.hostId, at)
+    expect(await store.list()).toEqual([])
+  })
+
   it("waits for a pending profile save before flush completes", async () => {
     const directory = await mkdtemp(join(tmpdir(), "rocker-forwarding-profiles-"))
     temporaryDirectories.push(directory)

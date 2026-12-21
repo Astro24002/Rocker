@@ -222,6 +222,8 @@ function createBrowserPreviewBridge(): RockerBridge {
         const forwarding = mockForwards.get(forwardingId)
         if (!forwarding) throw new Error("Port forwarding was not found")
         const resumed: ForwardingInfo = { ...forwarding, status: "forwarding" }
+        const profile = forwarding.profileId && mockProfiles.get(forwarding.profileId)
+        if (profile && forwarding.status === "suspended") mockProfiles.set(profile.id, { ...profile, lastForwardedAt: new Date().toISOString() })
         mockForwards.set(forwardingId, resumed)
         return resumed
       },
@@ -249,6 +251,8 @@ function createBrowserPreviewBridge(): RockerBridge {
         const profile = mockProfiles.get(profileId)
         if (!profile) throw new Error("Forwarding profile was not found")
         const existing = [...mockForwards.values()].find((forwarding) => forwarding.profileId === profileId)
+        if (existing?.status === "forwarding") return existing
+        mockProfiles.set(profileId, { ...profile, lastForwardedAt: new Date().toISOString() })
         const forwarding: ForwardingInfo = {
           ...profileToPreviewSpec(profile),
           id: existing?.id ?? crypto.randomUUID(),

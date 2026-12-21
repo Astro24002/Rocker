@@ -72,6 +72,9 @@ describe("HistoryView", () => {
     render(<I18nProvider><HistoryView items={[{ ...item, durationMs: 0 }, interrupted]} hosts={[host]} onReconnect={vi.fn()} onClear={vi.fn()} /></I18nProvider>)
 
     expect(screen.getByText("Unknown")).toBeInTheDocument()
+    expect(screen.queryByText("At least 15s")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: /View all/ }))
+    expect(screen.getByText("Unknown")).toBeInTheDocument()
     expect(screen.getByText("At least 15s")).toBeInTheDocument()
     expect(screen.getByText("Interrupted")).toBeInTheDocument()
   })

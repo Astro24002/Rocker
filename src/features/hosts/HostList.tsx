@@ -185,21 +185,8 @@ export function HostList({
 
   return (
     <section className="hosts-view">
-      <header className="view-header host-list-header">
-        <div>
-          <span className="view-eyebrow">Rocker / {t("workspace.personal")}</span>
-          <h1>{t("hosts.title")}</h1>
-          <p>{t("hosts.subtitle")}</p>
-        </div>
-        <div className="header-actions">
-          <button className="secondary-command" type="button" disabled={disabled} onClick={() => { if (!disabled) onImport() }}><Import size={15} />{t("hosts.import")}</button>
-          <button className="primary-command" type="button" disabled={disabled} onClick={() => { if (!disabled) onAdd() }}><Plus size={15} />{t("hosts.add")}</button>
-        </div>
-      </header>
-
-      {actionError ? <p className="host-action-error" role="status" aria-live="polite">{t("hosts.action.failed")}</p> : null}
-
-      <div className="host-content host-card-content">
+      <header className="feature-heading host-tools">
+        <h1>{t("hosts.title")}</h1>
         <div className="host-search-row">
           <Search aria-hidden="true" size={16} />
           <input
@@ -211,6 +198,15 @@ export function HostList({
           />
           <button className="host-connect-command" type="button" aria-label={t("hosts.connect")} disabled={disabled || !commandReady} onClick={connectCommand}>{t("hosts.connect")} <kbd>↵</kbd></button>
         </div>
+        <div className="header-actions">
+          <button className="secondary-command" type="button" disabled={disabled} onClick={() => { if (!disabled) onImport() }}><Import size={15} />{t("hosts.import")}</button>
+          <button className="primary-command" type="button" disabled={disabled} onClick={() => { if (!disabled) onAdd() }}><Plus size={15} />{t("hosts.add")}</button>
+        </div>
+      </header>
+
+      {actionError ? <p className="host-action-error" role="status" aria-live="polite">{t("hosts.action.failed")}</p> : null}
+
+      <div className="host-content host-card-content">
 
         <div className="host-filter-row" aria-label={t("hosts.filters")}>
           <button aria-pressed={!favoritesOnly} type="button" data-active={!favoritesOnly} onClick={() => onPreferencesChange({ favoritesOnly: false })}>{t("hosts.allHosts")} <span>{hosts.length}</span></button>

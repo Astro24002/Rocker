@@ -22,6 +22,9 @@ describe("SettingsStore", () => {
     })
 
     expect(normalized?.terminalFont).toBe("JetBrains Mono")
+    expect(normalized?.sidebarFontSize).toBe(14)
+    expect(normalizeSettings({ ...normalized, sidebarFontSize: 12 })).toMatchObject({ sidebarFontSize: 12, terminalFontSize: 13 })
+    expect(normalizeSettings({ ...normalized, sidebarFontSize: 16 })?.sidebarFontSize).toBe(14)
   })
 
   it.each([

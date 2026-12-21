@@ -45,13 +45,22 @@ export function HistoryView({ items, hosts, disabled = false, reconnectDisabled 
   const visible = detail ? [detail] : groups.filter(({ host }) =>
     `${host?.name ?? t("history.removedHost")} ${host?.host ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()))
 
+  function stamp(value: string, label: string) {
+    const date = new Date(value)
+    const full = date.toLocaleString(locale)
+    return <time data-label={label} dateTime={value} title={full}>{detail ? full : <>
+      {date.toLocaleTimeString(locale, { hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+      <small>{date.toLocaleDateString(locale, { month: "short", day: "numeric" })}</small>
+    </>}</time>
+  }
+
   function row(item: ConnectionHistoryItem, host: HostProfile | undefined, child = false) {
     const kind = item.kind ?? "ssh"
     const Icon = icons[kind]
     return <div key={item.id} className="history-row" data-kind={kind} data-child={child}>
       <span className="history-kind"><Icon size={15} aria-hidden="true" />{t(`history.${kind}`)}</span>
-      <time data-label={t("history.start")} dateTime={item.connectedAt}>{new Date(item.connectedAt).toLocaleString(locale)}</time>
-      {item.endedAt ? <time data-label={t("history.end")} dateTime={item.endedAt}>{new Date(item.endedAt).toLocaleString(locale)}</time> : <span data-label={t("history.end")}>—</span>}
+      {stamp(item.connectedAt, t("history.start"))}
+      {item.endedAt ? stamp(item.endedAt, t("history.end")) : <span data-label={t("history.end")}>—</span>}
       <span>{formatHistoryDuration(item, t)}</span>
       <span className="history-outcome" data-outcome={item.outcome}>{formatOutcome(item, t)}</span>
       {kind === "ssh" && <IconButton label={t("history.reconnect")} disabled={!host || reconnectDisabled} onClick={() => { if (host && !reconnectDisabled) onReconnect(host) }}><RotateCcw size={14} /></IconButton>}
@@ -60,20 +69,22 @@ export function HistoryView({ items, hosts, disabled = false, reconnectDisabled 
 
   return (
     <section className="history-view">
-      <header className="view-header">
-        <div><span className="view-eyebrow">Rocker / {t("history.title")}</span><h1>{detail ? detail.host?.name ?? t("history.removedHost") : t("history.title")}</h1><p>{detail?.host?.host ?? t("history.subtitle")}</p></div>
+      <header className="feature-heading history-heading-bar">
+        <h1>{t("history.title")}{detail && ` / ${detail.host?.name ?? t("history.removedHost")}`}</h1>
+        {detail?.host && <small>{detail.host.host}</small>}
+        {!detail && <label className="search-field"><Search size={15} /><input aria-label={t("history.host")} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("common.search")} /></label>}
         {detail ? <IconButton label={t("history.title")} onClick={() => setSelected(undefined)}><ArrowLeft size={16} /></IconButton>
           : <IconButton label={t("history.clear")} disabled={disabled} onClick={() => { if (!disabled) onClear() }}><Trash2 size={16} /></IconButton>}
       </header>
-      <div className="history-content">
-        {!detail && <label className="search-field"><Search size={15} /><input aria-label={t("history.host")} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("common.search")} /></label>}
+      <div className="history-content" data-cards={!detail}>
         {!visible.length && <p>{t("history.empty")}</p>}
         {visible.map(({ hostId, host, roots, children }) => <section className="history-table" key={hostId}>
           {!detail && <button className="history-host" type="button" onClick={() => setSelected(hostId)}>
-            <Server size={16} /><strong>{host?.name ?? t("history.removedHost")}</strong><small>{host?.host}</small><ChevronRight size={15} />
+            <Server size={16} /><strong>{host?.name ?? t("history.removedHost")}</strong><small>{host?.host}</small>
+            <span>{t("history.viewAll")}<ChevronRight size={15} /></span>
           </button>}
           <div className="history-heading"><span>{t("history.type")}</span><span>{t("history.start")}</span><span>{t("history.end")}</span><span>{t("history.duration")}</span><span>{t("history.outcome")}</span></div>
-          {roots.map(root => <div key={root.id} className="history-group">
+          {(detail ? roots : roots.slice(0, 1)).map(root => <div key={root.id} className="history-group">
             {row(root, host)}
             {children.get(root.id)?.map(item => row(item, host, true))}
           </div>)}

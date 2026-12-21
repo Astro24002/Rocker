@@ -6,6 +6,7 @@ import { normalizeSidebarWidth } from "../../src/shared/sidebar-width"
 export const defaultSettings: AppSettings = {
   locale: "en",
   sidebarWidth: 220,
+  sidebarFontSize: 14,
   globalThemeId: "forest",
   hostThemeOverrides: {},
   hostSort: "name-asc",
@@ -60,6 +61,7 @@ export function normalizeSettings(value: unknown): AppSettings | undefined {
   return {
     locale: settings.locale === "zh-CN" ? "zh-CN" : "en",
     sidebarWidth: normalizeSidebarWidth(settings.sidebarWidth ?? defaultSettings.sidebarWidth),
+    sidebarFontSize: settings.sidebarFontSize === 12 ? 12 : 14,
     globalThemeId: isThemeId(settings.globalThemeId) ? settings.globalThemeId : defaultSettings.globalThemeId,
     hostThemeOverrides: normalizeHostThemeOverrides(settings.hostThemeOverrides),
     hostSort: isHostSort(settings.hostSort) ? settings.hostSort : defaultSettings.hostSort,

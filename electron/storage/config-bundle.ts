@@ -657,6 +657,8 @@ function normalizeForwardingProfiles(value: unknown, hosts: HostProfile[]): Forw
       throw new Error("Configuration forwarding profiles are invalid")
     }
     ids.add(profile.id)
+    // Activation history belongs to this machine, not the portable configuration.
+    delete profile.lastForwardedAt
     profiles.push(profile)
   }
   return profiles
@@ -933,7 +935,7 @@ function sameSettings(left: AppSettings, right: AppSettings): boolean {
 }
 
 function sameForwardingProfile(left: ForwardingProfile, right: ForwardingProfile): boolean {
-  return JSON.stringify(left) === JSON.stringify(right)
+  return JSON.stringify({ ...left, lastForwardedAt: undefined }) === JSON.stringify({ ...right, lastForwardedAt: undefined })
 }
 
 function hostKeyId(value: Pick<HostKeyRecord, "host" | "port">): string {

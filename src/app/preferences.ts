@@ -4,6 +4,7 @@ import type { TerminalPreferences } from "../features/terminal/terminal-controll
 export const defaultSettings: AppSettings = {
   locale: "en",
   sidebarWidth: 220,
+  sidebarFontSize: 14,
   globalThemeId: "forest",
   hostThemeOverrides: {},
   hostSort: "name-asc",

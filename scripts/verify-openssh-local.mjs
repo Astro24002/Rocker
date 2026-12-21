@@ -175,6 +175,17 @@ try {
   other = await connections.acquire({ hostId: "local-openssh", owner: otherOwner, kind: "terminal" })
   const workspace = await sftp.open("files", "local-openssh", owner)
   assert.equal((await sftp.list(workspace.workspaceId, ".", owner)).path, homedir())
+  if (process.platform === "linux") {
+    assert.equal(terminal.connectionIdForSession(firstId), terminal.connectionIdForSession(secondId))
+    terminal.write(firstId, first.channelGeneration, "cd /tmp && printf 'ROCKER_%s\\n' 'DIR1'\\n")
+    terminal.write(secondId, second.channelGeneration, "cd /var && printf 'ROCKER_%s\\n' 'DIR2'\\n")
+    await waitFor(() => received.get(firstId)?.includes("ROCKER_DIR1") && received.get(secondId)?.includes("ROCKER_DIR2"))
+    for (const [session, expected] of [[second, "/var"], [first, "/tmp"]]) {
+      const path = await terminal.terminalDirectory(session.sessionId, session.channelGeneration)
+      assert.equal(path, expected)
+      assert.equal((await sftp.list(workspace.workspaceId, path, owner)).path, expected)
+    }
+  }
   const upload = join(directory, "upload")
   const remote = join(directory, "remote")
   await mkdir(join(upload, "nested"), { recursive: true })
@@ -256,6 +267,10 @@ try {
   await terminal.close(first.sessionId)
   terminal.write(second.sessionId, second.channelGeneration, "printf 'ROCKER_%s\\n' 'SURVIVES'\\n")
   await waitFor(() => received.get(secondId)?.includes("ROCKER_SURVIVES"))
+  if (process.platform === "linux") {
+    assert.equal(await terminal.terminalDirectory(secondId, second.channelGeneration), "/var")
+    process.stdout.write("ROCKER_OPENSSH_PTY_DIRECTORY=PASS shared-transport,two-directories,sftp-list,surviving-pty\\n")
+  }
   assert.equal((await connections.execOnConnection(other.connectionId, "printf other-window")).trim(), "other-window")
 } finally {
   let cleanupFailed = false

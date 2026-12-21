@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url"
 import { build } from "vite"
 
 // Source/JSON compatibility only. This never launches historical installers.
-const references = ["v0.7.2", "v0.8.0", "v0.8.1-rc.4", "v0.8.1-rc.5", "v0.8.1-rc.6", "v0.8.1-rc.7", "v0.8.1-rc.8", "v0.8.1-rc.9"]
+const references = ["v0.7.2", "v0.8.0", "v0.8.1-rc.4", "v0.8.1-rc.5", "v0.8.1-rc.6", "v0.8.1-rc.7", "v0.8.1-rc.8", "v0.8.1-rc.9", "v0.8.1-rc.10"]
 const repository = resolve(".")
 const directory = await mkdtemp(join(tmpdir(), "rocker-storage-compatibility-"))
 const results = []
@@ -29,7 +29,8 @@ try {
     const legacyProfiles = hasWorkbench ? await readFile(legacyFile) : undefined
     const before = await previous.snapshot(data)
     assert.equal(before.workspace.windows[0].sessions.length, 3)
-    assert.deepEqual(await current.snapshot(data), before, `${reference}: current readers must preserve legacy configuration`)
+    const withSidebar = (snapshot, sidebarFontSize) => ({ ...snapshot, settings: { ...snapshot.settings, sidebarFontSize } })
+    assert.deepEqual(await current.snapshot(data), withSidebar(before, 14), `${reference}: default sidebar size preserves legacy configuration`)
     const backup = join(directory, `${reference}-backup`)
     await cp(data, backup, { recursive: true })
     await current.rewrite(data, true)
@@ -45,13 +46,18 @@ try {
       maximized: false,
       sessions: []
     }
-    assert.deepEqual(after, expected, `${reference}: upgrade clears runtime sessions and preserves configuration`)
+    assert.deepEqual(after, withSidebar(expected, 12), `${reference}: upgrade clears runtime sessions and preserves configuration`)
     assert.deepEqual(await previous.snapshot(data), expected, `${reference}: old readers must read current writes`)
     await previous.rewrite(data, false)
-    assert.deepEqual(await current.snapshot(data), expected, `${reference}: old writes remain readable after rollback`)
+    assert.deepEqual(await current.snapshot(data), withSidebar(expected, 14), `${reference}: old writes remain readable after rollback`)
     assert.deepEqual(await previous.snapshot(backup), before, `${reference}: independent backup remains unchanged`)
     await current.verifyImportRecovery(data, false)
     await current.verifyImportRecovery(data, true)
+    await current.addGroupedHistory(data)
+    const grouped = (await current.snapshot(data)).history
+    assert.equal(grouped.filter(item => item.parentId === "transport-a").length, 3)
+    const legacyHistory = (await previous.snapshot(data)).history
+    assert.deepEqual(legacyHistory.map(item => item.id), grouped.map(item => item.id), `${reference}: older reader can load grouped history`)
     if (legacyProfiles) assert.deepEqual(await readFile(legacyFile), legacyProfiles, `${reference}: legacy profiles changed`)
     else assert.equal(existsSync(legacyFile), false)
     results.push({ reference, commit, verdict: "PASS", stores: 8,
@@ -123,6 +129,13 @@ export async function seed(directory, includeLocal) {
   ${hasWorkbench ? `for (const source of includeLocal ? ["local", "remote", "cloud"] : ["remote", "cloud"]) await s.workbench.save({ id: source, name: source, source, cwd: "/fixture/project", executable: "codex", ...(source === "local" ? {} : { hostId: "host-a" }) })` : ""}
 }
 
+export async function addGroupedHistory(directory) {
+  const { history } = stores(directory)
+  const base = { hostId: "host-a", connectedAt: "2026-01-02T00:00:00.000Z", endedAt: "2026-01-02T00:00:01.000Z", durationMs: 1000, timingVersion: 1, outcome: "disconnected" }
+  await history.add({ ...base, id: "transport-a", kind: "connection" })
+  for (const kind of ["ssh", "sftp", "pf"]) await history.add({ ...base, id: kind, kind, parentId: "transport-a" })
+}
+
 export async function snapshot(directory) {
   const s = stores(directory)
   for (const [name, store] of Object.entries(s)) {
@@ -144,7 +157,7 @@ export async function snapshot(directory) {
 export async function rewrite(directory, coldStart) {
   const s = stores(directory)
   for (const host of await s.hosts.list()) await s.hosts.save({ ...host, ...(coldStart ? { notes: host.notes + " (upgraded)" } : {}) })
-  await s.settings.update({ ...await s.settings.get(), ...(coldStart ? { terminalFontSize: 19, locale: "en" } : {}) })
+  await s.settings.update({ ...await s.settings.get(), ...(coldStart ? { terminalFontSize: 19, sidebarFontSize: 12, locale: "en" } : {}) })
   for (const rule of await s.forwarding.list()) await s.forwarding.save({ ...rule, ...(coldStart ? { name: rule.name + " upgraded" } : {}) })
   await s.credentials.replace(await s.credentials.entries())
   await s.vault.set(await s.vault.get())

@@ -18,6 +18,7 @@ interface PendingSettingsWrite {
 const settingsKeys: SettingsKey[] = [
   "locale",
   "sidebarWidth",
+  "sidebarFontSize",
   "globalThemeId",
   "hostThemeOverrides",
   "hostSort",

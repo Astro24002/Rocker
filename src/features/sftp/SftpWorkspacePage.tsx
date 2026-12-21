@@ -4,7 +4,6 @@ import {
   ArrowUp,
   ArrowRightLeft,
   Archive,
-  ChevronDown,
   ChevronRight,
   Copy,
   Download,
@@ -44,6 +43,7 @@ import type { PaneSide } from "../../app/navigation/workspace-navigation"
 import { mergeTransfers, useSessionActivity } from "../../app/sessions/use-session-activity"
 import { useI18n } from "../../i18n"
 import { useLocalDirectory } from "./use-local-directory"
+import { SourcePicker } from "./SourcePicker"
 import type { SftpDirectoryEntry, SftpWorkspaceSession, WorkspaceSessionPatch } from "../terminal/session-state"
 
 interface SftpWorkspacePageProps {
@@ -110,29 +110,6 @@ interface RemoteDragPayload {
   kind: "file" | "directory"
 }
 
-function SourcePicker({ side, hosts, value, onChoose }: {
-  side: PaneSide
-  hosts: readonly HostProfile[]
-  value: string
-  onChoose: NonNullable<SftpWorkspacePageProps["onChooseSource"]>
-}): ReactElement {
-  const { t } = useI18n()
-  const label = t(side === "left" ? "workspace.sftp.leftSource" : "workspace.sftp.rightSource")
-  return <>
-    <ChevronDown aria-hidden="true" size={15} />
-    <select aria-label={label} title={label} value={value} onChange={event => {
-      const next = event.target.value
-      if (next === "local" || next === "hosts") return onChoose(side, next)
-      const host = hosts.find(item => `host:${item.id}` === next)
-      if (host) onChoose(side, host)
-    }}>
-      <option value="local">{t("workspace.sftp.local")}</option>
-      <option value="hosts">{t("workspace.sftp.hosts")}</option>
-      {hosts.map(host => <option key={host.id} value={`host:${host.id}`}>{host.name}</option>)}
-    </select>
-  </>
-}
-
 interface FilePaneProps {
   sourcePicker?: ReactNode
   control?: ReactNode
@@ -195,6 +172,8 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
   const [localShowHiddenFiles, setLocalShowHiddenFiles] = useState(false)
   const [remoteShowHiddenFiles, setRemoteShowHiddenFiles] = useState(false)
   const [refreshNonce, setRefreshNonce] = useState(0)
+  const resolvedListing = useRef<{ id: string; path: string; nonce: number } | undefined>(undefined)
+  const [fallbackHome, setFallbackHome] = useState<string>()
   const [actionError, setActionError] = useState<string>()
   const [dropActivePane, setDropActivePane] = useState<"local" | "remote">()
   const [transfers, setTransfers] = useState<SftpTransferTask[]>([])
@@ -219,7 +198,8 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
         ? t("workspace.sftp.state.disconnected")
         : t("workspace.sftp.state.connecting")
   const remoteSubtitle = selectedSession
-    ? [actions && selectedSession.label !== remoteTitle && selectedSession.label, t("workspace.sftp.protocolSsh"), selectedHost?.username, connectionState].filter(Boolean).join(" · ")
+    ? fallbackHome === remotePath && !remoteUnavailable ? t("session.sftp.directoryUnavailable")
+      : [actions && selectedSession.label !== remoteTitle && selectedSession.label, t("workspace.sftp.protocolSsh"), selectedHost?.username, connectionState].filter(Boolean).join(" · ")
     : t("workspace.sftp.selectHostSubtitle")
   const selectedRemoteEntry = selectedSession?.browser.entries.find((entry) => entry.path === selectedRemoteId)
   const selectedLocalEntry = localDirectory.entries.find((entry) => entry.path === selectedLocalId)
@@ -246,22 +226,35 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
 
   useEffect(() => {
     if (!selectedSession) return
+    // Publishing a resolved absolute path for "." must not start a second read.
+    const resolved = resolvedListing.current
+    resolvedListing.current = undefined
+    if (resolved?.id === selectedSession.id && resolved.path === remotePath && resolved.nonce === refreshNonce) return
     let stale = false
+    const terminal = attached && remotePath === "." ? selectedSession.browser.initialTerminal : undefined
+    let requestedPath = remotePath
     onPatch(selectedSession.id, { kind: "sftp", browser: { path: remotePath, loading: true, error: undefined } })
-    void bridge.sftp.open(selectedSession.id, selectedSession.hostId).then(async () => {
+    const opening = terminal
+      ? bridge.sftp.open(selectedSession.id, selectedSession.hostId, terminal)
+      : bridge.sftp.open(selectedSession.id, selectedSession.hostId)
+    void opening.then(async (info) => {
       if (stale) return
-      const directory = await bridge.sftp.list(selectedSession.id, remotePath)
+      if (terminal && info.initialDirectory) requestedPath = info.initialDirectory
+      const directory = await bridge.sftp.list(selectedSession.id, requestedPath)
       if (stale) return
+      if (directory.path !== remotePath) resolvedListing.current = { id: selectedSession.id, path: directory.path, nonce: refreshNonce }
+      setFallbackHome(terminal && requestedPath === "." ? directory.path : undefined)
       onPatch(selectedSession.id, {
         kind: "sftp",
         state: "connected",
-        browser: { path: directory.path, entries: directory.entries, loading: false, error: undefined }
+        browser: { path: directory.path, initialTerminal: undefined, entries: directory.entries, loading: false, error: undefined }
       })
       setActionError(undefined)
     }).catch((reason: unknown) => {
       if (stale) return
       const message = reason instanceof Error ? reason.message : String(reason)
-      onPatch(selectedSession.id, { kind: "sftp", state: "error", browser: { entries: [], loading: false, error: message } })
+      if (requestedPath !== remotePath) resolvedListing.current = { id: selectedSession.id, path: requestedPath, nonce: refreshNonce }
+      onPatch(selectedSession.id, { kind: "sftp", state: "error", browser: { path: requestedPath, initialTerminal: undefined, entries: [], loading: false, error: message } })
       setActionError(message)
     })
     return () => { stale = true }
@@ -712,7 +705,7 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
   const remotePane = <FilePane
         key={`remote-${selectedSession?.id ?? "hosts"}`}
         id="remote"
-        sourcePicker={onChooseSource && <SourcePicker side={side} hosts={hosts} value={selectedSession ? `host:${selectedSession.hostId}` : "hosts"} onChoose={onChooseSource} />}
+        sourcePicker={onChooseSource && <SourcePicker fallback={remoteTitle} side={side} hosts={hosts} value={selectedSession ? `host:${selectedSession.hostId}` : "hosts"} onChoose={onChooseSource} />}
         control={<>
           {selectedSession?.browser.error && remotePath !== "." && <button className="sftp-pane-control" type="button" onClick={() => navigateRemote(".")}>{t("session.sftp.home")}</button>}
           {single && verification}
@@ -1024,16 +1017,13 @@ function PaneHeader({
 
   return (
     <header className="sftp-pane-titlebar" ref={headerRef}>
-      <div className="sftp-pane-title">
+      {sourcePicker ? <div className="source-slot" role="heading" aria-level={2} aria-label={title} id={id}>{sourcePicker}</div> : <div className="sftp-pane-title">
         {icon}
         <div className="sftp-pane-copy">
-          <div className="sftp-source-title">
-            <h2 id={id} title={title}>{title}</h2>
-            {sourcePicker}
-          </div>
+          <h2 id={id} title={title}>{title}</h2>
           <span title={subtitle}>{subtitle}</span>
         </div>
-      </div>
+      </div>}
       <div className="sftp-pane-controls">
         <button aria-label={t("workspace.sftp.filter")} title={t("workspace.sftp.filter")} aria-expanded={filterOpen} className="sftp-pane-control" type="button" onClick={() => setFilterOpen((current) => !current)}>
           <ListFilter aria-hidden="true" size={15} />

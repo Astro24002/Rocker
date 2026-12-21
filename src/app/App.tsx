@@ -281,7 +281,8 @@ function Workspace() {
     ? workspace.sessions.find(session => session.id === leftPage.id)?.hostId : undefined
 
   return (
-    <div className="app-shell" data-theme={settings.globalThemeId ?? "forest"} data-ui-style="modern-professional">
+    <div className="app-shell" data-theme={settings.globalThemeId ?? "forest"} data-ui-style="modern-professional"
+      data-sidebar-size={settings.sidebarFontSize ?? 14}>
       {bridge.authentication && <AuthenticationDialog api={bridge.authentication} />}
       <Sidebar
         width={sidebarWidth}
@@ -300,7 +301,7 @@ function Workspace() {
         onRestoreFocus={restoreSidebarFocus}
         commandContext={commandContext}
       />
-      <main className="workspace" data-active-view={sftpVisible ? "sftp" : undefined}>
+      <main className="workspace" data-active-view={sftpVisible ? "sftp" : activeNav}>
           <WorkspaceResizeHandle width={sidebarWidth} onWidthChange={changeSidebarWidth} />
           <WindowChrome>
             {activeSession && viewAction && <>
@@ -318,6 +319,9 @@ function Workspace() {
           <RecoveryBanner state={bootstrapState} onRetry={retryBootstrap} onExportDiagnostics={() => bridge.diagnostics.export()} />
           {settingsWindow.blocked && <p className="settings-persistence-status" role="alert">{t("settings.windowBlocked")}</p>}
           {settingsPersistenceFailed && !settingsWindow.visible && <p className="settings-persistence-status" role="status">{t("settings.persistenceUnavailable")}</p>}
+          {(activeNav === "sftp" || activeNav === "host-sftp") && (
+            <header className="feature-heading sftp-heading"><h1>{t("nav.sftp")}</h1></header>
+          )}
           <ContentStage
             stageRef={workspaceStageRef}
             activeNav={activeNav}

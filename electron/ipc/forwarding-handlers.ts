@@ -91,18 +91,20 @@ export function registerForwardingHandlers(dependencies: IpcDependencies, handle
     assertId(profileId, "forwarding profile")
     const request = normalizeForwardingProfileRequest(value)
     const store = requireForwardingProfileStore(dependencies)
-    const existing = await store.get(profileId)
-    if (!existing) throw new Error("Forwarding profile was not found")
-    await requireHost(dependencies, existing.hostId)
-    const profile = {
-      ...existing,
-      ...request,
-      autoStart: request.autoStart ?? existing.autoStart,
-      updatedAt: new Date().toISOString()
-    }
-    assertCurrentOwner(dependencies, owner)
-    await dependencies.mutations.run(() => store.save(profile))
-    return profile
+    return dependencies.mutations.run(async () => {
+      const existing = await store.get(profileId)
+      if (!existing) throw new Error("Forwarding profile was not found")
+      await requireHost(dependencies, existing.hostId)
+      const profile = {
+        ...existing,
+        ...request,
+        autoStart: request.autoStart ?? existing.autoStart,
+        updatedAt: new Date().toISOString()
+      }
+      assertCurrentOwner(dependencies, owner)
+      await store.save(profile)
+      return profile
+    })
   })
   handle(ipcChannels.portsRemoveProfile, async (event, profileId: unknown): Promise<void> => {
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
@@ -154,7 +156,8 @@ async function listForwardingViews(
   hostId?: string
 ): Promise<ForwardingProfileView[]> {
   const store = requireForwardingProfileStore(dependencies)
-  const profiles = await store.list(hostId)
+  // An activation event may have triggered this read before its timestamp reached disk.
+  const profiles = await dependencies.mutations.run(() => store.list(hostId))
   const runtimes = dependencies.forwarding.list()
     .filter((runtime) => runtime.profileId !== undefined)
     .filter((runtime) => hostId === undefined || runtime.hostId === hostId)

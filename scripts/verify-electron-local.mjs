@@ -83,6 +83,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
   }, history: [] }), { mode: 0o600 })
   const profile = { id: randomUUID(), host: "127.0.0.1", port, username, identityFile, name: "Fixture", authMethod: "privateKey", favorite: false, notes: "" }
   const { app, page } = await launch().catch(error => { challenge.close(); throw error })
+  let lastForwardedAt
   const errors = []
   page.on("pageerror", error => errors.push(error.name))
   const target = createServer((_request, response) => response.end("rocker-loopback"))
@@ -201,9 +202,12 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await home.waitFor()
     const standalone = page.locator('.session-content-host:visible')
     const id = await standalone.getAttribute("data-session-id")
-    const leftSource = page.getByRole('combobox', { name: 'Left pane source' })
-    const rightSource = page.getByRole('combobox', { name: 'Right pane source' })
-    await leftSource.selectOption(`host:${secondProfile.id}`)
+    const leftSource = page.getByRole('button', { name: /^Left pane source:/ })
+    const rightSource = page.getByRole('button', { name: /^Right pane source:/ })
+    await leftSource.click()
+    const search = page.getByRole('combobox', { name: 'Filter hosts' })
+    await search.fill(secondProfile.name)
+    await search.press('Enter')
     await home.nth(1).waitFor()
     assert.equal(await home.count(), 2)
     assert.equal(await standalone.nth(1).getAttribute('data-session-id'), id)
@@ -214,11 +218,13 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await page.locator('.sftp-file-pane:visible [role="status"]').waitFor({ state: 'hidden' })
     assert.equal(await page.locator('.sftp-file-pane:visible [role="alert"]').count(), 0)
     if (process.env.ROCKER_PANE_CAPTURE) await page.screenshot({ path: process.env.ROCKER_PANE_CAPTURE })
-    await rightSource.selectOption(`host:${secondProfile.id}`)
+    await rightSource.click()
+    await page.getByRole('option', { name: /^Second/ }).click()
     assert.equal(await standalone.first().getAttribute('data-session-id'), id)
     await pair.nth(1).getByRole('button', { name: 'Close SFTP' }).click()
     await pickerHost.waitFor()
-    await rightSource.selectOption('local')
+    await rightSource.click()
+    await page.getByRole('option', { name: 'Local', exact: true }).click()
     assert.equal(await standalone.getAttribute('data-session-id'), id)
     assert.equal(await pair.nth(1).getAttribute('data-pane'), 'local')
     await pair.nth(1).getByRole('row', { name: /sample-folder/ }).waitFor()
@@ -279,6 +285,11 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await settings.getByRole("heading", { name: "Settings" }).waitFor()
     assert.equal(await settings.locator(".sidebar, .workspace-stage").count(), 0)
     assert.equal(await firstSsh.getAttribute("aria-current"), "page")
+    const size = settings.getByRole('combobox', { name: 'Sidebar font size' })
+    assert.equal(await size.inputValue(), '14')
+    await size.selectOption('12')
+    await page.waitForFunction(() => ['.nav-item', '.session-name'].every(selector => getComputedStyle(document.querySelector(selector)).fontSize === '12px'))
+    assert.deepEqual(await readOutput(), output)
     await settings.getByRole("combobox", { name: "Theme", exact: true }).selectOption("paper")
     await page.locator('.app-shell[data-theme="paper"]').waitFor()
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.xterm-rows > div')).color === 'rgb(29, 44, 35)')
@@ -291,7 +302,8 @@ export async function verifyElectron({ repository, directory, username, port, fi
       app.waitForEvent("window", { timeout: 10000 }), button("Settings").click()
     ])
     await reopened.locator('.settings-window[data-theme="paper"]').waitFor({ timeout: 10000 })
-    assert.equal(await reopened.locator('#settings-panel-general select').evaluate(el =>
+    assert.equal(await reopened.getByRole('combobox', { name: 'Sidebar font size' }).inputValue(), '12')
+    assert.equal(await reopened.getByRole('combobox', { name: 'Theme', exact: true }).evaluate(el =>
       getComputedStyle(el).backgroundColor === getComputedStyle(document.querySelector('.theme-preview')).backgroundColor), true)
     await reopened.getByRole("combobox", { name: "Theme", exact: true }).selectOption("forest", { timeout: 10000 })
     await page.locator('.app-shell[data-theme="forest"]').waitFor()
@@ -299,6 +311,10 @@ export async function verifyElectron({ repository, directory, username, port, fi
     assert.deepEqual(await readOutput(), output)
     assert.equal(await page.locator('.terminal-surface[data-visible="true"] .xterm-rows').evaluate(el => el.textContent.includes("ROCKER_FIRST")), true)
     await checkTerminal(page, "AFTER_SETTINGS")
+    // The first shell changes directory normally, with no OSC 7 integration.
+    await page.keyboard.type("cd /var", { delay: 15 })
+    await page.keyboard.press("Enter")
+    await checkTerminal(page, "FIRST_DIRECTORY")
     console.log("ROCKER_SETTINGS_WINDOW=PASS native,reuse,trust,theme-sync,reopen,live-PTY")
     await menu(firstSsh, "Duplicate")
     const secondSsh = button("SSH Fixture (1)")
@@ -329,7 +345,8 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await button("Show SFTP").click()
     await location.filter({ hasText: /^tmp$/ }).waitFor()
     await menu(firstSsh, "Open SFTP")
-    await location.filter({ hasText: basename(homedir()) }).waitFor()
+    await location.filter({ hasText: /^var$/ }).waitFor()
+    console.log("ROCKER_ELECTRON_PTY_DIRECTORY=PASS context-menu-without-OSC7,duplicate-with-OSC7")
     assert.equal(await firstSsh.getAttribute("aria-current"), "page")
     assert.equal(await page.locator('.session-activate-button[data-session-kind="sftp"]').count(), 0)
     const hidden = page.locator('[data-pane="remote"]:visible').getByRole("checkbox")
@@ -356,6 +373,8 @@ export async function verifyElectron({ repository, directory, username, port, fi
     assert.equal(rule.runtime.status, "forwarding")
     assert.equal(rule.runtime.localPort, localPort)
     assert.equal(rule.runtime.remotePort, remotePort)
+    lastForwardedAt = rule.profile.lastForwardedAt
+    assert.ok(Number.isFinite(Date.parse(lastForwardedAt)))
     const checkForward = async () => {
       const result = await fetch(`http://127.0.0.1:${localPort}`, { signal: AbortSignal.timeout(5000), headers: { connection: "close" } })
       assert.equal(await result.text(), "rocker-loopback")
@@ -370,6 +389,9 @@ export async function verifyElectron({ repository, directory, username, port, fi
     }
     assert.ok(history.some(item => item.kind === 'connection' && !item.endedAt))
     await page.locator('.pf-screen[data-mode="global"]').waitFor()
+    await page.locator('.overview .wire[data-state="forwarding"]').waitFor()
+    assert.equal(await page.locator('.pf-screen .scan, .bay-discovery').count(), 0)
+    assert.equal(await page.locator('.overview .destination code').textContent(), String(remotePort))
     await checkForward()
     // The headless Linux backend cannot display native dialogs. Decline once, then accept.
     await page.evaluate(() => {
@@ -416,7 +438,25 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await other.close()
     await checkTerminal(page, "SURVIVES")
     await checkForward()
+    const savedActivity = () => page.evaluate(async id => (await window.rocker.ports.listForHost(id))[0].profile.lastForwardedAt, profile.id)
+    const restart = () => page.evaluate(id => window.rocker.ports.startProfile(id), rule.profile.id)
+    await restart()
+    assert.equal(await savedActivity(), lastForwardedAt, "An already active listener must not reorder the overview")
     await page.evaluate(id => window.rocker.ports.stop(id), rule.runtime.id)
+    reservation.listen(localPort, "127.0.0.1")
+    await once(reservation, "listening")
+    try {
+      await assert.rejects(restart(), /LOCAL_PORT_IN_USE/)
+      assert.equal(await savedActivity(), lastForwardedAt, "Failed activation must not reorder the overview")
+    } finally {
+      await new Promise(resolve => reservation.close(resolve))
+    }
+    const resumed = await restart()
+    const resumedAt = await savedActivity()
+    assert.ok(Date.parse(resumedAt) > Date.parse(lastForwardedAt))
+    lastForwardedAt = resumedAt
+    await checkForward()
+    await page.evaluate(id => window.rocker.ports.stop(id), resumed.id)
     assert.deepEqual(errors, [])
   } finally {
     target.close()
@@ -429,7 +469,9 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await reopened.page.getByRole("button", { name: `Fixture, SSH, ${username}` }).waitFor()
     assert.equal(await reopened.page.locator(".terminal-connection-overlay, [data-session-id]").count(), 0)
     assert.equal(await reopened.page.evaluate(async () => (await window.rocker.ports.list()).length), 0)
-    assert.equal(await reopened.page.evaluate(async id => (await window.rocker.ports.listForHost(id)).length, profile.id), 1)
+    const saved = await reopened.page.evaluate(id => window.rocker.ports.listForHost(id), profile.id)
+    assert.equal(saved.length, 1)
+    assert.equal(saved[0].profile.lastForwardedAt, lastForwardedAt)
     assert.equal(await reopened.page.evaluate(async () => (await window.rocker.hostKeys.list()).entries.length), 2)
     assert.equal(await reopened.page.evaluate(async () => (await window.rocker.credentials.protectionStatus()).vaultState), "locked")
     await reopened.page.evaluate(password => window.rocker.credentials.unlockVault(password), vaultPassword)
@@ -438,5 +480,5 @@ export async function verifyElectron({ repository, directory, username, port, fi
   } finally {
     await reopened.app.close()
   }
-  console.log("ROCKER_ELECTRON_LOCAL=PASS first-launch,key-only,keyboard-auth,key-plus-code,Escape,Vault,probe,PF-scan-without-PTY,two-PTY,xterm-IO,SFTP-home,OSC7-per-PTY,SHA256-option,PF-discover-save-start,PF-page-close,PF-close-confirm-stub,PF-owner-guard,duplicate-window,cold-restart,saved-rule,Trust,Vault-unlock")
+  console.log("ROCKER_ELECTRON_LOCAL=PASS first-launch,key-only,keyboard-auth,key-plus-code,Escape,Vault,probe,PF-scan-without-PTY,two-PTY,xterm-IO,SFTP-home,OSC7-per-PTY,SHA256-option,PF-discover-save-start,PF-page-close,PF-close-confirm-stub,PF-owner-guard,PF-overview-recency,duplicate-window,cold-restart,saved-rule,Trust,Vault-unlock")
 }

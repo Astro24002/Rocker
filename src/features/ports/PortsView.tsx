@@ -1,66 +1,34 @@
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, CircleAlert, Laptop, Plus, RefreshCw, Search, Server } from "lucide-react"
+import { ChevronRight, Laptop, Plus, RefreshCw, Search, Server } from "lucide-react"
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { RockerBridge } from "../../../electron/ipc/bridge-contract"
 import type { AppSettings, DiscoveredPort, ForwardingProfileView, HostProfile } from "../../app/types"
 import { useI18n } from "../../i18n"
 import { ForwardingEditor } from "./ForwardingEditor"
 import { ForwardingRow, HostIcon, HostTitle, type RuleAction } from "./ForwardingRow"
-import { columns, filters, forwardingList, initialQuery, status, type Query } from "./forwarding-list"
+import { filters, forwardingList, initialQuery, type Query } from "./forwarding-list"
 import { statusKey } from "./port-format"
 import type { useForwarding, usePortDiscovery } from "./use-forwarding"
 import "./forwarding.css"
 
-function HostGroups({ groups, filtering, query, setQuery, show, renderRows }: {
-  groups: Group[]; filtering: boolean; query: Query; setQuery(query: Query): void
-  show(host: HostProfile): void; renderRows(group: Group): ReactNode
-}) {
+function HostMap({ group, show, children }: { group: Group; show?: (host: HostProfile) => void; children: ReactNode }) {
   const { t } = useI18n()
-  const field = filtering ? "filtered" : "collapsed"
-  const allOpen = groups.every(group => !group.collapsed)
-  const labels = { name: t("ports.name"), localPort: t("ports.localPortLabel"), remotePort: t("ports.remotePort"), status: t("ports.status") }
-  const short = { ...labels, name: t("ports.cardName"), localPort: t("session.info.local"), remotePort: t("session.info.remote") }
-  return <div className="host-register">
-    <div className="list-columns">
-      {columns.map(column => {
-        const selected = column === query.column
-        const Arrow = query.ascending ? ArrowUp : ArrowDown
-        return <button key={column} data-column={column} aria-label={labels[column]}
-          aria-description={selected ? t(query.ascending ? "ports.ascending" : "ports.descending") : undefined}
-          onClick={() => setQuery({ ...query, column, ascending: !selected || !query.ascending })}>
-          <span className="full-label">{labels[column]}</span><span className="short-label">{short[column]}</span>
-          {selected && <Arrow size={14}/>}
-        </button>
-      })}
-      <button className="fold-groups" onClick={() => setQuery({ ...query, [field]: Object.fromEntries(groups.map(group => [group.id, allOpen])) })}>
-        {t(allOpen ? "ports.collapseAll" : "ports.expandAll")}
-      </button>
+  const { host, id, total } = group
+  const label = host?.name ?? `${t("ports.hostUnavailable")} · ${id}`
+  const open = () => host && show?.(host)
+  return <section className="bay-map" aria-label={label}>
+    {show && <h2><button className="host-title" disabled={!host} onClick={open}>
+      <HostIcon host={host}/><b className="pf-truncate" title={label}>{label}</b>
+      {host && <code className="pf-truncate" title={host.host}>{host.host}</code>}
+      <span>{t("ports.viewAll").replace("{count}", String(total))}<ChevronRight size={16}/></span>
+    </button></h2>}
+    <div className="bay-head"><span><Laptop size={16}/>{t("ports.localPortLabel")}</span><span><Server size={15}/>{t("ports.sshHost")}</span>
+      <span>{t("ports.remotePort")}</span><span>{t("ports.status")}</span></div>
+    <div className="bundle">
+      {show ? <button className="hub" disabled={!host} onClick={open} aria-label={`${t("ports.details")} ${label}`}><Server size={24}/></button> :
+        <div className="hub"><strong><HostIcon host={host}/><span className="pf-truncate" title={label}>{label}</span></strong><code title={host?.host}>{host?.host}</code></div>}
+      {children}
     </div>
-    {groups.map(group => {
-      const { id, host, rules, collapsed } = group
-      const label = host?.name ?? `${t("ports.hostUnavailable")} · ${id}`
-      const running = rules.filter(row => status(row) === "forwarding").length
-      const errors = rules.filter(row => status(row) === "error").length
-      return <section key={id} className="host-group" aria-label={label}>
-        <header>
-          <button className="disclose" aria-controls={`pf-${id}`} aria-expanded={!collapsed}
-            aria-label={`${t(collapsed ? "ports.expand" : "ports.collapse")} ${label}`}
-            onClick={() => setQuery({ ...query, [field]: { ...query[field], [id]: !collapsed } })}>
-            {collapsed ? <ChevronRight size={17}/> : <ChevronDown size={17}/>}
-          </button>
-          <h2><button disabled={!host} onClick={() => host && show(host)}><HostIcon host={host}/><span className="pf-truncate" title={label}>{label}</span></button></h2>
-          {host && <code title={host.host}>{host.host}</code>}
-          <div className="host-totals">
-            {!!errors && <span><CircleAlert size={14}/>{errors} {t("ports.status.error")}</span>}
-            <span>{filtering ? `${rules.length} ${t("ports.matched")}` : `${running} / ${rules.length} ${t("ports.running")}`}</span>
-          </div>
-          <button className="open-bay" disabled={!host} onClick={() => host && show(host)} aria-label={`${t("ports.details")} ${label}`}>
-            <span>{t("ports.details")}</span><ChevronRight size={15}/>
-          </button>
-        </header>
-        <div hidden={collapsed} id={`pf-${id}`}>{!collapsed && renderRows(group)}</div>
-      </section>
-    })}
-  </div>
+  </section>
 }
 
 interface Props {
@@ -157,7 +125,7 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
     if (ok && action === "remove" && alive.current) create.current?.focus()
   }
   function renderRows(group: Group) {
-    return group.rules.map((row, index) => <ForwardingRow key={row.profile.id} row={row} host={group.host} detail={!!host}
+    return group.rules.map((row, index) => <ForwardingRow key={row.profile.id} row={row} host={group.host}
       index={index} count={group.rules.length} busy={busy.has(row.profile.id)} failure={logs.get(row.profile.id)} sshAvailable={sshAvailable} copy={copy}
       edit={() => setEditor({ row, owner: group.host })} act={action => void act(row, action)}/>)
   }
@@ -167,13 +135,13 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
       <header className="bay-toolbar">
         {host ? <HostTitle host={host} hosts={hosts} onHost={show} onBack={onBack}/> : <h1>{t("ports.title")}</h1>}
         <label><Search size={16}/><input ref={search} type="search" placeholder={placeholder} aria-label={placeholder} value={query.text}
-          onChange={e => setQuery({ ...query, text: e.target.value, filtered: {} })}/>{!query.text && <kbd>/</kbd>}</label>
+          onChange={e => setQuery({ ...query, text: e.target.value })}/>{!query.text && <kbd>/</kbd>}</label>
         <button className="tone" title={t("ports.refreshOverview")} aria-label={t("ports.refreshOverview")} onClick={() => void refresh()}><RefreshCw size={16}/></button>
         <button className="create" ref={create} disabled={!hosts.length} onClick={() => setEditor({ owner: host })}><Plus size={17}/>{t("ports.new")}</button>
       </header>
       <div className="bay-filter" role="group" aria-label={t("ports.status")}>
         {filters.map(key => <button key={key} data-state={key} aria-pressed={query.status === key}
-          onClick={() => setQuery({ ...query, status: key, filtered: {} })}>
+          onClick={() => setQuery({ ...query, status: key })}>
           {key !== "all" && <i aria-hidden/>}{key === "all" ? t("ports.all") : t(statusKey(key))}<b>{counts[key]}</b>
         </button>)}
         {host && <button className="scan" disabled={!sshAvailable || !!discovery.busy} onClick={discovery.scan}>
@@ -186,16 +154,12 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
       {feedback && <div role="status" className="pf-feedback">{feedback}</div>}
       {loading ? <div className="no-wires">{t("ports.loading")}</div> : !groups.length ? (
         !available.length && !forwarding.error && <div className="no-wires">{filtering ? <>{t("ports.noMatches")} <button
-          onClick={() => setQuery({ ...query, text: "", status: "all", filtered: {} })}>{t("ports.clear")}</button></> :
+          onClick={() => setQuery(initialQuery)}>{t("ports.clear")}</button></> :
           t(host ? "ports.hostEmptyTitle" : "ports.globalEmptyTitle")}</div>
-      ) : host ? <div className="bay-map">
-        <div className="bay-head"><span><Laptop size={16}/>{t("ports.localPortLabel")}</span><span><Server size={15}/>{t("ports.sshHost")}</span>
-          <span>{t("ports.remotePort")}</span><span>{t("ports.status")}</span></div>
-        <section className="bundle" aria-label={host.name}>
-          <div className="hub"><strong><HostIcon host={host}/><span className="pf-truncate" title={host.name}>{host.name}</span></strong><code title={host.host}>{host.host}</code></div>
-          {renderRows(groups[0])}
-        </section>
-      </div> : <HostGroups {...{ groups, filtering, query, setQuery, show, renderRows }}/>}
+      ) : host ? <HostMap group={groups[0]}>{renderRows(groups[0])}</HostMap> : (
+        <div className="overview">{groups.map(group =>
+          <HostMap key={group.id} group={group} show={show}>{renderRows(group)}</HostMap>)}</div>
+      )}
       {host && available.length > 0 && <section className="bay-discovery">
         <h2>{t("ports.discoveredOn").replace("{host}", host.name)}</h2>
         <div>{available.map(service => <button key={service.id} title={t("ports.forwardPort")} onClick={() => setEditor({ service, owner: host })}>

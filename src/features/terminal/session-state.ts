@@ -40,6 +40,8 @@ export interface SftpDirectoryEntry {
 }
 
 export interface SftpBrowserState {
+  /** One-shot lookup for a new attached view without a matching OSC 7 report. */
+  initialTerminal?: { sessionId: string; channelGeneration: number }
   path: string
   entries: SftpDirectoryEntry[]
   loading: boolean
@@ -143,7 +145,9 @@ export function attachFiles(state: TerminalWorkspaceState, ownerId: string, id: 
   if (owner.files) return activateSession(state, owner.id)
   const files: SftpWorkspaceSession = {
     id, hostId: owner.hostId, label: owner.label, kind: "sftp", state: "idle",
-    browser: { path, entries: [], loading: true }
+    browser: { path, entries: [], loading: true,
+      ...(path === "." && owner.state === "connected" && owner.channelGeneration > 0
+        ? { initialTerminal: { sessionId: owner.id, channelGeneration: owner.channelGeneration } } : {}) }
   }
   return { ...state, activeSessionId: owner.id, sessions: state.sessions.map(session =>
     session === owner ? { ...owner, files } : session) }

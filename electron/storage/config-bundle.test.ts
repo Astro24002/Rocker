@@ -241,6 +241,17 @@ describe("configuration bundles", () => {
     })
   })
 
+  it("keeps machine-local activation history out of exports and import conflicts", async () => {
+    const profile = { ...forwardingProfile(), lastForwardedAt: "2026-12-20T12:00:00.000Z" }
+    const template = exportTemplate({ ...snapshot(), profiles: [profile] })
+    expect(template.profiles).toEqual([forwardingProfile()])
+    const target = createTarget()
+    target.hosts[0] = template.hosts[0]
+    target.forwardingProfiles = [profile]
+    const service = new ConfigBundleService(target)
+    await expect(service.preview(Buffer.from(JSON.stringify(template)))).resolves.toMatchObject({ forwardings: { matching: 1, conflicts: 0 } })
+  })
+
   it("previews forwarding conflicts and imports profiles without starting runtimes", async () => {
     const target = createTarget()
     target.forwardingProfiles = [{ ...forwardingProfile(), remotePort: 9090 }]

@@ -415,12 +415,25 @@ describe("desktop workspace shell", () => {
     render(<App />)
     await screen.findByRole("button", { name: "G11, SSH, root" })
     fireEvent.click(screen.getByRole("button", { name: "SFTP" }))
-    const source = (side: string) => screen.getByRole("combobox", { name: `${side} pane source` })
-    const choose = (side: string, value: string) => fireEvent.change(source(side), { target: { value } })
-    choose("Left", `host:${host.id}`)
+    const source = (side: string) => screen.getByRole("button", { name: new RegExp(`^${side} pane source:`) })
+    const choose = (side: string, name: string) => {
+      fireEvent.click(source(side))
+      fireEvent.click(screen.getByRole("option", { name: new RegExp(`^${name}`) }))
+    }
+    fireEvent.click(source("Left"))
+    const search = screen.getByRole("combobox", { name: "Filter hosts" })
+    fireEvent.change(search, { target: { value: "no-such-host" } })
+    expect(screen.getByText("No matching hosts")).toBeVisible()
+    fireEvent.keyDown(search, { key: "Escape" })
+    expect(source("Left")).toHaveFocus()
+    expect(bridge.sftp.open).not.toHaveBeenCalled()
+    fireEvent.click(source("Left"))
+    const filter = screen.getByRole("combobox", { name: "Filter hosts" })
+    fireEvent.change(filter, { target: { value: host.name } })
+    fireEvent.keyDown(filter, { key: "Enter" })
     await waitFor(() => expect(bridge.sftp.open).toHaveBeenCalledWith(expect.any(String), host.id))
     const first = bridge.sftp.open.mock.calls[0][0]
-    choose("Right", `host:${other.id}`)
+    choose("Right", other.name)
     await waitFor(() => expect(bridge.sftp.open).toHaveBeenCalledWith(expect.any(String), other.id))
     const second = bridge.sftp.open.mock.calls[1][0]
     expect(first).not.toBe(second)
@@ -435,17 +448,17 @@ describe("desktop workspace shell", () => {
     expect(bridge.sessions.duplicateInNewWindow).toHaveBeenCalledWith(expect.objectContaining({ hostId: host.id, kind: "sftp" }))
     fireEvent.click(screen.getByRole("button", { name: "Hosts" }))
     fireEvent.click(screen.getByRole("button", { name: "SFTP" }))
-    expect(source("Left")).toHaveValue(`host:${host.id}`)
-    expect(source("Right")).toHaveValue(`host:${other.id}`)
-    choose("Left", `host:${other.id}`)
-    expect(source("Right")).toHaveValue(`host:${host.id}`)
+    expect(source("Left")).toHaveTextContent(host.name)
+    expect(source("Right")).toHaveTextContent(other.name)
+    choose("Left", other.name)
+    expect(source("Right")).toHaveTextContent(host.name)
     expect(bridge.sftp.open).toHaveBeenCalledTimes(2)
     const right = source("Right").closest(".sftp-file-pane") as HTMLElement
     fireEvent.click(within(right).getByRole("button", { name: "Close SFTP" }))
     await waitFor(() => expect(bridge.sftp.close).toHaveBeenCalledExactlyOnceWith(first))
-    expect(source("Right")).toHaveValue("hosts")
-    expect(source("Left")).toHaveValue(`host:${other.id}`)
-    choose("Right", "local")
+    expect(source("Right")).toHaveTextContent("Hosts")
+    expect(source("Left")).toHaveTextContent(other.name)
+    choose("Right", "Local")
     expect(screen.getByRole("heading", { name: "Local" })).toBeVisible()
     expect(bridge.sftp.close).not.toHaveBeenCalledWith(second)
     expect(bridge.sessions.open).not.toHaveBeenCalled()
@@ -465,7 +478,7 @@ describe("desktop workspace shell", () => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
     render(<App />)
 
-    await waitFor(() => expect(workspace().sessions).toHaveLength(1))
+    await waitFor(() => expect(workspace().sessions[0]?.state).toBe("connected"))
     fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
     fireEvent.click(screen.getByRole("menuitem", { name: "Open SFTP" }))
 
@@ -476,11 +489,53 @@ describe("desktop workspace shell", () => {
     expect(screen.queryByRole("button", { name: "SFTP G11" })).toBeNull()
     expect(document.querySelector(".sftp-route-breadcrumb")).toBeNull()
     expect(workspace().activeSessionId).toBe(ssh.getAttribute("data-session-id"))
-    await waitFor(() => expect(bridge.sftp.open).toHaveBeenCalledWith(expect.any(String), host.id))
+    await waitFor(() => expect(bridge.sftp.open).toHaveBeenCalledWith(expect.any(String), host.id, {
+      sessionId: workspace().activeSessionId, channelGeneration: 1
+    }))
     expect(bridge.sftp.open.mock.calls[0][0]).not.toBe(workspace().activeSessionId)
     expect(screen.getByRole("heading", { name: "Local" })).toBeInTheDocument()
     expect(document.querySelectorAll(".sftp-file-pane")).toHaveLength(2)
     expect(screen.getByRole("main")).toHaveAttribute("data-active-view", "sftp")
+  })
+
+  it("uses the clicked PTY for Open SFTP without OSC 7 and remembers its directory on Show SFTP", async () => {
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
+    bridge.sftp.open.mockImplementationOnce(async (workspaceId, hostId) => ({
+      workspaceId, hostId, state: "ready" as const, path: "/", initialDirectory: "/opt/current"
+    }))
+    render(<App />)
+    await waitFor(() => expect(workspace().sessions[0]?.state).toBe("connected"))
+    const ssh = screen.getByRole("button", { name: "SSH G11" })
+    fireEvent.contextMenu(ssh)
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open SFTP" }))
+    await waitFor(() => expect(bridge.sftp.list).toHaveBeenCalledWith(expect.any(String), "/opt/current"))
+    expect(bridge.sftp.open).toHaveBeenCalledWith(expect.any(String), host.id, {
+      sessionId: workspace().sessions[0].id, channelGeneration: 1
+    })
+    fireEvent.click(ssh)
+    fireEvent.click(screen.getByRole("button", { name: "Show SFTP" }))
+    expect(bridge.sftp.open).toHaveBeenCalledTimes(1)
+    expect(bridge.sftp.list).toHaveBeenCalledTimes(1)
+  })
+
+  it("explains an unavailable PTY path and does not redirect failed directory reads to home", async () => {
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
+    bridge.sftp.open.mockImplementationOnce(async (workspaceId, hostId) => ({
+      workspaceId, hostId, state: "ready" as const, path: "/", initialDirectory: "/private"
+    }))
+    bridge.sftp.list.mockRejectedValueOnce(new Error("Permission denied"))
+    render(<App />)
+    await waitFor(() => expect(workspace().sessions[0]?.state).toBe("connected"))
+    fireEvent.click(screen.getByRole("button", { name: "Open SFTP" }))
+    const home = await screen.findByRole("button", { name: "Open login home directory" })
+    expect(bridge.sftp.list).toHaveBeenCalledExactlyOnceWith(expect.any(String), "/private")
+    fireEvent.click(home)
+    await waitFor(() => expect(bridge.sftp.list).toHaveBeenLastCalledWith(expect.any(String), "."))
+    expect(bridge.sftp.open.mock.calls.at(-1)).toHaveLength(2)
+    fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Close SFTP" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Open SFTP" }))
+    expect(await screen.findByText("Terminal path unavailable. Opened login home.")).toBeVisible()
   })
 
   it("switches views without reopening SFTP and samples the PTY directory again only after explicit close", async () => {
@@ -492,6 +547,7 @@ describe("desktop workspace shell", () => {
     const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }))
     click("Open SFTP")
     await waitFor(() => expect(bridge.sftp.list).toHaveBeenCalledWith(expect.any(String), "/opt/rocker"))
+    expect(bridge.sftp.open.mock.calls[0]).toHaveLength(2)
     const id = bridge.sftp.list.mock.calls[0][0]
     fireEvent.click(ssh)
     expect(screen.getByRole("main")).not.toHaveAttribute("data-active-view", "sftp")

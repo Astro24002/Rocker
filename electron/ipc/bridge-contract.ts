@@ -187,7 +187,7 @@ export interface RockerBridge {
   }
   sftp: {
     listLocal(path?: string): Promise<SftpDirectory>
-    open(workspaceId: string, hostId: string): Promise<SftpWorkspaceInfo>
+    open(workspaceId: string, hostId: string, terminal?: { sessionId: string; channelGeneration: number }): Promise<SftpWorkspaceInfo & { initialDirectory?: string }>
     close(workspaceId: string): Promise<void>
     list(workspaceId: string, path: string): Promise<SftpDirectory>
     mkdir(workspaceId: string, path: string): Promise<void>

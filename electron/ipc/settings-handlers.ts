@@ -84,6 +84,7 @@ function normalizeSettingsUpdate(value: unknown): Partial<AppSettings> {
   if (value.locale === "en" || value.locale === "zh-CN") update.locale = value.locale
   if (value.globalThemeId === "forest" || value.globalThemeId === "paper" || value.globalThemeId === "dracula") update.globalThemeId = value.globalThemeId
   if (typeof value.sidebarWidth === "number") update.sidebarWidth = value.sidebarWidth
+  if (value.sidebarFontSize === 12 || value.sidebarFontSize === 14) update.sidebarFontSize = value.sidebarFontSize
   if (typeof value.terminalFont === "string") update.terminalFont = value.terminalFont
   if (typeof value.terminalFontSize === "number") update.terminalFontSize = value.terminalFontSize
   if (isScrollback(value.scrollback)) update.scrollback = value.scrollback

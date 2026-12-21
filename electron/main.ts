@@ -193,6 +193,13 @@ async function startApplication(): Promise<void> {
   const forwarding = new ForwardingManager(connections, {
     onEvent: (event) => recordForwardingDiagnostic(diagnostics, event)
   })
+  forwarding.onEvent(({ kind, forwardingId, profileId, hostId }) => {
+    if ((kind !== "started" && kind !== "resumed") || !profileId || !hostId || !forwardingId) return
+    if (forwarding.get(forwardingId)?.status !== "forwarding") return
+    const at = new Date().toISOString()
+    void mutations.run(() => forwardingProfiles.recordForwarded(profileId, hostId, at))
+      .catch(error => recordUnexpectedStorageFailure(diagnostics, "forwarding", "record-forwarded", error))
+  })
   const sftp = new SftpManager(connections, (lease, hostId, open) => history.recordWorkspace("sftp", lease.id, lease.connectionId, hostId, open))
   const configuration = new ConfigBundleService({
     listHosts: () => hosts.list(),

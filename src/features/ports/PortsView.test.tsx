@@ -48,9 +48,10 @@ const search = (value: string) => fireEvent.change(screen.getByRole("searchbox")
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe("PF feature", () => {
-  it("sorts within hosts by numeric remote port and intersects filters without mutating the source", () => {
+  it("caps each legacy host independently, preferring live profiles without mutating the source", () => {
     const { groups, counts } = forwardingList(rows, hosts, initialQuery)
-    expect(groups.map(g => g.collapsed)).toEqual([false, false, true])
+    expect(groups.map(g => g.total)).toEqual([4, 2, 2])
+    expect(groups[0].rules.map(r => r.profile.remotePort)).toEqual([3000, 6379, 5432])
     expect(counts).toEqual({ all: 8, forwarding: 5, stopped: 2, error: 1 })
     expect(groups[1].rules.map(r => r.profile.remotePort)).toEqual([3000, 9090])
     expect(rows[0].profile.name).toBe("Admin console")
@@ -61,18 +62,36 @@ describe("PF feature", () => {
     expect(forwardingList(rows, hosts, initialQuery, hosts[0], [{ ...minio, remotePort: 3000 }]).available).toHaveLength(0)
   })
 
-  it("preserves the filtered overview, sort, folds, scroll and global running count across host switches", async () => {
+  it("ranks successful activations, not edits, and searches beyond the three displayed rules", () => {
+    const data = rows.slice(0, 4).map(({ profile, runtime }, i) => ({ runtime, profile: {
+      ...profile, lastForwardedAt: `2026-12-0${[1, 3, 4, 2][i]}T00:00:00.000Z`,
+      updatedAt: `2026-12-0${9-i}T00:00:00.000Z`
+    } }))
+    const list = (text = "", host?: HostProfile) => forwardingList(data, hosts, { ...initialQuery, text }, host).groups[0]
+    expect(list().rules.map(row => row.profile.remotePort)).toEqual([5432, 3000, 6379])
+    expect(list("8080").rules.map(row => row.profile.name)).toEqual(["Admin console"])
+    expect(list("8080").total).toBe(4)
+    expect(list("", hosts[0]).rules.map(row => row.profile.remotePort)).toEqual([3000, 5432, 6379, 8080])
+  })
+
+  it("preserves filtered cards, scroll and global running count across host switches", async () => {
     const { mount, ports } = fixture()
     mount()
     await screen.findByText("Development API")
     expect(screen.getByTestId("count")).toHaveTextContent("5")
-    fireEvent.click(button("Collapse G11"))
-    expect(screen.getByText("1 Error")).toBeVisible()
+    const card = within(screen.getByRole("region", { name: "G11" }))
+    expect(card.getAllByRole("switch")).toHaveLength(3)
+    expect(screen.queryByText("Admin console")).toBeNull()
+    expect(screen.queryByText("Scan remote services")).toBeNull()
+    expect(ports.openWorkspace).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole("button", { name: /^Error/ }))
+    expect(card.getByText("Admin console")).toBeVisible()
     search("3000")
-    fireEvent.click(button("Local port"))
-    fireEvent.click(button("Collapse G12"))
+    fireEvent.click(screen.getByRole("button", { name: /^Forwarding/ }))
     document.querySelector(".patchbay")!.scrollTop = 72
-    fireEvent.click(button("Details G11"))
+    fireEvent.click(screen.getByRole("button", { name: /G11.*View all 4/ }))
+    expect(screen.getAllByRole("switch")).toHaveLength(4)
+    expect(await screen.findByRole("button", { name: "Scan remote services" })).toBeEnabled()
     expect(screen.getByRole("searchbox")).toHaveValue("")
     expect(ports.scan).not.toHaveBeenCalled()
     search("Grafana")
@@ -89,11 +108,11 @@ describe("PF feature", () => {
     expect(screen.getByText("No forwarding rules for this Host")).toBeVisible()
     fireEvent.click(button("Forwarding overview"))
     expect(screen.getByRole("searchbox")).toHaveValue("3000")
-    expect(button("Local port")).toHaveAttribute("aria-description", "Ascending")
-    expect(button("Expand G12")).toBeVisible()
+    expect(screen.getByRole("button", { name: /^Forwarding/ })).toHaveAttribute("aria-pressed", "true")
+    expect(screen.getByText("Grafana")).toBeVisible()
     expect(document.querySelector(".patchbay")!.scrollTop).toBe(72)
     search("")
-    expect(button("Expand G11")).toBeVisible()
+    expect(screen.getAllByRole("switch")).toHaveLength(5)
     expect(screen.getByTestId("count")).toHaveTextContent("5")
     expect(ports.stop).not.toHaveBeenCalled()
   })

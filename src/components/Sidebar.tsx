@@ -143,7 +143,7 @@ export function Sidebar({ width, activeNav, sftpTheme, sessions: entries = [], f
           <span>Rocker</span>
         </>}
         <IconButton className="brand-settings" label={t("nav.settings")} onClick={() => onNavigate("settings")}>
-          <Settings size={20} aria-hidden="true" />
+          <Settings size={16} aria-hidden="true" />
         </IconButton>
       </div>
 

@@ -108,6 +108,7 @@ export interface ForwardingProfile {
   remotePort: number
   /** Retained for old documents; loading this value never starts a listener. */
   autoStart: boolean
+  lastForwardedAt?: string
   createdAt: string
   updatedAt: string
 }
@@ -120,6 +121,7 @@ export interface StoredForwardingDocument {
 export interface AppSettings {
   locale: "en" | "zh-CN"
   sidebarWidth: number
+  sidebarFontSize?: 12 | 14
   globalThemeId?: ThemeId
   hostThemeOverrides?: Record<string, ThemeId | undefined>
   hostSort?: HostSort
