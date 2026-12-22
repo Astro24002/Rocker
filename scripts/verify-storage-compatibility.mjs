@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url"
 import { build } from "vite"
 
 // Source/JSON compatibility only. This never launches historical installers.
-const references = ["v0.7.2", "v0.8.0", "v0.8.1-rc.4", "v0.8.1-rc.5", "v0.8.1-rc.6", "v0.8.1-rc.7", "v0.8.1-rc.8", "v0.8.1-rc.9", "v0.8.1-rc.10"]
+const references = ["v0.7.2", "v0.8.0", ...Array.from({ length: 9 }, (_, index) => `v0.8.1-rc.${index + 4}`)]
 const repository = resolve(".")
 const directory = await mkdtemp(join(tmpdir(), "rocker-storage-compatibility-"))
 const results = []
@@ -47,9 +47,10 @@ try {
       sessions: []
     }
     assert.deepEqual(after, withSidebar(expected, 12), `${reference}: upgrade clears runtime sessions and preserves configuration`)
-    assert.deepEqual(await previous.snapshot(data), expected, `${reference}: old readers must read current writes`)
+    const supportsSidebar = Object.hasOwn(before.settings, "sidebarFontSize")
+    assert.deepEqual(await previous.snapshot(data), supportsSidebar ? withSidebar(expected, 12) : expected, `${reference}: old readers must read current writes`)
     await previous.rewrite(data, false)
-    assert.deepEqual(await current.snapshot(data), withSidebar(expected, 14), `${reference}: old writes remain readable after rollback`)
+    assert.deepEqual(await current.snapshot(data), withSidebar(expected, supportsSidebar ? 12 : 14), `${reference}: old writes remain readable after rollback`)
     assert.deepEqual(await previous.snapshot(backup), before, `${reference}: independent backup remains unchanged`)
     await current.verifyImportRecovery(data, false)
     await current.verifyImportRecovery(data, true)

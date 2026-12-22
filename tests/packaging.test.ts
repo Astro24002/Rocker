@@ -166,6 +166,8 @@ describe("desktop packaging metadata", () => {
     expect(workflowConfig.jobs?.soak?.if).toBeDefined()
     expect(soakJob).toContain("timeout-minutes: 45")
     expect(soakJob).toContain("npm run test:soak -- --release-gate | tee soak.log")
+    expect(soakJob).toContain("timeout-minutes: 36")
+    expect(soakJob).toContain("grep -q '^ROCKER_SOAK_SUMMARY=' soak.log")
     expect(soakJob).toContain("set -o pipefail")
     expect(soakJob).toContain("git rev-parse HEAD > soak-source.txt")
     expect(soakJob).toContain("name: ssh-soak-${{ github.sha }}")

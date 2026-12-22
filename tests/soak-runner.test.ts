@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest"
 import { parseSoakArgs } from "../scripts/run-soak.mjs"
+import { computeRssMedians } from "../electron/ssh/terminal-soak"
+
+it("uses only minutes 5–10 and the final five minutes, never substituting missing windows", () => {
+  const samples = [
+    { elapsedMs: 299_999, rss: 10 }, { elapsedMs: 300_000, rss: 100 },
+    { elapsedMs: 599_999, rss: 120 }, { elapsedMs: 600_000, rss: 999 },
+    { elapsedMs: 1_500_000, rss: 130 }
+  ]
+  expect(computeRssMedians(samples, 1_800_000)).toEqual({ baseline: 110, final: 130 })
+  expect(computeRssMedians(samples.slice(3), 1_800_000)).toEqual({ baseline: null, final: 130 })
+  expect(computeRssMedians(samples.slice(0, 3), 1_800_000)).toEqual({ baseline: 110, final: null })
+})
 
 describe("terminal soak runner arguments", () => {
   it("defaults to the planned thirty-minute duration", () => {

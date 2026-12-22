@@ -72,10 +72,12 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Run SSH gate (3 minutes for RC pushes, otherwise 30 minutes)
+        timeout-minutes: 36
         shell: bash
         run: |
           set -o pipefail
           npm run test:soak -- --release-gate | tee soak.log
+          grep -q '^ROCKER_SOAK_SUMMARY=' soak.log
       - name: Record tested source
         if: always()
         shell: bash
