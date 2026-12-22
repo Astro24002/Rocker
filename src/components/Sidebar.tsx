@@ -1,25 +1,30 @@
-import { ChevronRight, Clock3, Columns2, Copy, ExternalLink, FileCode2, FolderClosed, Network, Pencil, RotateCw, Server, Settings, ShieldCheck, X } from "lucide-react"
-import { forwardRef, useCallback, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactElement } from "react"
+import { Copy, ExternalLink, FolderClosed, FolderMinus, History, Network, Pencil, Server, Settings, X } from "lucide-react"
+import { sessionViewAction } from "./session-view-action"
+import { forwardRef, useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactElement } from "react"
+import { createPortal } from "react-dom"
 import { useI18n } from "../i18n"
 import { isCommandEnabled, type CommandContext, type CommandId } from "../features/commands/command-registry"
 import { NavItem } from "./NavItem"
+import { IconButton } from "./IconButton"
 import { isCompactSidebar, normalizeSidebarWidth } from "../shared/sidebar-width"
 import rockerMark from "../../build/icon.svg"
-import type { WorkspaceSession } from "../features/terminal/session-state"
+import { filesFor, isSftpSession, isSshSession, sessionKind, type SessionKind, type TransferBadge, type WorkspaceSession } from "../features/terminal/session-state"
+import { sessionRoute, type NavKey, type WorkspaceNavKey } from "../app/navigation/workspace-navigation"
 
-export type NavKey = "hosts" | "trust" | "sftp" | "ports" | "snippets" | "history" | "settings"
-export type WorkspaceNavKey = NavKey | "terminal"
 export type SessionCommandId = Extract<CommandId, `session.${string}`>
 export type ContextMenuOwner = "sidebar" | "terminal"
 
 interface SidebarProps {
   width: number
   activeNav: WorkspaceNavKey
+  sftpTheme?: string
   sessions?: WorkspaceSession[]
   activeSessionId?: string
+  forwardingCount?: number
+  themeForHost?(hostId: string): string
   commandPaletteOpen?: boolean
   contextMenuOwner?: ContextMenuOwner
-  onNavigate(nav: WorkspaceNavKey): void
+  onNavigate(nav: NavKey | "settings"): void
   onSessionActivate?(id: string): void
   onSessionCommand?(commandId: SessionCommandId, session: WorkspaceSession): void
   onContextMenuOwnerChange?(owner: ContextMenuOwner | undefined): void
@@ -29,31 +34,54 @@ interface SidebarProps {
 
 const navItems: Array<{ key: NavKey; icon: typeof Server }> = [
   { key: "hosts", icon: Server },
-  { key: "trust", icon: ShieldCheck },
   { key: "sftp", icon: FolderClosed },
-  { key: "snippets", icon: FileCode2 },
-  { key: "ports", icon: Network },
-  { key: "history", icon: Clock3 }
+  { key: "port-forwarding", icon: Network },
+  { key: "history", icon: History }
 ]
 
 export const clampSidebarWidth = normalizeSidebarWidth
 
-export function Sidebar({ width, activeNav, sessions = [], activeSessionId, commandPaletteOpen = false, contextMenuOwner, onNavigate, onSessionActivate, onSessionCommand, onContextMenuOwnerChange, onRestoreFocus, commandContext }: SidebarProps) {
+export function Sidebar({ width, activeNav, sftpTheme, sessions: entries = [], forwardingCount, activeSessionId, themeForHost, commandPaletteOpen = false, contextMenuOwner, onNavigate, onSessionActivate, onSessionCommand, onContextMenuOwnerChange, onRestoreFocus, commandContext }: SidebarProps) {
+  const sessions = entries.filter(entry => isSshSession(entry) || (isSftpSession(entry) && entry.detached))
+  const transferCount = entries.reduce((count, entry) =>
+    isSftpSession(entry) && !entry.detached ? count + (entry.activeTransferCount ?? 0) : count, 0)
   const { t } = useI18n()
   const [menuSessionId, setMenuSessionId] = useState<string>()
-  const [duplicateMenuSessionId, setDuplicateMenuSessionId] = useState<string>()
+  const [menuPosition, setMenuPosition] = useState<{ left: number; top: number }>()
+  const sidebarRef = useRef<HTMLElement>(null)
+  const sessionListRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const menuTriggerRef = useRef<HTMLButtonElement>(null)
-  const duplicateTriggerRef = useRef<HTMLButtonElement>(null)
   const pendingRestoreSessionId = useRef<string | undefined>(undefined)
-  const previousActiveNav = useRef<WorkspaceNavKey>(activeNav)
+  const previousActiveNav = useRef<SidebarProps["activeNav"]>(activeNav)
+
+  const positionSessionMenu = useCallback((): void => {
+    const trigger = menuTriggerRef.current
+    const menu = menuRef.current
+    if (!trigger || !menu) return
+    const anchor = trigger.getBoundingClientRect()
+    const left = Math.max(8, Math.min(anchor.right + 8, window.innerWidth - menu.offsetWidth - 8))
+    const top = Math.max(8, Math.min(anchor.top + 4, window.innerHeight - menu.offsetHeight - 8))
+    setMenuPosition((current) => current?.left === left && current.top === top ? current : { left, top })
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!menuSessionId) return
+    positionSessionMenu()
+    const list = sessionListRef.current
+    list?.addEventListener("scroll", positionSessionMenu)
+    window.addEventListener("resize", positionSessionMenu)
+    return () => {
+      list?.removeEventListener("scroll", positionSessionMenu)
+      window.removeEventListener("resize", positionSessionMenu)
+    }
+  }, [menuSessionId, positionSessionMenu, width])
 
   const closeSessionMenu = useCallback((restoreFocus = true): void => {
     if (!menuSessionId) return
     if (restoreFocus) pendingRestoreSessionId.current = menuSessionId
     else pendingRestoreSessionId.current = undefined
     setMenuSessionId(undefined)
-    setDuplicateMenuSessionId(undefined)
     if (contextMenuOwner !== "terminal") onContextMenuOwnerChange?.(undefined)
   }, [contextMenuOwner, menuSessionId, onContextMenuOwnerChange])
 
@@ -62,7 +90,6 @@ export function Sidebar({ width, activeNav, sessions = [], activeSessionId, comm
     if (contextMenuOwner === "terminal") {
       pendingRestoreSessionId.current = undefined
       setMenuSessionId(undefined)
-      setDuplicateMenuSessionId(undefined)
       return
     }
     menuRef.current?.focus()
@@ -75,7 +102,6 @@ export function Sidebar({ width, activeNav, sessions = [], activeSessionId, comm
     if (!commandPaletteOpen) return
     pendingRestoreSessionId.current = undefined
     setMenuSessionId(undefined)
-    setDuplicateMenuSessionId(undefined)
     if (contextMenuOwner === "sidebar") onContextMenuOwnerChange?.(undefined)
   }, [commandPaletteOpen, contextMenuOwner, onContextMenuOwnerChange])
 
@@ -97,24 +123,28 @@ export function Sidebar({ width, activeNav, sessions = [], activeSessionId, comm
     onRestoreFocus?.(sessionId)
   }, [menuSessionId, onRestoreFocus])
 
-  const openDuplicateMenu = useCallback((sessionId: string, session: WorkspaceSession, commandContext: CommandContext | undefined): void => {
-    if (!isSessionCommandEnabled("session.duplicate", session, commandContext)) return
-    setDuplicateMenuSessionId(sessionId)
-  }, [])
-
   const openSessionMenu = useCallback((sessionId: string, trigger: HTMLButtonElement): void => {
     if (commandPaletteOpen) return
     pendingRestoreSessionId.current = undefined
     menuTriggerRef.current = trigger
+    if (menuSessionId !== sessionId) setMenuPosition(undefined)
     onContextMenuOwnerChange?.("sidebar")
     setMenuSessionId(sessionId)
-  }, [commandPaletteOpen, onContextMenuOwnerChange])
+  }, [commandPaletteOpen, menuSessionId, onContextMenuOwnerChange])
+
+  const menuSession = sessions.find(session => session.id === menuSessionId)
+  const viewAction = sessionViewAction(menuSession, activeNav === "session-sftp" && menuSessionId === activeSessionId)
 
   return (
-    <aside className="sidebar" data-compact={isCompactSidebar(width)} style={{ width: normalizeSidebarWidth(width) }}>
+    <aside className="sidebar" data-compact={isCompactSidebar(width)} ref={sidebarRef} style={{ width: normalizeSidebarWidth(width) }}>
       <div className="sidebar-brand">
-        <img alt="" aria-hidden="true" src={rockerMark} />
-        <span>Rocker</span>
+        {!isCompactSidebar(width) && <>
+          <img alt="" aria-hidden="true" src={rockerMark} />
+          <span>Rocker</span>
+        </>}
+        <IconButton className="brand-settings" label={t("nav.settings")} onClick={() => onNavigate("settings")}>
+          <Settings size={16} aria-hidden="true" />
+        </IconButton>
       </div>
 
       <nav className="primary-nav" aria-label={t("sidebar.primaryNavigation")}>
@@ -122,88 +152,65 @@ export function Sidebar({ width, activeNav, sessions = [], activeSessionId, comm
           <NavItem
             key={key}
             icon={icon}
-            label={t(`nav.${key === "ports" ? "portForwarding" : key}`)}
-            active={activeNav === key}
+            label={t(`nav.${key === "port-forwarding" ? "portForwarding" : key}`)}
+            theme={key === "sftp" ? sftpTheme : undefined}
+            active={activeNav === key || (key === "sftp" && activeNav === "host-sftp") || (key === "port-forwarding" && activeNav === "host-port-forwarding")}
+            count={key === "sftp" ? transferCount : key === "port-forwarding" ? forwardingCount : undefined}
+            description={key === "sftp" && transferCount ? `${t("session.sftp.transfers")}: ${transferCount}`
+              : key === "port-forwarding" && forwardingCount ? `${forwardingCount} ${t("ports.status.forwarding")}` : undefined}
             onClick={() => onNavigate(key)}
           />
         ))}
-        <NavItem
-          icon={Settings}
-          label={t("nav.settings")}
-          active={activeNav === "settings"}
-          onClick={() => onNavigate("settings")}
-        />
       </nav>
 
-      <section className="session-section">
-        <div className="sidebar-section-heading">
-          <span>{t("sidebar.sessions")}</span>
-        </div>
-        {sessions.length === 0 ? <p className="sidebar-empty">{t("sidebar.noSessions")}</p> : (
-          <div className="sidebar-session-list">
+      <section className="session-section" aria-label={t("sidebar.workspaceSessions")}>
+        {sessions.length === 0 ? null : (
+          <div className="sidebar-session-list" ref={sessionListRef}>
             {sessions.map((session) => (
               <div key={session.id} className="sidebar-session-row">
-                <button aria-expanded={menuSessionId === session.id} aria-haspopup="menu" data-active={session.id === activeSessionId} data-session-id={session.id} ref={(element) => { if (element && menuSessionId === session.id) menuTriggerRef.current = element }} type="button" onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); openSessionMenu(session.id, event.currentTarget) }} onKeyDown={(event) => {
+                <button aria-current={isSessionDestinationActive(session, activeNav) && session.id === activeSessionId ? "page" : undefined} aria-description={sessionActivityDescription(session, t)} aria-expanded={menuSessionId === session.id} aria-haspopup="menu" aria-label={`${kindBadge(sessionKind(session))} ${session.label}`} className="session-activate-button" data-active={session.id === activeSessionId} data-session-id={session.id} data-session-kind={sessionKind(session)} data-theme={isSessionDestinationActive(session, activeNav) && session.id === activeSessionId ? themeForHost?.(session.hostId) : undefined} ref={(element) => { if (element && menuSessionId === session.id) menuTriggerRef.current = element }} type="button" onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); openSessionMenu(session.id, event.currentTarget) }} onKeyDown={(event) => {
                   const opensMenu = event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)
                   if (!opensMenu) return
                   event.preventDefault()
                   event.stopPropagation()
                   openSessionMenu(session.id, event.currentTarget)
-                }} onClick={() => {
-                  onSessionActivate?.(session.id)
-                  onNavigate("terminal")
-                }}>
-                  <span className="session-state-dot" data-state={session.state} />
-                  <span>{session.label}</span>
+                }} onClick={() => onSessionActivate?.(session.id)}>
+                  <SessionKindIcon session={session} />
+                  <SessionName label={session.label} />
                 </button>
-                {menuSessionId === session.id && <div aria-label={t("sidebar.sessionActions").replace("{label}", session.label)} className="session-menu" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key !== "Escape") return; event.preventDefault(); closeSessionMenu() }} ref={menuRef} role="menu" tabIndex={-1}>
-                  <SessionMenuItem commandId="session.reconnect" disabled={!isSessionCommandEnabled("session.reconnect", session, commandContext)} onClick={() => dispatchSessionCommand("session.reconnect", session, commandContext, onSessionCommand, closeSessionMenu)}><RotateCw aria-hidden="true" size={14} /><span>{t("commands.reconnect")}</span></SessionMenuItem>
+                {!isCompactSidebar(width) && <button
+                  aria-label={`${t("sidebar.close")} ${session.label}`}
+                  className="session-close-button"
+                  disabled={!isSessionCommandEnabled("session.close", session, commandContext)}
+                  title={t("sidebar.close")}
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    dispatchSessionCommand("session.close", session, commandContext, onSessionCommand, closeSessionMenu)
+                  }}
+                >
+                  <X aria-hidden="true" size={14} strokeWidth={1.8} />
+                </button>}
+                {menuSessionId === session.id && createPortal(<div aria-label={t("sidebar.sessionActions").replace("{label}", session.label)} className="session-menu" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key !== "Escape") return; event.preventDefault(); closeSessionMenu() }} ref={menuRef} role="menu" style={{ left: menuPosition?.left, top: menuPosition?.top, visibility: menuPosition ? "visible" : "hidden" }} tabIndex={-1}>
+                  {sessionKind(session) === "ssh" ? <SessionMenuItem commandId="session.duplicate" disabled={!isSessionCommandEnabled("session.duplicate", session, commandContext)} onClick={() => dispatchSessionCommand("session.duplicate", session, commandContext, onSessionCommand, closeSessionMenu)}><Copy aria-hidden="true" size={14} /><span>{t("sidebar.duplicate")}</span></SessionMenuItem> : null}
+                  <SessionMenuItem commandId="session.duplicate-window" disabled={!isSessionCommandEnabled("session.duplicate-window", session, commandContext)} onClick={() => dispatchSessionCommand("session.duplicate-window", session, commandContext, onSessionCommand, closeSessionMenu)}><ExternalLink aria-hidden="true" size={14} /><span>{t("sidebar.duplicateWindow")}</span></SessionMenuItem>
                   <SessionMenuItem commandId="session.rename" disabled={!isSessionCommandEnabled("session.rename", session, commandContext)} onClick={() => dispatchSessionCommand("session.rename", session, commandContext, onSessionCommand, closeSessionMenu)}><Pencil aria-hidden="true" size={14} /><span>{t("sidebar.rename")}</span></SessionMenuItem>
-                  <div className="session-menu-submenu-item" onPointerEnter={() => openDuplicateMenu(session.id, session, commandContext)}>
-                    <SessionMenuItem
-                      aria-expanded={duplicateMenuSessionId === session.id}
-                      aria-haspopup="menu"
-                      commandId="session.duplicate"
-                      disabled={!isSessionCommandEnabled("session.duplicate", session, commandContext)}
-                      ref={duplicateMenuSessionId === session.id ? duplicateTriggerRef : undefined}
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        openDuplicateMenu(session.id, session, commandContext)
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key !== "ArrowRight" && event.key !== "Enter" && event.key !== " ") return
-                        event.preventDefault()
-                        openDuplicateMenu(session.id, session, commandContext)
-                      }}
-                    >
-                      <Copy aria-hidden="true" size={14} /><span>{t("sidebar.duplicate")}</span><ChevronRight aria-hidden="true" className="session-menu-chevron" size={14} />
-                    </SessionMenuItem>
-                    {duplicateMenuSessionId === session.id && <div aria-label={t("sidebar.duplicateActions")} className="session-submenu" onKeyDown={(event) => {
-                      if (event.key !== "Escape") return
-                      event.preventDefault()
-                      event.stopPropagation()
-                      setDuplicateMenuSessionId(undefined)
-                      duplicateTriggerRef.current?.focus()
-                    }} role="menu">
-                      <SessionMenuItem commandId="session.duplicate" disabled={!isSessionCommandEnabled("session.duplicate", session, commandContext)} onClick={(event) => {
-                        event.stopPropagation()
-                        dispatchSessionCommand("session.duplicate", session, commandContext, onSessionCommand, closeSessionMenu)
-                      }}><Copy aria-hidden="true" size={14} /><span>{t("sidebar.duplicateInWindow")}</span></SessionMenuItem>
-                      <SessionMenuItem commandId="session.duplicate-window" disabled={!isSessionCommandEnabled("session.duplicate-window", session, commandContext)} onClick={(event) => {
-                        event.stopPropagation()
-                        dispatchSessionCommand("session.duplicate-window", session, commandContext, onSessionCommand, closeSessionMenu)
-                      }}><ExternalLink aria-hidden="true" size={14} /><span>{t("sidebar.duplicateInNewWindow")}</span></SessionMenuItem>
-                    </div>}
-                  </div>
-                  <SessionMenuItem commandId="session.split-horizontal" disabled={!isSessionCommandEnabled("session.split-horizontal", session, commandContext)} onClick={() => dispatchSessionCommand("session.split-horizontal", session, commandContext, onSessionCommand, closeSessionMenu)}><Columns2 aria-hidden="true" size={14} /><span>{t("sidebar.splitHorizontal")}</span></SessionMenuItem>
+                  {viewAction && <SessionMenuItem commandId={viewAction.id} disabled={!isSessionCommandEnabled(viewAction.id, session, commandContext)}
+                    onClick={() => dispatchSessionCommand(viewAction.id, session, commandContext, onSessionCommand, closeSessionMenu)}>
+                    <viewAction.icon aria-hidden="true" size={14} /><span>{t(viewAction.label)}</span>
+                  </SessionMenuItem>}
+                  {isSshSession(session) && session.files && <SessionMenuItem commandId="session.close-sftp" disabled={!isSessionCommandEnabled("session.close-sftp", session, commandContext)}
+                    onClick={() => dispatchSessionCommand("session.close-sftp", session, commandContext, onSessionCommand, closeSessionMenu)}>
+                    <FolderMinus aria-hidden="true" size={14} /><span>{t("commands.closeSftp")}</span>
+                  </SessionMenuItem>}
+                  {sessionKind(session) === "ssh" ? <SessionMenuItem commandId="session.port-forwarding" disabled={!isSessionCommandEnabled("session.port-forwarding", session, commandContext)} onClick={() => dispatchSessionCommand("session.port-forwarding", session, commandContext, onSessionCommand, closeSessionMenu)}><Network aria-hidden="true" size={14} /><span>{t("commands.portForwarding")}</span></SessionMenuItem> : null}
                   <SessionMenuItem className="session-menu-danger" commandId="session.close" disabled={!isSessionCommandEnabled("session.close", session, commandContext)} onClick={() => dispatchSessionCommand("session.close", session, commandContext, onSessionCommand, closeSessionMenu)}><X aria-hidden="true" size={14} /><span>{t("sidebar.close")}</span></SessionMenuItem>
-                </div>}
+                </div>, sidebarRef.current?.parentElement ?? document.body)}
               </div>
             ))}
           </div>
         )}
       </section>
-
     </aside>
   )
 }
@@ -220,6 +227,59 @@ function dispatchSessionCommand(commandId: SessionCommandId, session: WorkspaceS
   if (!isSessionCommandEnabled(commandId, session, commandContext)) return
   onSessionCommand?.(commandId, session)
   closeSessionMenu()
+}
+
+function kindBadge(kind: SessionKind): string {
+  if (kind === "sftp") return "SFTP"
+  if (kind === "pf") return "PF"
+  return "SSH"
+}
+
+function isSessionDestinationActive(session: WorkspaceSession, activeNav: SidebarProps["activeNav"]): boolean {
+  return activeNav === sessionRoute(session) || (activeNav === "session-sftp" && isSshSession(session) && !!session.files)
+}
+
+function SessionName({ label }: { label: string }) {
+  const suffix = label.match(/ ?\(\d+\)$/)?.[0]
+  return <span className="session-name" title={label}><span>{suffix ? label.slice(0, -suffix.length) : label}</span>{suffix}</span>
+}
+
+function SessionKindIcon({ session }: { session: WorkspaceSession }): ReactElement {
+  const kind = sessionKind(session)
+  const label = kindBadge(kind)
+  const unread = isSshSession(session) && session.hasUnreadActivity
+  const badge = filesFor(session)?.transferBadge
+  const Icon = isSftpSession(session) ? FolderClosed : Server
+  return <span aria-hidden="true" className="session-type-icon" data-activity={unread || badge ? "true" : undefined} title={label}>
+    <Icon size={14} />
+    {badge && <TransferRing badge={badge} />}
+    {unread && <span className="session-activity-dot" />}
+  </span>
+}
+
+function TransferRing({ badge: { kind, percent } }: { badge: TransferBadge }) {
+  const paths = {
+    upload: "M6 8.5V3.5M4 5.5l2-2 2 2", download: "M6 3.5v5M4 6.5l2 2 2-2",
+    completed: "M3.5 6l1.7 1.8L8.6 4.3", failed: "M6 3.4v3M6 8.5v.1"
+  }
+  const progress = kind === "completed" || kind === "failed" ? 100 : percent ?? 65
+  return <svg className="session-transfer-ring" data-state={kind} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="6" cy="6" r="5" opacity=".25" />
+    <circle cx="6" cy="6" r="5" pathLength="100" strokeDasharray={`${progress} 100`} transform="rotate(-90 6 6)" />
+    <path d={paths[kind]} />
+  </svg>
+}
+
+function sessionActivityDescription(session: WorkspaceSession, t: ReturnType<typeof useI18n>["t"]): string | undefined {
+  const descriptions: string[] = []
+  if (isSshSession(session) && session.hasUnreadActivity) descriptions.push(t("sidebar.newActivity"))
+  const badge = filesFor(session)?.transferBadge
+  if (badge) {
+    const label = badge.kind === "completed" || badge.kind === "failed"
+      ? t(`session.sftp.transferStatus.${badge.kind}`) : t(`sidebar.${badge.kind}`)
+    descriptions.push(`SFTP: ${label}${badge.percent === undefined ? "" : ` ${badge.percent}%`}`)
+  }
+  return descriptions.join(", ") || undefined
 }
 
 function isSessionCommandEnabled(commandId: SessionCommandId, session: WorkspaceSession, commandContext: CommandContext | undefined): boolean {
@@ -254,7 +314,9 @@ function createSessionCommandContext(commandContext: CommandContext | undefined,
         duplicate: () => undefined,
         duplicateWindow: () => undefined,
         splitHorizontal: () => undefined,
-        close: () => undefined
+        close: () => undefined,
+        sftp: () => undefined,
+        portForwarding: () => undefined
       },
       navigation: { navigate: () => undefined }
     }

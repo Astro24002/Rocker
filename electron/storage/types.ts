@@ -6,11 +6,23 @@ export type HostCharset = "utf-8" | "gb18030" | "iso-8859-1"
 
 export type HostThemeColor = "rocker" | "amber" | "ocean" | "slate"
 
+export type ThemeId = "forest" | "dracula" | "paper"
+
+export type HostSort = "name-asc" | "name-desc" | "recent" | "favorites"
+
 export type HostEnvironment = "production" | "staging" | "development" | "personal"
 
 export type CredentialKind = "password" | "passphrase"
 
+export interface HostSshOptions {
+  version: 1
+  jumpHostIds?: string[]
+  agent?: "auto" | "openssh" | "pageant"
+  interactive?: "after-primary" | "only"
+}
+
 export interface HostProfile {
+  ssh?: HostSshOptions
   id: string
   name: string
   host: string
@@ -21,8 +33,6 @@ export interface HostProfile {
   identityFile?: string
   group?: string
   publicKeyEnabled?: boolean
-  snippetsEnabled?: boolean
-  snippetCollection?: string
   charset?: HostCharset
   themeColor?: HostThemeColor
   environment?: HostEnvironment
@@ -38,9 +48,14 @@ export interface StoredHostDocument {
 export interface ConnectionHistoryItem {
   id: string
   hostId: string
+  kind?: "connection" | "ssh" | "sftp" | "pf"
+  parentId?: string
   connectedAt: string
   durationMs: number
   outcome: "connected" | "failed" | "disconnected"
+  timingVersion?: 1
+  endedAt?: string
+  endReason?: "closed" | "remote-exit" | "connection-error" | "cancelled" | "interrupted"
 }
 
 export type StoredTerminalLayout =
@@ -57,8 +72,13 @@ export interface StoredWorkspaceSession {
   sessionId: string
   hostId: string
   label: string
-  cols: number
-  rows: number
+  /** Omitted by legacy records; it always means SSH. */
+  kind?: "ssh" | "sftp" | "pf"
+  cols?: number
+  rows?: number
+  path?: string
+  profileId?: string
+  applicationProtocol?: "http" | "https"
 }
 
 export interface StoredWorkspaceWindow {
@@ -75,9 +95,38 @@ export interface StoredWorkspaceDocument {
   windows: StoredWorkspaceWindow[]
 }
 
+export type ForwardingLocalAddress = "127.0.0.1" | "::1" | "0.0.0.0"
+
+export interface ForwardingProfile {
+  id: string
+  hostId: string
+  name: string
+  description?: string
+  localAddress: ForwardingLocalAddress
+  localPort: number
+  remoteAddress: string
+  remotePort: number
+  /** Retained for old documents; loading this value never starts a listener. */
+  autoStart: boolean
+  lastForwardedAt?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface StoredForwardingDocument {
+  version: 1
+  profiles: ForwardingProfile[]
+}
+
 export interface AppSettings {
   locale: "en" | "zh-CN"
   sidebarWidth: number
+  sidebarFontSize?: 12 | 14
+  globalThemeId?: ThemeId
+  hostThemeOverrides?: Record<string, ThemeId | undefined>
+  hostSort?: HostSort
+  hostFavoritesOnly?: boolean
+  connectionsTab?: "history" | "trust"
   terminalFont: string
   terminalFontSize: number
   scrollback: 1000 | 5000 | 10000 | 25000 | 50000

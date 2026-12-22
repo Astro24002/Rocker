@@ -24,8 +24,10 @@ async function collectEntries(directory, root = directory) {
       const nested = await collectEntries(absolutePath, root)
       files.push(...nested.files)
       directories.push(...nested.directories)
-    } else {
+    } else if (entry.isFile()) {
       files.push(relativePath)
+    } else {
+      throw new Error(`Invalid release asset type: ${relativePath}`)
     }
   }
 
@@ -56,6 +58,7 @@ export async function verifyReleaseAssets(version, directory = "release") {
     if (unpackedDirectories.length) details.push(`unexpected directories: ${unpackedDirectories.join(", ")}`)
     throw new Error(`Release asset allow-list failed (${details.join("; ")})`)
   }
+  return entries.files.map(file => join(directory, file))
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

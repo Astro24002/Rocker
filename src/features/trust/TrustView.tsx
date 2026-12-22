@@ -52,8 +52,7 @@ export function TrustView({ entries, history, hosts, disabled = false, loading =
     <section className="trust-view">
       <header className="view-header">
         <div>
-          <span className="view-eyebrow">Rocker / {t("workspace.personal")}</span>
-          <h1>{t("trust.title")}</h1>
+          <h2>{t("trust.title")}</h2>
           <p>{t("trust.subtitle")}</p>
         </div>
         <div className="trust-header-status"><ShieldCheck size={16} aria-hidden="true" /><span>{entries.length}</span></div>

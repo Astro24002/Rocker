@@ -1,170 +1,182 @@
-import { Clipboard, ExternalLink, Play, RefreshCw, Square } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { ChevronRight, Laptop, Plus, RefreshCw, Search, Server } from "lucide-react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { RockerBridge } from "../../../electron/ipc/bridge-contract"
-import type { AppSettings, DiscoveredPort, ForwardingInfo, PortStatus } from "../../app/types"
-import { IconButton } from "../../components/IconButton"
+import type { AppSettings, DiscoveredPort, ForwardingProfileView, HostProfile } from "../../app/types"
 import { useI18n } from "../../i18n"
-import type { WorkspaceSession } from "../terminal/session-state"
-import { applyDiscoveredPorts, applyForwarding, createPortState, setPortError, setPortLoading } from "./port-state"
+import { ForwardingEditor } from "./ForwardingEditor"
+import { HostIcon } from "../../components/HostIcon"
+import { ForwardingRow, HostTitle, type RuleAction } from "./ForwardingRow"
+import { filters, forwardingList, initialQuery, type Query } from "./forwarding-list"
+import { statusKey } from "./port-format"
+import type { useForwarding, usePortDiscovery } from "./use-forwarding"
+import "./forwarding.css"
 
-interface PortsViewProps {
-  bridge: RockerBridge
-  connectionId?: string
-  session?: WorkspaceSession
-  username?: string
-  bindAddress?: AppSettings["bindAddress"]
-}
-
-export function PortsView({ bridge, connectionId, session, username, bindAddress = "127.0.0.1" }: PortsViewProps) {
+function HostMap({ group, show, children }: { group: Group; show?: (host: HostProfile) => void; children: ReactNode }) {
   const { t } = useI18n()
-  const [state, setState] = useState(createPortState)
-  const [localPorts, setLocalPorts] = useState<Record<string, number>>({})
+  const { host, id, total } = group
+  const label = host?.name ?? `${t("ports.hostUnavailable")} · ${id}`
+  const open = () => host && show?.(host)
+  return <section className="bay-map" aria-label={label}>
+    {show && <h2><button className="host-title" disabled={!host} onClick={open}>
+      <HostIcon host={host}/><b className="pf-truncate" title={label}>{label}</b>
+      {host && <code className="pf-truncate" title={host.host}>{host.host}</code>}
+      <span>{t("ports.viewAll").replace("{count}", String(total))}<ChevronRight size={16}/></span>
+    </button></h2>}
+    <div className="bay-head"><span><Laptop size={16}/>{t("ports.localPortLabel")}</span><span><Server size={15}/>{t("ports.sshHost")}</span>
+      <span>{t("ports.remotePort")}</span><span>{t("ports.status")}</span></div>
+    <div className="bundle">
+      {show ? <button className="hub" disabled={!host} onClick={open} aria-label={`${t("ports.details")} ${label}`}><Server size={24}/></button> :
+        <div className="hub"><strong><HostIcon host={host}/><span className="pf-truncate" title={label}>{label}</span></strong><code title={host?.host}>{host?.host}</code></div>}
+      {children}
+    </div>
+  </section>
+}
 
+interface Props {
+  bridge: RockerBridge
+  hosts: HostProfile[]
+  host?: HostProfile
+  bindAddress: AppSettings["bindAddress"]
+  forwarding: ReturnType<typeof useForwarding>
+  discovery: ReturnType<typeof usePortDiscovery>
+  missingHost?: boolean
+  sshAvailable: boolean
+  onHost(host: HostProfile): void
+  onBack(): void
+}
+
+type Group = ReturnType<typeof forwardingList>["groups"][number]
+type Editor = { row?: ForwardingProfileView; service?: DiscoveredPort; owner?: HostProfile }
+
+export function PortsView(props: Props) {
+  const { host } = props
+  const [overview, setOverview] = useState(initialQuery)
+  const scrollTop = useRef(0)
+  const previousHost = useRef(host?.id)
+  return <section className="pf-screen" data-mode={host ? "host" : "global"}>
+    <ForwardingPage {...props} key={host ? `host:${host.id}` : "overview"} initial={host ? initialQuery : overview}
+      top={host ? 0 : scrollTop.current} restoreHostFocus={!!host && !!previousHost.current}
+      remember={(query, top) => {
+        previousHost.current = host?.id
+        if (!host) { setOverview(query); scrollTop.current = top }
+      }}/>
+  </section>
+}
+
+function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddress, onHost, onBack, missingHost, sshAvailable,
+  initial, top, remember, restoreHostFocus }: Props & {
+    initial: Query; top: number; remember(query: Query, top: number): void; restoreHostFocus: boolean
+  }) {
+  const { t } = useI18n()
+  const [query, setQuery] = useState(initial)
+  const [editor, setEditor] = useState<Editor>()
+  const [feedback, setFeedback] = useState<string>()
+  const scroll = useRef<HTMLDivElement>(null)
+  const search = useRef<HTMLInputElement>(null)
+  const create = useRef<HTMLButtonElement>(null)
+  const alive = useRef(false)
+  const { rows, order, refresh, loading, busy, logs, perform } = forwarding
+  const { groups, counts, filtering, available } = useMemo(() => forwardingList(rows, hosts, query, host, discovery.services, order),
+    [rows, hosts, query, host, discovery.services, order])
+  const placeholder = t(host ? "ports.searchHost" : "ports.searchAll")
+  useLayoutEffect(() => {
+    alive.current = true
+    if (scroll.current) scroll.current.scrollTop = top
+    if (restoreHostFocus) scroll.current?.querySelector<HTMLButtonElement>(".pf-host-trigger")?.focus()
+    return () => { alive.current = false }
+  }, [top, restoreHostFocus])
   useEffect(() => {
-    let cancelled = false
-    void bridge.ports.list().then((forwardings) => {
-      if (!cancelled) setState((current) => ({ ...current, forwardings }))
-    }).catch((error) => {
-      if (!cancelled) setState((current) => setPortError(current, error instanceof Error ? error.message : String(error)))
-    })
-    return () => { cancelled = true }
-  }, [bridge])
+    const focus = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || event.defaultPrevented) return
+      if (document.querySelector('[role="dialog"],dialog[open],[role="menu"]') ||
+        event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable],.xterm')) return
+      event.preventDefault()
+      search.current?.focus()
+    }
+    document.addEventListener("keydown", focus)
+    return () => document.removeEventListener("keydown", focus)
+  }, [])
+  useEffect(() => {
+    if (!feedback) return
+    const timer = window.setTimeout(() => setFeedback(undefined), 2000)
+    return () => window.clearTimeout(timer)
+  }, [feedback])
 
-  const scan = async (): Promise<void> => {
-    if (!connectionId) return
-    setState((current) => setPortLoading(current, true))
+  function show(next: HostProfile) {
+    remember(query, scroll.current?.scrollTop ?? 0)
+    onHost(next)
+  }
+  async function copy(value: string, command = false) {
     try {
-      const [ports, forwardings] = await Promise.all([bridge.ports.scan(connectionId), bridge.ports.list()])
-      setState((current) => forwardings.reduce((next, forwarding) => applyForwarding(next, forwarding), applyDiscoveredPorts(current, ports)))
-      setLocalPorts((current) => ({ ...Object.fromEntries(ports.map((port) => [port.id, current[port.id] ?? port.remotePort])) }))
-    } catch (error) {
-      setState((current) => setPortError(current, error instanceof Error ? error.message : String(error)))
+      await navigator.clipboard.writeText(value)
+      setFeedback(t(command ? "ports.shareCopied" : "ports.copied"))
+    } catch {
+      setFeedback(t(command ? "ports.shareFailed" : "ports.copyFailed"))
     }
   }
-
-  const forwardingByPort = useMemo(() => new Map(state.forwardings
-    .filter((forwarding) => forwarding.connectionId === connectionId && forwarding.status !== "stopped")
-    .map((forwarding) => [forwarding.remotePort, forwarding])), [state.forwardings, connectionId])
-  const standaloneForwardings = useMemo(() => state.forwardings
-    .filter((forwarding) => forwarding.status !== "stopped")
-    .filter((forwarding) => !state.ports.some((port) =>
-      forwarding.connectionId === connectionId && forwarding.remotePort === port.remotePort
-    )), [connectionId, state.forwardings, state.ports])
-
-  const startForwarding = async (port: DiscoveredPort): Promise<void> => {
-    if (!connectionId) return
-    try {
-      const forwarding = await bridge.ports.start(connectionId, {
-        localAddress: bindAddress,
-        localPort: localPorts[port.id] ?? port.remotePort,
-        remoteAddress: normalizeRemoteAddress(port.remoteAddress),
-        remotePort: port.remotePort
-      })
-      setState((current) => applyForwarding(current, forwarding))
-    } catch (error) {
-      setState((current) => setPortError(current, error instanceof Error ? error.message : String(error)))
-    }
+  async function act({ profile, runtime }: ForwardingProfileView, action: RuleAction, saved = false) {
+    if (busy.has(profile.id)) return
+    if (action === "remove" && !window.confirm(t("ports.removeConfirm").replace("{name}", profile.name))) return
+    const ok = await perform(profile.id, async () => {
+      if (action === "remove") await bridge.ports.removeProfile(profile.id)
+      else if (action === "start") await bridge.ports.startProfile(profile.id)
+      else if (action === "resume" && runtime) await bridge.ports.resume(runtime.id)
+      else if (action === "stop" && runtime) await bridge.ports.stop(runtime.id)
+    }, action === "remove" || saved ? "profiles" : "runtime")
+    if (ok && action === "remove" && alive.current) create.current?.focus()
   }
-
-  const resumeForwarding = async (forwarding: ForwardingInfo): Promise<void> => {
-    try {
-      const resumed = await bridge.ports.resume(forwarding.id)
-      setState((current) => applyForwarding(current, resumed))
-    } catch (error) {
-      setState((current) => setPortError(current, error instanceof Error ? error.message : String(error)))
-    }
+  function renderRows(group: Group) {
+    return group.rules.map((row, index) => <ForwardingRow key={row.profile.id} row={row} host={group.host}
+      index={index} count={group.rules.length} busy={busy.has(row.profile.id)} failure={logs.get(row.profile.id)} sshAvailable={sshAvailable} copy={copy}
+      edit={() => setEditor({ row, owner: group.host })} act={action => void act(row, action)}/>)
   }
-
-  const stopForwarding = async (forwarding: ForwardingInfo): Promise<void> => {
-    await bridge.ports.stop(forwarding.id)
-    setState((current) => applyForwarding(current, { ...forwarding, status: "stopped" }))
-  }
-
-  return (
-    <section className="ports-view">
-      <header className="view-header">
-        <div><span className="view-eyebrow">Rocker / {session?.label ?? t("workspace.personal")}</span><h1>{t("ports.title")}</h1><p>{t("ports.subtitle")}</p></div>
-        <button className="secondary-command" type="button" disabled={!connectionId || state.loading} onClick={() => void scan()}><RefreshCw size={15} className={state.loading ? "is-spinning" : ""} />{t("ports.scan")}</button>
+  const scanError = host && discovery.error
+  return <div className="patchbay" ref={scroll}>
+    <div className="bay-inner">
+      <header className="bay-toolbar">
+        {host ? <HostTitle host={host} hosts={hosts} onHost={show} onBack={onBack}/> : <h1>{t("ports.title")}</h1>}
+        <label><Search size={16}/><input ref={search} type="search" placeholder={placeholder} aria-label={placeholder} value={query.text}
+          onChange={e => setQuery({ ...query, text: e.target.value })}/>{!query.text && <kbd>/</kbd>}</label>
+        <button className="tone" title={t("ports.refreshOverview")} aria-label={t("ports.refreshOverview")} onClick={() => void refresh(host ? "profiles" : "overview")}><RefreshCw size={16}/></button>
+        <button className="create" ref={create} disabled={!hosts.length} onClick={() => setEditor({ owner: host })}><Plus size={17}/>{t("ports.new")}</button>
       </header>
-      <div className="ports-content">
-        {state.error && <div className="inline-error">{formatPortError(state.error, t("ports.localPortInUse"))}</div>}
-        {standaloneForwardings.length > 0 && <div className="ports-table">
-          <div className="ports-heading"><span>{t("ports.port")}</span><span>{t("ports.forwardedAddress")}</span><span>{t("ports.process")}</span><span>{t("ports.source")}</span><span>{t("ports.user")}</span><span>{t("ports.status")}</span><span /></div>
-          {standaloneForwardings.map((forwarding) => {
-            const address = formatAddress(forwarding.localAddress, forwarding.localPort)
-            return (
-              <div key={forwarding.id} className="port-row">
-                <code>:{forwarding.localPort}</code>
-                <code>{address}</code>
-                <span>{forwarding.remoteAddress}:{forwarding.remotePort}</span>
-                <span className="source-label">SSH</span>
-                <span>{username ?? "-"}</span>
-                <span className="port-status" data-status={forwarding.status}>{t(statusKey(forwarding.status))}</span>
-                <div className="port-actions">
-                  {forwarding.status === "suspended" ? <>
-                    <IconButton label={t("ports.resumeForwarding")} onClick={() => void resumeForwarding(forwarding)}><Play size={14} /></IconButton>
-                    <IconButton label={t("ports.stopForwarding")} onClick={() => void stopForwarding(forwarding)}><Square size={13} /></IconButton>
-                  </> : forwarding.status === "forwarding" ? <>
-                    <IconButton label={t("ports.copyAddress")} onClick={() => void navigator.clipboard?.writeText(address)}><Clipboard size={14} /></IconButton>
-                    <IconButton label={t("ports.openAddress")} onClick={() => void bridge.ports.openAddress(forwarding.id)}><ExternalLink size={14} /></IconButton>
-                    <IconButton label={t("ports.stopForwarding")} onClick={() => void stopForwarding(forwarding)}><Square size={13} /></IconButton>
-                  </> : <IconButton label={t("ports.stopForwarding")} onClick={() => void stopForwarding(forwarding)}><Square size={13} /></IconButton>}
-                </div>
-              </div>
-            )
-          })}
-        </div>}
-        {!connectionId ? (
-          <div className="port-empty"><strong>{t("ports.noConnection")}</strong><span>{t("ports.noConnectionBody")}</span></div>
-        ) : (
-          <>
-          <div className="ports-table">
-            <div className="ports-heading"><span>{t("ports.port")}</span><span>{t("ports.forwardedAddress")}</span><span>{t("ports.process")}</span><span>{t("ports.source")}</span><span>{t("ports.user")}</span><span>{t("ports.status")}</span><span /></div>
-            {state.ports.map((port) => {
-              const forwarding = forwardingByPort.get(port.remotePort)
-              const address = forwarding ? `${forwarding.localAddress}:${forwarding.localPort}` : t("ports.addressUnset")
-              return (
-                <div key={port.id} className="port-row">
-                  <div className="port-input"><span>:</span><input aria-label={`${t("ports.localPort")} ${port.remotePort}`} type="number" min={1} max={65535} disabled={Boolean(forwarding)} value={localPorts[port.id] ?? port.remotePort} onChange={(event) => setLocalPorts((current) => ({ ...current, [port.id]: Number(event.target.value) }))} /></div>
-                  <code>{address}</code>
-                  <span>{port.process ?? t("ports.unknown")}{port.pid ? <small>{t("ports.pid")} {port.pid}</small> : null}</span>
-                  <span className="source-label">{port.source}</span>
-                  <span>{port.user ?? username ?? "-"}</span>
-                  <span className="port-status" data-status={forwarding?.status ?? "discovered"}>{t(statusKey(forwarding?.status ?? "discovered"))}</span>
-                  <div className="port-actions">
-                    {forwarding?.status === "suspended" ? <>
-                      <IconButton label={t("ports.resumeForwarding")} onClick={() => void resumeForwarding(forwarding)}><Play size={14} /></IconButton>
-                      <IconButton label={t("ports.stopForwarding")} onClick={() => void stopForwarding(forwarding)}><Square size={13} /></IconButton>
-                    </> : forwarding ? <>
-                      <IconButton label={t("ports.copyAddress")} onClick={() => void navigator.clipboard?.writeText(address)}><Clipboard size={14} /></IconButton>
-                      <IconButton label={t("ports.openAddress")} onClick={() => void bridge.ports.openAddress(forwarding.id)}><ExternalLink size={14} /></IconButton>
-                      <IconButton label={t("ports.stopForwarding")} onClick={() => void stopForwarding(forwarding)}><Square size={13} /></IconButton>
-                    </> : <IconButton label={t("ports.forwardPort")} onClick={() => void startForwarding(port)}><Play size={14} /></IconButton>}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-          {state.ports.length === 0 && !state.loading && <div className="port-empty"><strong>{t("ports.idleTitle")}</strong><span>{t("ports.idleBody")}</span></div>}
-          </>
-        )}
+      <div className="bay-filter" role="group" aria-label={t("ports.status")}>
+        {filters.map(key => <button key={key} data-state={key} aria-pressed={query.status === key}
+          onClick={() => setQuery({ ...query, status: key })}>
+          {key !== "all" && <i aria-hidden/>}{key === "all" ? t("ports.all") : t(statusKey(key))}<b>{counts[key]}</b>
+        </button>)}
+        {host && <button className="scan" disabled={!sshAvailable || !!discovery.busy} onClick={discovery.scan}>
+          <RefreshCw size={14} className={discovery.busy ? "is-spinning" : ""}/>{t(discovery.busy === "connecting" ? "ports.connecting" : "ports.scan")}
+        </button>}
       </div>
-    </section>
-  )
-}
-
-function normalizeRemoteAddress(address: string): string {
-  return address === "0.0.0.0" || address === "::" || address === "*" ? "127.0.0.1" : address
-}
-
-function formatPortError(error: string, localPortInUse: string): string {
-  return error.includes("LOCAL_PORT_IN_USE") ? localPortInUse : error
-}
-
-function formatAddress(address: string, port: number): string {
-  return address.includes(":") ? `[${address}]:${port}` : `${address}:${port}`
-}
-
-function statusKey(status: PortStatus): "ports.status.discovered" | "ports.status.starting" | "ports.status.forwarding" | "ports.status.suspended" | "ports.status.stopping" | "ports.status.stopped" | "ports.status.error" {
-  return `ports.status.${status}`
+      {missingHost && <div role="alert" className="inline-error">{t("ports.hostUnavailable")}</div>}
+      {forwarding.error && <div role="alert" className="inline-error">{forwarding.error}</div>}
+      {scanError && <div role="alert" className="inline-error">{scanError}</div>}
+      {feedback && <div role="status" className="pf-feedback">{feedback}</div>}
+      {loading ? <div className="no-wires">{t("ports.loading")}</div> : !groups.length ? (
+        !available.length && !forwarding.error && <div className="no-wires">{filtering ? <>{t("ports.noMatches")} <button
+          onClick={() => setQuery(initialQuery)}>{t("ports.clear")}</button></> :
+          t(host ? "ports.hostEmptyTitle" : "ports.globalEmptyTitle")}</div>
+      ) : host ? <HostMap group={groups[0]}>{renderRows(groups[0])}</HostMap> : (
+        <div className="overview host-overview">{groups.map(group =>
+          <HostMap key={group.id} group={group} show={show}>{renderRows(group)}</HostMap>)}</div>
+      )}
+      {host && available.length > 0 && <section className="bay-discovery">
+        <h2>{t("ports.discoveredOn").replace("{host}", host.name)}</h2>
+        <div>{available.map(service => <button key={service.id} title={t("ports.forwardPort")} onClick={() => setEditor({ service, owner: host })}>
+          <code>{service.remotePort}</code>{service.process ?? t("ports.unknown")}<Plus size={16}/>
+        </button>)}</div>
+      </section>}
+    </div>
+    {editor && <ForwardingEditor hosts={hosts} host={editor.owner} editing={editor.row?.profile} service={editor.service} sshAvailable={sshAvailable}
+      bindAddress={bindAddress ?? "127.0.0.1"} log={editor.row && (logs.get(editor.row.profile.id) ?? editor.row.runtime?.error)} close={() => setEditor(undefined)}
+      save={async (owner, request, start) => {
+        const profile = editor.row ? await bridge.ports.updateProfile(editor.row.profile.id, request)
+          : await bridge.ports.createProfile(owner.id, request)
+        setEditor(undefined)
+        if (start) await act({ profile }, "start", true)
+        else await refresh()
+        if (alive.current && !editor.row && !host) show(owner)
+      }}/>}
+  </div>
 }

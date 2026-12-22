@@ -4,14 +4,24 @@ import type {
   HostProfile,
   StoredTerminalLayout,
   StoredWorkspaceSession,
-  StoredWorkspaceWindow
+  StoredWorkspaceWindow,
+  ForwardingProfile
 } from "../storage/types"
-import type { DiscoveredPort, ForwardingInfo, ForwardingSpec } from "../ports/types"
+import type { DiscoveredPort, ForwardingInfo, ForwardingProfileRequest, ForwardingProfileView, ForwardingSpec } from "../ports/types"
 import type { ConnectionTestResult, TerminalSessionEvent, TerminalSessionInfo } from "../ssh/types"
 import type { StorageHealth } from "../storage/storage-result"
 import type { ConflictResolution, ImportPreview, ImportResult } from "../storage/config-bundle"
 import type { CredentialProtectionStatus } from "../storage/credentials"
 import type { HostKeyAuditRecord as StoredHostKeyAuditRecord, StoredHostKeyRecord } from "../ssh/host-keys"
+import type {
+  OwnedSftpRuntimeEvent,
+  SftpDirectory,
+  SftpDownloadSelection,
+  SftpTransferStartResult,
+  SftpTransferTask,
+  SftpUploadSelection,
+  SftpWorkspaceInfo
+} from "../sftp/types"
 
 export type HostKeyInventoryEntry = StoredHostKeyRecord
 export type HostKeyAuditRecord = StoredHostKeyAuditRecord
@@ -78,8 +88,26 @@ export interface WorkspaceSaveRequest {
   layout?: StoredTerminalLayout
 }
 
+export type { ForwardingProfileRequest }
+
+export interface ForwardingRuntimeEvent {
+  kind: "started" | "resumed" | "suspended" | "stopped" | "error"
+  forwardingId?: string
+  hostId?: string
+  profileId?: string
+  status?: ForwardingInfo["status"]
+  reason?: string
+}
+
+export type SftpRuntimeEvent = OwnedSftpRuntimeEvent["event"]
+
 export interface SessionLaunchRequest {
   hostId: string
+  kind?: "ssh" | "sftp" | "pf"
+  label?: string
+  path?: string
+  profileId?: string
+  applicationProtocol?: "http" | "https"
 }
 
 export type BootstrapResourceName =
@@ -105,7 +133,14 @@ export interface AppBootstrapSnapshot {
 }
 
 export interface RockerBridge {
+  authentication?: {
+    subscribe(listener: (event: import("../ssh/auth-prompts").AuthEvent) => void): () => void
+    answer(id: string, values?: string[]): Promise<boolean>
+  }
   app: {
+    settingsPage?: "settings" | "trust"
+    openSettings?(page: "settings" | "trust"): Promise<void>
+    onShowTrust?(listener: () => void): () => void
     platform: NodeJS.Platform
     minimize(): Promise<void>
     toggleMaximize(): Promise<void>
@@ -114,6 +149,7 @@ export interface RockerBridge {
   }
   hosts: {
     list(): Promise<HostProfile[]>
+    chooseIdentityFile(): Promise<string | undefined>
     save(request: HostSaveRequest): Promise<void>
     duplicate(id: string): Promise<HostProfile>
     setFavorite(id: string, favorite: boolean): Promise<HostProfile>
@@ -131,15 +167,40 @@ export interface RockerBridge {
     close(sessionId: string): Promise<void>
     beginRestore(activeSessionId: string): Promise<void>
     completeRestore(): Promise<void>
-    duplicateInNewWindow(hostId: string): Promise<void>
+    duplicateInNewWindow(request: SessionLaunchRequest): Promise<void>
   }
   ports: {
-    scan(connectionId: string): Promise<DiscoveredPort[]>
+    openWorkspace(workspaceId: string, hostId: string): Promise<void>
+    closeWorkspace(workspaceId: string): Promise<void>
+    scan(target: string | { workspaceId: string }): Promise<DiscoveredPort[]>
     start(connectionId: string, spec: ForwardingSpec): Promise<ForwardingInfo>
     resume(forwardingId: string): Promise<ForwardingInfo>
     stop(forwardingId: string): Promise<void>
     list(): Promise<ForwardingInfo[]>
+    listOverview(): Promise<ForwardingProfileView[]>
+    listForHost(hostId: string): Promise<ForwardingProfileView[]>
+    createProfile(hostId: string, request: ForwardingProfileRequest): Promise<ForwardingProfile>
+    updateProfile(profileId: string, request: ForwardingProfileRequest): Promise<ForwardingProfile>
+    removeProfile(profileId: string): Promise<void>
+    startProfile(profileId: string): Promise<ForwardingInfo>
     openAddress(forwardingId: string): Promise<void>
+  }
+  sftp: {
+    listLocal(path?: string): Promise<SftpDirectory>
+    open(workspaceId: string, hostId: string, terminal?: { sessionId: string; channelGeneration: number }): Promise<SftpWorkspaceInfo & { initialDirectory?: string }>
+    close(workspaceId: string): Promise<void>
+    list(workspaceId: string, path: string): Promise<SftpDirectory>
+    mkdir(workspaceId: string, path: string): Promise<void>
+    rename(workspaceId: string, path: string, nextPath: string): Promise<void>
+    move(workspaceId: string, path: string, nextPath: string, kind: "file" | "directory"): Promise<SftpTransferStartResult>
+    remove(workspaceId: string, path: string, kind: "file" | "directory"): Promise<void>
+    chooseUpload(workspaceId: string, remoteDirectory: string, localPath?: string): Promise<SftpUploadSelection | undefined>
+    chooseDownload(workspaceId: string, remotePath: string, suggestedName: string, localDirectory?: string): Promise<SftpDownloadSelection | undefined>
+    upload(selectionId: string, overwrite?: boolean | "copy" | "skip", verify?: boolean): Promise<SftpTransferStartResult>
+    download(selectionId: string, overwrite?: boolean | "copy" | "skip", verify?: boolean): Promise<SftpTransferStartResult>
+    listTransfers(workspaceId?: string): Promise<SftpTransferTask[]>
+    cancelTransfer(taskId: string): Promise<void>
+    retryTransfer(taskId: string): Promise<SftpTransferStartResult>
   }
   workspace: {
     load(): Promise<StoredWorkspaceWindow | undefined>
@@ -150,6 +211,7 @@ export interface RockerBridge {
     clear(): Promise<void>
   }
   settings: {
+    onChange?(listener: (settings: AppSettings | "import") => void): () => void
     get(): Promise<AppSettings>
     update(update: Partial<AppSettings>): Promise<AppSettings>
   }
@@ -181,11 +243,16 @@ export interface RockerBridge {
   events: {
     onSessionEvent(listener: (event: TerminalSessionEvent) => void): () => void
     onSessionLaunch(listener: (request: SessionLaunchRequest) => void): () => void
+    onForwardingEvent(listener: (event: ForwardingRuntimeEvent) => void): () => void
+    onSftpEvent(listener: (event: SftpRuntimeEvent) => void): () => void
   }
 }
 
 export const ipcChannels = {
+  authPrompt: "rocker:authentication:prompt",
+  authAnswer: "rocker:authentication:answer",
   hostsList: "rocker:hosts:list",
+  hostsChooseIdentityFile: "rocker:hosts:choose-identity-file",
   hostsSave: "rocker:hosts:save",
   hostsDuplicate: "rocker:hosts:duplicate",
   hostsSetFavorite: "rocker:hosts:set-favorite",
@@ -204,11 +271,36 @@ export const ipcChannels = {
   sessionDuplicateWindow: "rocker:sessions:duplicate-window",
   sessionEvent: "rocker:sessions:event",
   portsScan: "rocker:ports:scan",
+  portsOpenWorkspace: "rocker:ports:open-workspace",
+  portsCloseWorkspace: "rocker:ports:close-workspace",
   portsStart: "rocker:ports:start",
   portsResume: "rocker:ports:resume",
   portsStop: "rocker:ports:stop",
   portsList: "rocker:ports:list",
   portsOpenAddress: "rocker:ports:open-address",
+  portsListOverview: "rocker:ports:list-overview",
+  portsListForHost: "rocker:ports:list-for-host",
+  portsCreateProfile: "rocker:ports:create-profile",
+  portsUpdateProfile: "rocker:ports:update-profile",
+  portsRemoveProfile: "rocker:ports:remove-profile",
+  portsStartProfile: "rocker:ports:start-profile",
+  portsEvent: "rocker:ports:event",
+  sftpOpen: "rocker:sftp:open",
+  sftpListLocal: "rocker:sftp:list-local",
+  sftpClose: "rocker:sftp:close",
+  sftpList: "rocker:sftp:list",
+  sftpMkdir: "rocker:sftp:mkdir",
+  sftpRename: "rocker:sftp:rename",
+  sftpMove: "rocker:sftp:move",
+  sftpRemove: "rocker:sftp:remove",
+  sftpChooseUpload: "rocker:sftp:choose-upload",
+  sftpChooseDownload: "rocker:sftp:choose-download",
+  sftpUpload: "rocker:sftp:upload",
+  sftpDownload: "rocker:sftp:download",
+  sftpListTransfers: "rocker:sftp:list-transfers",
+  sftpCancelTransfer: "rocker:sftp:cancel-transfer",
+  sftpRetryTransfer: "rocker:sftp:retry-transfer",
+  sftpEvent: "rocker:sftp:event",
   workspaceLoad: "rocker:workspace:load",
   workspaceSave: "rocker:workspace:save",
   bootstrapLoad: "rocker:bootstrap:load",
@@ -216,6 +308,9 @@ export const ipcChannels = {
   historyList: "rocker:history:list",
   historyClear: "rocker:history:clear",
   settingsGet: "rocker:settings:get",
+  settingsChanged: "rocker:settings:changed",
+  windowSettings: "rocker:window:settings",
+  windowShowTrust: "rocker:window:show-trust",
   settingsUpdate: "rocker:settings:update",
   diagnosticsExport: "rocker:diagnostics:export",
   configExportTemplate: "rocker:config:export-template",

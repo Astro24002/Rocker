@@ -1,0 +1,484 @@
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { randomUUID } from "node:crypto"
+import { once } from "node:events"
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises"
+import { createServer } from "node:http"
+import { homedir } from "node:os"
+import { basename, join } from "node:path"
+import ssh2 from "ssh2"
+
+// Run via verify-openssh-local.mjs --electron after building. All data lives in the daemon fixture.
+export async function verifyElectron({ repository, directory, username, port, fingerprint, agentSocket }) {
+  assert.equal(process.platform, "linux")
+  const { _electron } = await import(process.env.ROCKER_PLAYWRIGHT_CORE ?? "playwright-core")
+  const config = join(directory, "desktop")
+  const userData = join(config, "Rocker")
+  await mkdir(userData, { recursive: true })
+  const launch = async () => {
+    const app = await _electron.launch({
+      executablePath: join(repository, "node_modules/electron/dist/electron"),
+      args: ["--ozone-platform=headless", "--disable-gpu", repository],
+      env: { ...process.env, SSH_AUTH_SOCK: agentSocket ?? "", XDG_CONFIG_HOME: config, XDG_CACHE_HOME: config, ELECTRON_RENDERER_URL: "" },
+      timeout: 15000
+    })
+    try {
+      assert.equal(await app.evaluate(({ app }) => app.getPath("userData")), userData)
+      const page = await app.firstWindow({ timeout: 15000 })
+      page.setDefaultTimeout(10000)
+      await page.getByRole("heading", { name: "Hosts" }).waitFor()
+      return { app, page }
+    } catch (error) {
+      await app.close()
+      throw error
+    }
+  }
+
+  const first = await launch()
+  try {
+    assert.equal(await first.page.evaluate(async () => (await window.rocker.hosts.list()).length), 0)
+    assert.equal(await first.page.locator(".terminal-connection-overlay, [data-session-id]").count(), 0)
+  } finally {
+    await first.app.close()
+  }
+  const identityFile = join(directory, "identity")
+  const plainIdentity = join(directory, "no-passphrase")
+  execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", plainIdentity])
+  await appendFile(join(directory, "identity.pub"), await readFile(`${plainIdentity}.pub`))
+  const vaultPassword = randomUUID()
+  const publicKey = ssh2.utils.parseKey(await readFile(plainIdentity + ".pub"))
+  const agentKey = agentSocket && ssh2.utils.parseKey(await readFile(join(directory, "agent-key.pub")))
+  let agentSignatures = 0
+  let refusedPrompts = 0
+  const challenge = new ssh2.Server({ hostKeys: [await readFile(join(directory, "host"))] }, client => {
+    let signed = false
+    client.on("error", () => {})
+    client.on("authentication", context => {
+      if (context.username === "key-fallback") {
+        if (context.method === "password" && context.password === "fixture-response") return context.accept()
+        return context.reject(["publickey", "password"])
+      }
+      const key = context.username === "key-and-code" ? publicKey : context.username.startsWith("agent-") ? agentKey : undefined
+      if (key && !signed) {
+        if (context.method !== "publickey" || !key.getPublicSSH().equals(context.key.data)) return context.reject(["publickey"])
+        if (!context.signature) return context.accept()
+        if (key.verify(context.blob, context.signature) !== true) return context.reject()
+        if (key === agentKey) agentSignatures++
+        signed = true
+        return context.reject(["keyboard-interactive"], context.username !== "agent-denied")
+      }
+      if (context.method !== "keyboard-interactive") return context.reject(["keyboard-interactive"])
+      if (context.username === "agent-denied") { refusedPrompts++; return context.reject() }
+      context.prompt([{ prompt: "Test code", echo: false }], "Verification", "", answers => {
+        if (answers[0] === "fixture-response") context.accept()
+        else context.reject()
+      })
+    })
+  })
+  challenge.listen(0, "127.0.0.1")
+  await once(challenge, "listening")
+  const challengePort = challenge.address().port
+  await writeFile(join(userData, "host-keys.json"), JSON.stringify({ fingerprints: {
+    [`127.0.0.1:${port}`]: fingerprint, [`127.0.0.1:${challengePort}`]: fingerprint
+  }, history: [] }), { mode: 0o600 })
+  const profile = { id: randomUUID(), host: "127.0.0.1", port, username, identityFile, name: "Fixture", authMethod: "privateKey", favorite: false, notes: "" }
+  const { app, page } = await launch().catch(error => { challenge.close(); throw error })
+  let lastForwardedAt
+  const errors = []
+  page.on("pageerror", error => errors.push(error.name))
+  const target = createServer((_request, response) => response.end("rocker-loopback"))
+  const button = name => page.getByRole("button", { name, exact: true })
+  const menu = async (item, action) => {
+    await item.click({ button: "right" })
+    await page.getByRole("menuitem", { name: action, exact: true }).click()
+  }
+  const checkTerminal = async (windowPage, marker) => {
+    const surface = '.terminal-surface[data-visible="true"]'
+    await windowPage.waitForFunction(selector => document.querySelector(`${selector} .xterm-rows`)?.textContent.trim().length &&
+      !document.querySelector(".terminal-connection-overlay"), surface, { timeout: 10000 })
+    await windowPage.locator(`${surface} .xterm-helper-textarea`).focus({ timeout: 10000 })
+    // Build the marker in the shell. Echoing only the typed command cannot pass this assertion.
+    await windowPage.keyboard.type(`printf 'ROCKER_%s\\n' '${marker}'`, { delay: 20 })
+    await windowPage.keyboard.press("Enter")
+    await windowPage.waitForFunction(({ surface, expected }) => document.querySelector(`${surface} .xterm-rows`)?.textContent.includes(expected),
+      { surface, expected: `ROCKER_${marker}` }, { timeout: 10000 })
+  }
+  try {
+    await page.evaluate(profile => window.rocker.hosts.save({ profile }), { ...profile, identityFile: plainIdentity })
+    const keyOnlyProbe = await page.evaluate(id => window.rocker.hosts.testConnection(id), profile.id)
+    assert.equal(keyOnlyProbe.status, "reachable", keyOnlyProbe.reason)
+    const challengeId = randomUUID()
+    await page.evaluate(profile => window.rocker.hosts.save({ profile }), {
+      ...profile, id: challengeId, name: "Challenge", port: challengePort, identityFile: plainIdentity, username: "key-fallback"
+    })
+    for (const action of ["Enter", "Escape"]) {
+      const pending = page.evaluate(id => window.rocker.hosts.testConnection(id), challengeId)
+      const field = page.getByRole("dialog", { name: "Private key login failed" }).getByLabel("Password")
+      const earlyResult = await Promise.race([field.waitFor(), pending])
+      if (earlyResult) assert.fail(`Missing fallback prompt: ${earlyResult.reason}`)
+      assert.equal(await field.getAttribute("type"), "password")
+      assert.equal(await field.inputValue(), "")
+      assert.equal(await field.evaluate(node => node === document.activeElement), true)
+      if (action === "Enter") await field.fill("fixture-response")
+      await page.keyboard.press(action)
+      const result = await pending
+      if (action === "Enter") assert.equal(result.status, "reachable", result.reason)
+      else assert.deepEqual(result, { status: "failed", reason: "cancelled" })
+      await field.waitFor({ state: "detached" })
+      const stored = await page.evaluate(async id => (await window.rocker.hosts.list()).find(h => h.id === id), challengeId)
+      assert.equal(stored.authMethod, "privateKey")
+    }
+    console.log("ROCKER_KEY_FALLBACK=PASS one-time-password,Enter,Escape,key-retained")
+    await page.evaluate(profile => window.rocker.hosts.save({ profile }), {
+      ...profile, id: challengeId, name: "Challenge", port: challengePort, identityFile: undefined,
+      authMethod: "agent", ssh: { version: 1, interactive: "only" }
+    })
+    const cases = [["Enter"], ["Escape"], ["Enter", "key-and-code"]]
+    if (agentSocket) cases.push(["Enter", "agent-denied"], ["Enter", "agent-accepted"], ["Escape", "agent-accepted"])
+    for (const [key, mfa] of cases) {
+      if (mfa) await page.evaluate(profile => window.rocker.hosts.save({ profile }), {
+        ...profile, id: challengeId, name: "Challenge", port: challengePort,
+        authMethod: mfa === "key-and-code" ? "privateKey" : "agent",
+        identityFile: mfa === "key-and-code" ? plainIdentity : undefined,
+        username: mfa, ssh: { version: 1, interactive: "after-primary" }
+      })
+      const pending = page.evaluate(id => window.rocker.hosts.testConnection(id), challengeId)
+      if (mfa === "agent-denied") {
+        assert.deepEqual(await pending, { status: "failed", reason: "authentication" })
+        assert.equal(refusedPrompts, 0)
+        continue
+      }
+      const field = page.getByLabel("Test code")
+      const earlyResult = await Promise.race([field.waitFor(), pending])
+      if (earlyResult) assert.fail(`Missing ${mfa ?? "keyboard"} prompt: ${earlyResult.reason}`)
+      assert.equal(await field.getAttribute("type"), "password")
+      assert.equal(await field.evaluate(node => node === document.activeElement), true)
+      await field.fill("fixture-response")
+      await page.keyboard.press(key)
+      const result = await pending
+      if (key === "Enter") assert.equal(result.status, "reachable", result.reason)
+      else assert.deepEqual(result, { status: "failed", reason: "cancelled" })
+      await field.waitFor({ state: "detached" })
+    }
+    if (agentSocket) {
+      assert.equal(agentSignatures, 3)
+      console.log("ROCKER_AGENT_MFA=PASS signed,partial-success,denial,Enter,Escape")
+    }
+    await page.evaluate(id => window.rocker.hosts.remove(id), challengeId)
+    // Linux headless runners may lack a system keyring. Use the application's encrypted vault.
+    await page.evaluate(async ({ profile, vaultPassword }) => {
+      await window.rocker.credentials.enableVault(vaultPassword)
+      await window.rocker.hosts.save({ profile, credentials: { passphrase: "fixture-passphrase" } })
+    }, { profile, vaultPassword })
+    const probe = await page.evaluate(id => window.rocker.hosts.testConnection(id), profile.id)
+    assert.equal(probe.status, "reachable", probe.reason)
+    const secondProfile = { ...profile, name: "Second", id: randomUUID(), identityFile: plainIdentity }
+    await page.evaluate(profile => window.rocker.hosts.save({ profile }), secondProfile)
+    // Some headless Linux runners have no Desktop directory. Use only the isolated fixture.
+    const desktop = join(directory, "local-desktop")
+    await mkdir(join(desktop, "sample-folder"), { recursive: true })
+    await app.evaluate(({ app }, path) => app.setPath("desktop", path), desktop)
+    await page.reload()
+    const host = button(`Fixture, SSH, ${username}`)
+    await host.waitFor()
+    await button("SFTP").click()
+    const pickerHost = page.locator('[data-pane="remote"]:visible').getByRole("row", { name: /Fixture/ })
+    await pickerHost.waitFor()
+    await page.getByRole("row", { name: /sample-folder/ }).waitFor()
+    const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+    await page.setViewportSize({ width: 2048, height: 1080 })
+    const geometry = await page.locator('.sftp-workspace-page:visible').evaluate(node => {
+      const stage = node.closest('.workspace-stage').getBoundingClientRect()
+      const panes = [...node.children].map(pane => pane.getBoundingClientRect())
+      return [stage.width, panes[0].width, panes[1].width, panes[1].left - panes[0].right,
+        panes[0].left - stage.left, stage.right - panes[1].right, stage.bottom - panes[0].bottom, panes[0].top - stage.top]
+    })
+    assert.ok(geometry[0] > 1480, String(geometry))
+    assert.ok(Math.abs(geometry[1] - geometry[2]) < 1, String(geometry))
+    assert.deepEqual(geometry.slice(3), [1, 0, 0, 0, 0])
+    await page.setViewportSize(viewport)
+    await pickerHost.press("Enter")
+    const home = page.locator('[data-pane="remote"]:visible .sftp-pane-breadcrumb [aria-current="location"]').filter({ hasText: basename(homedir()) })
+    await home.waitFor()
+    const standalone = page.locator('.session-content-host:visible')
+    const id = await standalone.getAttribute("data-session-id")
+    const leftSource = page.getByRole('button', { name: /^Left pane source:/ })
+    const rightSource = page.getByRole('button', { name: /^Right pane source:/ })
+    await leftSource.click()
+    const search = page.getByRole('combobox', { name: 'Filter hosts' })
+    await search.fill(secondProfile.name)
+    await search.press('Enter')
+    await home.nth(1).waitFor()
+    assert.equal(await home.count(), 2)
+    assert.equal(await standalone.nth(1).getAttribute('data-session-id'), id)
+    const pair = page.locator('.sftp-file-pane:visible')
+    const widths = await pair.evaluateAll(panes => panes.map(pane => pane.getBoundingClientRect().width))
+    assert.equal(widths.length, 2)
+    assert.ok(Math.abs(widths[0] - widths[1]) < 1)
+    await page.locator('.sftp-file-pane:visible [role="status"]').waitFor({ state: 'hidden' })
+    assert.equal(await page.locator('.sftp-file-pane:visible [role="alert"]').count(), 0)
+    if (process.env.ROCKER_PANE_CAPTURE) await page.screenshot({ path: process.env.ROCKER_PANE_CAPTURE })
+    await rightSource.click()
+    await page.getByRole('option', { name: /^Second/ }).click()
+    assert.equal(await standalone.first().getAttribute('data-session-id'), id)
+    await pair.nth(1).getByRole('button', { name: 'Close SFTP' }).click()
+    await pickerHost.waitFor()
+    await rightSource.click()
+    await page.getByRole('option', { name: 'Local', exact: true }).click()
+    assert.equal(await standalone.getAttribute('data-session-id'), id)
+    assert.equal(await pair.nth(1).getAttribute('data-pane'), 'local')
+    await pair.nth(1).getByRole('row', { name: /sample-folder/ }).waitFor()
+    await button("Hosts").click()
+    await menu(host, "Open SFTP")
+    await home.waitFor()
+    assert.equal(await standalone.getAttribute("data-session-id"), id)
+    assert.equal(await button("SFTP").getAttribute("aria-current"), "page")
+    assert.equal(await page.locator('.session-activate-button').count(), 0)
+    await button("Close SFTP").click()
+    await pickerHost.waitFor()
+    await button("Hosts").click()
+    console.log("ROCKER_SFTP_LOCAL=PASS host-picker,Enter,host-reuse,close,geometry", geometry)
+    target.listen(0, "127.0.0.1")
+    await once(target, "listening")
+    const remotePort = target.address().port
+    const discoveredTarget = page.locator('.bay-discovery button').filter({ has: page.getByText(String(remotePort), { exact: true }) }).first()
+    await menu(host, "Open Forwarding")
+    await page.locator('.pf-screen[data-mode="host"] .scan:enabled').waitFor()
+    assert.equal(await discoveredTarget.count(), 0)
+    await button("Scan remote services").click()
+    await discoveredTarget.waitFor()
+    assert.equal(await page.locator('[data-session-id], .terminal-surface').count(), 0)
+    await button("Hosts").click()
+    await host.dblclick()
+    await page.waitForFunction(async () => (await window.rocker.history.list()).some(item => item.kind === "ssh" && item.outcome === "connected" && !item.endedAt))
+    await checkTerminal(page, "FIRST")
+    const firstSsh = button("SSH Fixture")
+    const terminalRows = page.locator('.terminal-surface[data-visible="true"] .xterm-rows')
+    await page.keyboard.type("LS_COLORS=di=34:ex=32 ls --color=always -1d /bin/ls /etc; printf 'ROCKER_%s\\n' RESET", { delay: 10 })
+    await page.keyboard.press("Enter")
+    await terminalRows.filter({ hasText: "ROCKER_RESET" }).waitFor()
+    const readOutput = () => terminalRows.evaluate(container => {
+      const rows = Array.from(container.children)
+      const end = rows.findIndex(row => row.textContent.trim() === "ROCKER_RESET")
+      const sample = rows.slice(end - 2, end + 1)
+      return {
+        background: getComputedStyle(container.closest('.xterm').querySelector('.xterm-viewport')).backgroundColor,
+        text: sample.map(row => row.textContent.trim()),
+        colors: sample.map(row => getComputedStyle(row.firstElementChild).color),
+        spacing: sample.map(row => row.getBoundingClientRect().top - sample[0].getBoundingClientRect().top),
+        height: sample[0].getBoundingClientRect().height
+      }
+    })
+    const output = await readOutput()
+    console.log('ROCKER_TERMINAL_OUTPUT', output)
+    assert.equal(output.background, 'rgb(0, 0, 0)')
+    assert.deepEqual(output.text, ['/bin/ls', '/etc', 'ROCKER_RESET'])
+    assert.deepEqual(output.colors, ['rgb(89, 185, 127)', 'rgb(113, 168, 216)', 'rgb(10, 163, 68)'])
+    assert.deepEqual(output.spacing, [0, output.height, 2 * output.height])
+    await button("Hosts").click()
+    await firstSsh.click()
+    assert.deepEqual(await readOutput(), output)
+    const [settings] = await Promise.all([
+      app.waitForEvent("window", { timeout: 10000 }), button("Settings").click()
+    ])
+    settings.setDefaultTimeout(10000)
+    await settings.getByRole("heading", { name: "Settings" }).waitFor()
+    assert.equal(await settings.locator(".sidebar, .workspace-stage").count(), 0)
+    assert.equal(await firstSsh.getAttribute("aria-current"), "page")
+    const size = settings.getByRole('combobox', { name: 'Sidebar font size' })
+    assert.equal(await size.inputValue(), '14')
+    await size.selectOption('12')
+    await page.waitForFunction(() => ['.nav-item', '.session-name'].every(selector => getComputedStyle(document.querySelector(selector)).fontSize === '12px'))
+    assert.deepEqual(await readOutput(), output)
+    await settings.getByRole("combobox", { name: "Theme", exact: true }).selectOption("paper")
+    await page.locator('.app-shell[data-theme="paper"]').waitFor()
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.xterm-rows > div')).color === 'rgb(29, 44, 35)')
+    await button("Settings").click()
+    assert.equal(app.windows().length, 2)
+    await page.evaluate(() => window.rocker.app.openSettings("trust"))
+    await settings.getByRole("heading", { name: "Trust", exact: true }).waitFor()
+    await settings.close()
+    const [reopened] = await Promise.all([
+      app.waitForEvent("window", { timeout: 10000 }), button("Settings").click()
+    ])
+    await reopened.locator('.settings-window[data-theme="paper"]').waitFor({ timeout: 10000 })
+    assert.equal(await reopened.getByRole('combobox', { name: 'Sidebar font size' }).inputValue(), '12')
+    assert.equal(await reopened.getByRole('combobox', { name: 'Theme', exact: true }).evaluate(el =>
+      getComputedStyle(el).backgroundColor === getComputedStyle(document.querySelector('.theme-preview')).backgroundColor), true)
+    await reopened.getByRole("combobox", { name: "Theme", exact: true }).selectOption("forest", { timeout: 10000 })
+    await page.locator('.app-shell[data-theme="forest"]').waitFor()
+    await reopened.close()
+    assert.deepEqual(await readOutput(), output)
+    assert.equal(await page.locator('.terminal-surface[data-visible="true"] .xterm-rows').evaluate(el => el.textContent.includes("ROCKER_FIRST")), true)
+    await checkTerminal(page, "AFTER_SETTINGS")
+    // The first shell changes directory normally, with no OSC 7 integration.
+    await page.keyboard.type("cd /var", { delay: 15 })
+    await page.keyboard.press("Enter")
+    await checkTerminal(page, "FIRST_DIRECTORY")
+    console.log("ROCKER_SETTINGS_WINDOW=PASS native,reuse,trust,theme-sync,reopen,live-PTY")
+    await menu(firstSsh, "Duplicate")
+    const secondSsh = button("SSH Fixture (1)")
+    await secondSsh.waitFor()
+    await page.waitForFunction(async () => (await window.rocker.history.list()).filter(item => item.kind === "ssh" && item.outcome === "connected" && !item.endedAt).length === 2)
+    await checkTerminal(page, "SECOND")
+    // Only this controlled fixture emits a shell integration signal. The client never types it.
+    await page.keyboard.type("cd /tmp && printf '\\033]7;file://127.0.0.1/tmp\\007'", { delay: 15 })
+    await page.keyboard.press("Enter")
+    await checkTerminal(page, "DIRECTORY")
+    const bounds = selector => page.locator(selector).evaluate(node => {
+      const { top, bottom, height } = node.getBoundingClientRect()
+      return { top, bottom, height }
+    })
+    const terminalBounds = await bounds('.terminal-surface[data-visible="true"] .xterm')
+    const stageBounds = await bounds('.workspace-stage')
+    assert.equal(await page.locator('.terminal-surface[data-visible="true"] .xterm-viewport').evaluate(node =>
+      getComputedStyle(node).backgroundColor === getComputedStyle(document.querySelector('.session-activate-button[aria-current="page"]')).backgroundColor), true)
+    const location = page.locator('[data-pane="remote"]:visible .sftp-pane-breadcrumb [aria-current="location"]')
+    await button("Open SFTP").click()
+    await location.filter({ hasText: /^tmp$/ }).waitFor()
+    const filesBounds = await bounds('.sftp-workspace-page:visible')
+    console.log('ROCKER_VIEW_BOUNDS', { stageBounds, terminalBounds, filesBounds })
+    assert.deepEqual(terminalBounds, stageBounds)
+    assert.deepEqual(filesBounds, stageBounds)
+    assert.equal(await secondSsh.getAttribute("aria-current"), "page")
+    await button("Show Terminal").click()
+    await button("Show SFTP").click()
+    await location.filter({ hasText: /^tmp$/ }).waitFor()
+    await menu(firstSsh, "Open SFTP")
+    await location.filter({ hasText: /^var$/ }).waitFor()
+    console.log("ROCKER_ELECTRON_PTY_DIRECTORY=PASS context-menu-without-OSC7,duplicate-with-OSC7")
+    assert.equal(await firstSsh.getAttribute("aria-current"), "page")
+    assert.equal(await page.locator('.session-activate-button[data-session-kind="sftp"]').count(), 0)
+    const hidden = page.locator('[data-pane="remote"]:visible').getByRole("checkbox")
+    await hidden.check()
+    const verify = page.getByRole("checkbox", { name: "Verify SHA-256" })
+    await verify.check()
+    await button("Open Forwarding").click()
+    await page.locator('.pf-screen[data-mode="host"]').waitFor()
+    assert.equal(await button("PF Fixture").count(), 0)
+    await button("Scan remote services").click()
+    await page.locator('.scan:enabled').waitFor()
+    await discoveredTarget.click()
+    assert.equal(await page.getByLabel("Remote port", { exact: true }).inputValue(), String(remotePort))
+    const reservation = createServer()
+    reservation.listen(0, "127.0.0.1")
+    await once(reservation, "listening")
+    const localPort = reservation.address().port
+    await new Promise(resolve => reservation.close(resolve))
+    await page.getByLabel("Profile name", { exact: true }).fill("Fixture")
+    await page.getByLabel("Local port", { exact: true }).fill(String(localPort))
+    await button("Save and start").click()
+    await page.locator('.pf-screen .wire[data-state="forwarding"]').waitFor()
+    const [rule] = await page.evaluate(id => window.rocker.ports.listForHost(id), profile.id)
+    assert.equal(rule.runtime.status, "forwarding")
+    assert.equal(rule.runtime.localPort, localPort)
+    assert.equal(rule.runtime.remotePort, remotePort)
+    lastForwardedAt = rule.profile.lastForwardedAt
+    assert.ok(Number.isFinite(Date.parse(lastForwardedAt)))
+    const checkForward = async () => {
+      const result = await fetch(`http://127.0.0.1:${localPort}`, { signal: AbortSignal.timeout(5000), headers: { connection: "close" } })
+      assert.equal(await result.text(), "rocker-loopback")
+    }
+    await checkForward()
+    await page.locator('.pf-parent').click()
+    await page.waitForFunction(async () => (await window.rocker.history.list()).filter(item => item.kind === 'pf' && item.endedAt).length >= 2)
+    const history = await page.evaluate(async () => window.rocker.history.list())
+    for (const kind of ['ssh', 'sftp', 'pf']) {
+      const child = history.find(item => item.kind === kind)
+      assert.ok(child && history.some(parent => parent.kind === 'connection' && parent.id === child.parentId && parent.hostId === child.hostId), kind)
+    }
+    assert.ok(history.some(item => item.kind === 'connection' && !item.endedAt))
+    await page.locator('.pf-screen[data-mode="global"]').waitFor()
+    await page.locator('.overview .wire[data-state="forwarding"]').waitFor()
+    assert.equal(await page.locator('.pf-screen .scan, .bay-discovery').count(), 0)
+    assert.equal(await page.locator('.overview .destination code').textContent(), String(remotePort))
+    await checkForward()
+    // The headless Linux backend cannot display native dialogs. Decline once, then accept.
+    await page.evaluate(() => {
+      const native = window.confirm
+      window.fixturePrompts = []
+      window.confirm = message => {
+        window.fixturePrompts.push(message)
+        if (window.fixturePrompts.length === 1) return false
+        window.confirm = native
+        return true
+      }
+    })
+    await menu(firstSsh, "Close")
+    await page.waitForFunction(() => window.fixturePrompts.length === 1)
+    assert.equal(await firstSsh.count(), 1)
+    await checkForward()
+    await menu(firstSsh, "Close")
+    await firstSsh.waitFor({ state: "detached" })
+    const confirmations = await page.evaluate(() => window.fixturePrompts)
+    assert.equal(confirmations.length, 2)
+    for (const text of confirmations) assert.match(text, /Port Forwarding/)
+    await checkForward()
+    await button("SFTP Fixture").click()
+    assert.equal(await hidden.isChecked(), true)
+    assert.equal(await verify.isChecked(), true)
+    await secondSsh.click()
+    assert.equal(await page.locator(".xterm:visible .xterm-rows").evaluate(rows => rows.textContent.includes("ROCKER_SECOND")), true)
+    await menu(secondSsh, "Show SFTP")
+    await location.filter({ hasText: /^tmp$/ }).waitFor()
+    await menu(secondSsh, "Close SFTP")
+    await button("Open SFTP").waitFor()
+    await checkForward()
+    const [other] = await Promise.all([
+      app.waitForEvent("window", { timeout: 10000 }), menu(secondSsh, "Duplicate in a new window")
+    ])
+    other.on("pageerror", error => errors.push(error.name))
+    await other.waitForFunction(async () => window.rocker && (await window.rocker.history.list()).filter(item => item.kind === "ssh" && item.outcome === "connected" && !item.endedAt).length === 2, undefined, { timeout: 10000 })
+    await checkTerminal(other, "WINDOW")
+    const blocked = await other.evaluate(async id => {
+      try { await window.rocker.ports.removeProfile(id); return false }
+      catch (error) { return error.message.includes("another window") }
+    }, rule.profile.id)
+    assert.equal(blocked, true)
+    await other.close()
+    await checkTerminal(page, "SURVIVES")
+    await checkForward()
+    const savedActivity = () => page.evaluate(async id => (await window.rocker.ports.listForHost(id))[0].profile.lastForwardedAt, profile.id)
+    const restart = () => page.evaluate(id => window.rocker.ports.startProfile(id), rule.profile.id)
+    await restart()
+    assert.equal(await savedActivity(), lastForwardedAt, "An already active listener must not reorder the overview")
+    await page.evaluate(id => window.rocker.ports.stop(id), rule.runtime.id)
+    reservation.listen(localPort, "127.0.0.1")
+    await once(reservation, "listening")
+    try {
+      await assert.rejects(restart(), /LOCAL_PORT_IN_USE/)
+      assert.equal(await savedActivity(), lastForwardedAt, "Failed activation must not reorder the overview")
+    } finally {
+      await new Promise(resolve => reservation.close(resolve))
+    }
+    const resumed = await restart()
+    const resumedAt = await savedActivity()
+    assert.ok(Date.parse(resumedAt) > Date.parse(lastForwardedAt))
+    lastForwardedAt = resumedAt
+    await checkForward()
+    await page.evaluate(id => window.rocker.ports.stop(id), resumed.id)
+    assert.deepEqual(errors, [])
+  } finally {
+    target.close()
+    challenge.close()
+    await app.close()
+  }
+
+  const reopened = await launch()
+  try {
+    await reopened.page.getByRole("button", { name: `Fixture, SSH, ${username}` }).waitFor()
+    assert.equal(await reopened.page.locator(".terminal-connection-overlay, [data-session-id]").count(), 0)
+    assert.equal(await reopened.page.evaluate(async () => (await window.rocker.ports.list()).length), 0)
+    const saved = await reopened.page.evaluate(id => window.rocker.ports.listForHost(id), profile.id)
+    assert.equal(saved.length, 1)
+    assert.equal(saved[0].profile.lastForwardedAt, lastForwardedAt)
+    assert.equal(await reopened.page.evaluate(async () => (await window.rocker.hostKeys.list()).entries.length), 2)
+    assert.equal(await reopened.page.evaluate(async () => (await window.rocker.credentials.protectionStatus()).vaultState), "locked")
+    await reopened.page.evaluate(password => window.rocker.credentials.unlockVault(password), vaultPassword)
+    const result = await reopened.page.evaluate(id => window.rocker.hosts.testConnection(id), profile.id)
+    assert.equal(result.status, "reachable", result.reason)
+  } finally {
+    await reopened.app.close()
+  }
+  console.log("ROCKER_ELECTRON_LOCAL=PASS first-launch,key-only,keyboard-auth,key-plus-code,Escape,Vault,probe,PF-scan-without-PTY,two-PTY,xterm-IO,SFTP-home,OSC7-per-PTY,SHA256-option,PF-discover-save-start,PF-page-close,PF-close-confirm-stub,PF-owner-guard,PF-overview-recency,duplicate-window,cold-restart,saved-rule,Trust,Vault-unlock")
+}

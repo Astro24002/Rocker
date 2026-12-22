@@ -6,7 +6,7 @@ import { sanitizeDiagnosticExport } from "./sanitize"
 
 export interface DiagnosticExportContext {
   logger: Pick<DiagnosticLogger, "snapshot">
-  settings: AppSettings
+  settings?: AppSettings
   appVersion?: string
   platform?: string
   arch?: string

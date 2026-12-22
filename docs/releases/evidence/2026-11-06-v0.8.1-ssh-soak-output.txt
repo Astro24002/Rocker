@@ -1,0 +1,8 @@
+RUN  v4.1.11 /home/rock/Rocker
+
+ROCKER_SOAK_SUMMARY={"durationMs":1800000,"iterations":6195,"failures":0,"reconnects":6195,"maximumResources":{"connection":{"connections":1,"leases":3,"readyWaiters":0,"retryTimers":1,"connectingTransports":0,"pendingRequests":1},"terminal":{"sessions":2,"channels":2,"outputPumps":2,"activeAttempts":2,"recoveryWaiters":0,"queuedShells":2},"forwarding":{"forwards":1,"listeners":1,"activationTasks":1}},"finalResourcesAtBaseline":true,"finalRssGrowthRatio":1.1959321773232343,"rssMedians":{"baseline":213065728,"final":254812160}}
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  07:30:31
+   Duration  1800.55s (transform 202ms, setup 0ms, import 271ms, tests 1800.19s, environment 0ms)

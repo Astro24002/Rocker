@@ -6,8 +6,9 @@ export type StorageKind =
   | "credentials"
   | "hostKeys"
   | "imports"
+  | "forwarding"
 
-export type StorageFailureReason = "corrupt" | "permission" | "unavailable" | "recovery-failed"
+export type StorageFailureReason = "corrupt" | "permission" | "unavailable" | "recovery-failed" | "conflict"
 
 export type StorageDiagnosticAction = "read-failed" | "write-failed" | "recovery-failed"
 

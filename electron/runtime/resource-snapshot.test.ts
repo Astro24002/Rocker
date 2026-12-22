@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { runtimeResourcesAtBaseline, type RuntimeResourceSnapshot } from "./resource-snapshot"
 
 const baseline: RuntimeResourceSnapshot = {
-  connection: { connections: 0, leases: 0, readyWaiters: 0, retryTimers: 0, connectingTransports: 0 },
+  connection: { connections: 0, leases: 0, readyWaiters: 0, retryTimers: 0, connectingTransports: 0, pendingRequests: 0 },
   terminal: { sessions: 0, channels: 0, outputPumps: 0, activeAttempts: 0, recoveryWaiters: 0, queuedShells: 0 },
   forwarding: { forwards: 0, listeners: 0, activationTasks: 0 }
 }
@@ -13,6 +13,10 @@ describe("runtime resource snapshots", () => {
     expect(runtimeResourcesAtBaseline({
       ...baseline,
       terminal: { ...baseline.terminal, queuedShells: 1 }
+    })).toBe(false)
+    expect(runtimeResourcesAtBaseline({
+      ...baseline,
+      connection: { ...baseline.connection, pendingRequests: 1 }
     })).toBe(false)
   })
 

@@ -36,6 +36,19 @@ describe("CredentialVault protection modes", () => {
     await expect(vault.protectionStatus()).resolves.toMatchObject({ mode: "keychain", keychainAvailable: false })
   })
 
+  it("distinguishes an absent optional key passphrase from an unreadable saved one", async () => {
+    const values = new Map([["protected:passphrase", "encrypted"]])
+    const vault = new CredentialVault(values, unavailableCipher())
+    await expect(vault.get("unprotected", "passphrase")).resolves.toBeUndefined()
+    await expect(vault.clear("unprotected", "passphrase")).resolves.toBeUndefined()
+    await expect(vault.clear("unprotected", "password")).resolves.toBeUndefined()
+    await expect(vault.clear("protected", "passphrase")).rejects.toThrow("Platform credential encryption is unavailable")
+    await expect(vault.get("protected", "passphrase")).rejects.toThrow("Platform credential encryption is unavailable")
+    await expect(vault.get("unprotected", "password")).rejects.toThrow("Platform credential encryption is unavailable")
+    await expect(vault.set("unprotected", "passphrase", "test")).rejects.toThrow("Platform credential encryption is unavailable")
+    expect([...values]).toEqual([["protected:passphrase", "encrypted"]])
+  })
+
   it("moves stable credential references into an unlocked Vault and back to keychain", async () => {
     const directory = await temporaryDirectory()
     const values = new JsonCredentialValueStore(join(directory, "credentials.json"))
@@ -52,6 +65,7 @@ describe("CredentialVault protection modes", () => {
 
     vault.lockVault()
     await expect(vault.get("host-a", "password")).rejects.toThrow("Credential Vault is locked")
+    await expect(vault.get("host-a", "passphrase")).rejects.toThrow("Credential Vault is locked")
     await vault.unlockVault("vault password")
     await vault.disableVault()
 

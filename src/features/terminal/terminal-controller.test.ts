@@ -4,6 +4,27 @@ import { TerminalController, type TerminalPreferences, type TerminalWriteAdapter
 const sessionId = "11111111-1111-4111-8111-111111111111"
 
 describe("TerminalController", () => {
+  it("accepts only matching remote directory reports during the current PTY write", () => {
+    const { controller, terminal, callbacks } = createHarness()
+    controller.setChannelGeneration(1)
+    controller.setConnected(true)
+    controller.acceptOutput({ sessionId, channelGeneration: 1, sequence: 1, bytes: Uint8Array.of(1) })
+    controller.reportDirectory("file://HOST/var/log%20data")
+    expect(controller.remoteDirectory("host", 1)).toBe("/var/log data")
+    expect(controller.remoteDirectory("nested", 1)).toBeUndefined()
+    for (const invalid of ["file:///tmp", "https://host/a", "file://user@host/a", "file://host/%2e%2e/etc", "file://host/%00", "file://host/%ZZ", "file://host//etc", "file://host/a%2fb"]) {
+      controller.reportDirectory("file://host/valid")
+      controller.reportDirectory(invalid)
+      expect(controller.remoteDirectory("host", 1)).toBeUndefined()
+    }
+    controller.reportDirectory("file://host/old")
+    controller.setChannelGeneration(2)
+    controller.reportDirectory("file://host/stale")
+    terminal.completeNextWrite()
+    expect(controller.remoteDirectory("host", 2)).toBeUndefined()
+    expect(callbacks.onInput).not.toHaveBeenCalled()
+  })
+
   it("acknowledges a packet only after xterm accepts it", () => {
     const { controller, terminal, callbacks } = createHarness()
     controller.setChannelGeneration(2)

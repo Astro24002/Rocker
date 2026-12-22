@@ -13,7 +13,7 @@ const categories = new Set<DiagnosticCategory>(["connection", "session", "forwar
 const reasons = new Set<DiagnosticReason>([
   "network", "timeout", "dns", "authentication", "host-key-changed", "host-key-rejected",
   "configuration", "channel-ended", "local-port-in-use", "cancelled", "unknown",
-  "corrupt", "permission", "unavailable", "recovery-failed",
+  "corrupt", "permission", "unavailable", "recovery-failed", "conflict",
   "output-limit", "channel-error"
 ])
 const sensitiveKeys = /password|passphrase|private.?key|identity.?file|agent|path|command|hostname|username|terminal.?input|terminal.?output|remote.?file|ssh.?config|fingerprint/i

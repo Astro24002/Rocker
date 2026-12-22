@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
+import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
 
 type DependencyMap = Record<string, string>
@@ -33,6 +34,8 @@ type BuilderConfig = {
 
 type WorkflowConfig = {
   jobs?: {
+    soak?: { if?: string }
+    release?: { if?: string }
     package?: {
       strategy?: {
         matrix?: {
@@ -84,7 +87,7 @@ const sortedKeys = (dependencies: DependencyMap | undefined) => Object.keys(depe
 
 describe("desktop packaging metadata", () => {
   it("keeps package and lock metadata on the same release version", () => {
-    expect(packageJson.version).toMatch(/^\d+\.\d+\.\d+$/)
+    expect(packageJson.version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/)
     expect(lockfile.version).toBe(packageJson.version)
     expect(lockfile.packages[""].version).toBe(packageJson.version)
   })
@@ -149,7 +152,7 @@ describe("desktop packaging metadata", () => {
           artifacts: "release/Rocker-v*-x64.exe\nrelease/Rocker-v*-arm64.exe\n"
         },
         {
-          os: "macos-14",
+          os: "macos-15",
           command: "npm run dist:mac",
           artifacts: "release/Rocker-v*.dmg\nrelease/Rocker-v*.zip\n"
         }
@@ -160,10 +163,15 @@ describe("desktop packaging metadata", () => {
     expect(workflow).toContain("npm run typecheck")
     expect(workflow).toContain("npm run build")
     expect(workflow).toContain("workflow_dispatch:")
-    expect(soakJob).toContain("if: startsWith(github.ref, 'refs/tags/v1.') || github.event_name == 'workflow_dispatch'")
+    expect(workflowConfig.jobs?.soak?.if).toBeDefined()
     expect(soakJob).toContain("timeout-minutes: 45")
-    expect(soakJob).toContain("npm run test:soak")
-    expect(releaseJob).toMatch(/if:\s*always\(\).*needs\.package\.result == 'success'.*needs\.soak\.result == 'success'.*needs\.soak\.result == 'skipped'/s)
+    expect(soakJob).toContain("npm run test:soak -- --release-gate | tee soak.log")
+    expect(soakJob).toContain("timeout-minutes: 36")
+    expect(soakJob).toContain("grep -q '^ROCKER_SOAK_SUMMARY=' soak.log")
+    expect(soakJob).toContain("set -o pipefail")
+    expect(soakJob).toContain("git rev-parse HEAD > soak-source.txt")
+    expect(soakJob).toContain("name: ssh-soak-${{ github.sha }}")
+    expect(releaseJob).toMatch(/needs\.package\.result == 'success' && needs\.soak\.result == 'success'/)
     expect(releaseJob).toMatch(/needs:\s*\[package, soak\]/)
     expect(workflow).toContain("npm audit --omit=dev --audit-level=moderate")
     expect(workflow).toContain("env npm_config_registry=https://registry.npmjs.org")
@@ -171,19 +179,15 @@ describe("desktop packaging metadata", () => {
     expect(workflow).toContain("node scripts/audit-production.mjs")
     expect(workflow).toContain("https://api.osv.dev/v1/querybatch")
     expect(workflow).toContain("::error::")
-    expect(workflow).toContain("mkdir -p release-publish")
+    expect(workflow).toContain("node scripts/release-candidate.mjs record")
     expect(workflow).toContain("release/Rocker-v*-x64.exe")
     expect(workflow).toContain("release/Rocker-v*-arm64.exe")
     expect(workflow).not.toContain("release/Rocker-v*.exe")
     expect(releaseJob).toMatch(/steps:\s+- uses: actions\/checkout@v4/)
-    expect(workflow).toContain("cp \"$asset\" \"release-publish/$asset_name\"")
-    expect(workflow).toContain("node scripts/verify-release-assets.mjs \"$release_version\" release-publish")
-    expect(workflow).toContain("--jq '.assets | map(.name) | .[]' || true")
-    expect(workflow).toMatch(/gh release upload \"\$GITHUB_REF_NAME\" \"\$asset\"/)
-    expect(workflow).not.toMatch(/gh release (?:create|upload).*release\/\*/)
-    for (const asset of ["x64.exe", "arm64.exe", "x64.dmg", "arm64.dmg", "x64.zip", "arm64.zip"]) {
-      expect(workflow).toContain(`Rocker-v${"${release_version}"}-${asset}`)
-    }
+    expect(releaseJob).toContain("pattern: proof-*")
+    expect(releaseJob).toContain("node scripts/release-candidate.mjs publish")
+    expect(releaseJob).not.toMatch(/delete-asset|--clobber/)
+    expect(evaluateWorkflowCondition(workflowConfig.jobs?.release?.if, "refs/tags/v0.8.1", "workflow_dispatch")).toBe(false)
   })
 
   it("provides explicit cross-platform packaging checks", () => {
@@ -213,11 +217,41 @@ describe("desktop packaging metadata", () => {
     expect(workflow).toContain("release/Rocker-v*-arm64.exe")
     expect(workflow).toContain("release/Rocker-v*.dmg")
     expect(workflow).toContain("release/Rocker-v*.zip")
-    expect(workflow).toContain("The long soak is a v1 release gate")
-    expect(workflow).toContain("v0 releases use the local short soak")
-    expect(soakJob).toContain("startsWith(github.ref, 'refs/tags/v1.')")
+    expect(soakJob).toContain("startsWith(github.ref, 'refs/tags/v')")
     expect(soakJob).toContain("timeout-minutes: 45")
     expect(workflow).not.toMatch(/dist:(?:linux|android|ios)/i)
+  })
+
+  it.each([
+    ["refs/tags/v0.8.1-rc.5", "push", true],
+    ["refs/tags/v0.8.1", "push", true],
+    ["refs/tags/v0.9.0-rc.1", "push", true],
+    ["refs/tags/v1.0.0", "push", true],
+    ["refs/tags/v0.7.2", "push", true],
+    ["refs/heads/main", "push", false],
+    ["refs/pull/5/merge", "pull_request", false],
+    ["refs/heads/main", "workflow_dispatch", true]
+  ])("selects SSH gate evidence for %s on %s", (ref, event, expected) => {
+    const workflow = parseYaml(readFileSync(".github/workflows/build.yml", "utf8")) as WorkflowConfig
+    expect(evaluateWorkflowCondition(workflow.jobs?.soak?.if, ref, event)).toBe(expected)
+  })
+
+  it.each([
+    ["refs/tags/v0.8.1-rc.5", "success", "success", true],
+    ["refs/tags/v0.8.1", "success", "skipped", false],
+    ["refs/tags/v0.8.1-rc.5", "success", "skipped", false],
+    ["refs/tags/v0.9.0-rc.1", "success", "skipped", false],
+    ["refs/tags/v1.0.0", "success", "skipped", false],
+    ["refs/tags/v0.8.1-rc.5", "success", "failure", false],
+    ["refs/tags/v0.8.1-rc.5", "success", "cancelled", false],
+    ["refs/tags/v0.8.1-rc.5", "failure", "success", false],
+    ["refs/tags/v0.7.2", "success", "skipped", false],
+    ["refs/tags/v0.8.1", "success", "failure", false],
+    ["refs/tags/v0.8.1", "success", "success", true],
+    ["refs/heads/main", "success", "success", false]
+  ])("checks release admission for %s with package=%s and soak=%s", (ref, packaged, soak, expected) => {
+    const workflow = parseYaml(readFileSync(".github/workflows/build.yml", "utf8")) as WorkflowConfig
+    expect(evaluateWorkflowCondition(workflow.jobs?.release?.if, ref, "push", packaged, soak)).toBe(expected)
   })
 
   it("keeps the v0.4 implementation evidence and smoke checklist present", () => {
@@ -254,3 +288,13 @@ describe("desktop packaging metadata", () => {
     }
   })
 })
+
+function evaluateWorkflowCondition(condition: string | undefined, ref: string, event: string, packaged = "success", soak = "success"): unknown {
+  if (!condition) throw new Error("Workflow condition is missing")
+  return runInNewContext(condition, {
+    github: { ref, event_name: event },
+    needs: { package: { result: packaged }, soak: { result: soak } },
+    always: () => true,
+    startsWith: (value: string, prefix: string) => value.toLowerCase().startsWith(prefix.toLowerCase())
+  }, { timeout: 1000 })
+}

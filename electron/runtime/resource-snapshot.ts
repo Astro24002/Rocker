@@ -4,6 +4,7 @@ export interface ConnectionResourceSnapshot {
   readyWaiters: number
   retryTimers: number
   connectingTransports: number
+  pendingRequests: number
 }
 
 export interface TerminalResourceSnapshot {

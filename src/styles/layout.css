@@ -6,6 +6,17 @@
   background: var(--workspace-bg);
 }
 
+.app-shell.settings-window {
+  --workspace-raised: var(--raised);
+  --workspace-hover: var(--sidebar-hover);
+  flex-direction: column;
+  color: var(--text-primary);
+}
+
+.settings-window > .settings-view { flex: 1; min-height: 0; }
+.settings-window > .settings-view > .view-header { min-height: 62px; padding: 12px 24px; border: none; }
+.settings-window > .settings-view > .view-header .view-eyebrow { display: none; }
+
 .window-chrome {
   display: flex;
   height: 32px;
@@ -29,6 +40,19 @@
 
 .window-chrome[data-platform="darwin"] .window-drag-region {
   order: 1;
+}
+
+.window-chrome[data-platform="darwin"] .window-view-switch {
+  order: 2;
+}
+
+.window-chrome:not([data-platform="darwin"]) .window-view-switch::after {
+  content: "";
+  width: 1px;
+  height: 16px;
+  align-self: center;
+  background: currentColor;
+  opacity: 0.3;
 }
 
 .window-drag-region {
@@ -61,6 +85,24 @@
 .window-controls .window-close:hover {
   color: var(--text-primary);
   background: var(--danger);
+}
+
+.workspace[data-active-view="sftp"] > .window-chrome {
+  color: var(--sftp-workspace-muted);
+  background: var(--sftp-workspace-canvas);
+}
+
+.workspace[data-active-view="sftp"] > .window-chrome .window-controls button {
+  color: var(--sftp-workspace-secondary);
+}
+
+.workspace[data-active-view="sftp"] > .window-chrome .window-controls button:hover {
+  color: var(--sftp-workspace-text);
+  background: var(--sftp-workspace-hover);
+}
+
+.workspace[data-active-view="sftp"] > .window-chrome .window-controls .window-close:hover {
+  color: var(--sftp-workspace-text);
 }
 
 .sidebar {
@@ -160,6 +202,133 @@
   height: 100%;
 }
 
+.session-content-host {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.workspace-picker-view {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.workspace-picker-list {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
+  align-content: start;
+  gap: 12px;
+  overflow: auto;
+  padding: 22px 30px;
+}
+
+.workspace-picker-row {
+  display: flex;
+  min-height: 62px;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text-primary);
+  background: var(--raised);
+  cursor: pointer;
+  text-align: left;
+}
+
+.workspace-picker-row:hover { border-color: var(--accent); background: var(--workspace-hover); }
+.workspace-picker-row span { display: grid; min-width: 0; gap: 3px; }
+.workspace-picker-row small { color: var(--text-muted); }
+
+.sftp-workspace-shell {
+  --sftp-canvas: var(--sftp-workspace-canvas);
+  --sftp-pane: var(--sftp-workspace-pane);
+  --sftp-header: var(--sftp-workspace-header);
+  --sftp-line: var(--sftp-workspace-line);
+  --sftp-line-strong: var(--sftp-workspace-line-strong);
+  --sftp-text: var(--sftp-workspace-text);
+  --sftp-text-secondary: var(--sftp-workspace-secondary);
+  --sftp-text-muted: var(--sftp-workspace-muted);
+  --sftp-hover: var(--sftp-workspace-hover);
+  --sftp-selected: var(--sftp-workspace-selected);
+  --sftp-folder: var(--accent);
+  --sftp-folder-surface: var(--accent-soft);
+  --sftp-focus: var(--focus);
+  --sftp-danger: var(--danger);
+  --sftp-danger-strong: var(--danger);
+  --sftp-danger-surface: var(--danger-hover);
+  --sftp-brand-deep: var(--sftp-workspace-text);
+  --sftp-text-row: var(--sftp-workspace-secondary);
+  --sftp-text-strong: var(--sftp-workspace-text);
+  --sftp-text-description: var(--sftp-workspace-secondary);
+  --sftp-line-subtle: var(--sftp-workspace-line-subtle);
+  --sftp-status-success: var(--success);
+  --sftp-status-warning: var(--warning);
+  --sftp-progress-track: var(--sftp-workspace-line-strong);
+  --sftp-menu-shadow: var(--overlay-shadow-soft);
+  display: grid;
+  width: 100%;
+  height: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+  color-scheme: light;
+  color: var(--sftp-text);
+  background: var(--sftp-canvas);
+}
+
+.workspace-stage[data-sftp-split="true"] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  gap: 1px;
+  background: var(--sftp-workspace-line-strong);
+}
+
+.workspace-stage[data-sftp-split="true"] .sftp-workspace-page {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sftp-workspace-stage {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--sftp-pane);
+}
+
+.sftp-workspace-page {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  color: var(--sftp-text);
+  background: var(--sftp-line-strong);
+}
+
+.sftp-file-pane {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  grid-template-rows: 58px 42px 38px minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--sftp-pane);
+}
+
 .ports-content,
 .settings-list {
   min-width: 0;
@@ -167,6 +336,23 @@
   flex: 1;
   overflow-y: auto;
   padding: 18px 30px;
+}
+
+@media (max-width: 980px) {
+  .ports-content {
+    padding: 16px 18px;
+  }
+}
+
+@media (max-width: 680px) {
+  .view-header-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .forwarding-form-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .settings-list {
@@ -194,6 +380,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  container-type: inline-size;
 }
 
 .terminal-workspace,
@@ -215,6 +402,8 @@
 .terminal-stack {
   position: relative;
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .terminal-stack[data-split="true"] {
@@ -226,9 +415,22 @@
 
 .terminal-surface {
   position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
   min-height: 0;
-  padding: 18px 12px 12px 18px;
-  background: var(--workspace-bg);
+  background: var(--terminal-bg);
+}
+
+/* FitAddon measures the parent and subtracts the xterm element's own padding. */
+.terminal-surface > .xterm {
+  height: 100%;
+  padding-inline: 18px 12px;
+}
+
+/* The absolute viewport also paints behind xterm's horizontal padding. */
+.terminal-surface .xterm .xterm-viewport {
+  background-color: var(--terminal-bg);
 }
 
 .drawer-backdrop {

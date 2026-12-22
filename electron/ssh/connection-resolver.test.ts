@@ -15,6 +15,94 @@ const profile = {
 const owner: RuntimeOwner = { webContentsId: 21, rendererGeneration: 1 }
 
 describe("createConnectionResolver", () => {
+  it("does not read any store for an already cancelled request", async () => {
+    const dependencies = createDependencies()
+    const hosts = vi.spyOn(dependencies.hosts, "list")
+    const settings = vi.spyOn(dependencies.settings, "get")
+    const credentials = vi.spyOn(dependencies.credentials, "get")
+    const hostKeys = vi.spyOn(dependencies.hostKeys, "get")
+    const controller = new AbortController()
+    controller.abort()
+
+    await expect(createConnectionResolver(dependencies)({ hostId: profile.id, owner, kind: "terminal", signal: controller.signal })).rejects.toMatchObject({ reason: "cancelled" })
+
+    expect(hosts).not.toHaveBeenCalled()
+    expect(settings).not.toHaveBeenCalled()
+    expect(credentials).not.toHaveBeenCalled()
+    expect(hostKeys).not.toHaveBeenCalled()
+  })
+
+  it.each(["success", "failure"] as const)("does not load credentials after a cancelled settings read returns %s", async (outcome) => {
+    const dependencies = createDependencies()
+    let finish!: () => void
+    const gate = new Promise<void>((resolve) => { finish = resolve })
+    const original = dependencies.settings.get
+    dependencies.settings.get = async () => {
+      await gate
+      if (outcome === "failure") throw new Error("Private settings failure")
+      return original()
+    }
+    const credentials = vi.spyOn(dependencies.credentials, "get")
+    const hostKeys = vi.spyOn(dependencies.hostKeys, "get")
+    const controller = new AbortController()
+    const pending = createConnectionResolver(dependencies)({ hostId: profile.id, owner, kind: "sftp", signal: controller.signal })
+    const rejected = expect(pending).rejects.toMatchObject({ reason: "cancelled" })
+    controller.abort()
+    finish()
+    await rejected
+    expect(credentials).not.toHaveBeenCalled()
+    expect(hostKeys).not.toHaveBeenCalled()
+  })
+
+  it.each(["success", "failure"] as const)("does not return late credentials after cancellation and %s", async (outcome) => {
+    const dependencies = createDependencies()
+    let finish!: () => void
+    let markStarted!: () => void
+    const gate = new Promise<void>((resolve) => { finish = resolve })
+    const started = new Promise<void>((resolve) => { markStarted = resolve })
+    dependencies.credentials.get = async () => {
+      markStarted()
+      await gate
+      if (outcome === "failure") throw new Error("Private credential failure")
+      return "private credential"
+    }
+    const controller = new AbortController()
+    const pending = createConnectionResolver(dependencies)({ hostId: profile.id, owner, kind: "forward", signal: controller.signal })
+    const rejected = expect(pending).rejects.toMatchObject({ reason: "cancelled" })
+    await started
+    controller.abort()
+    finish()
+    await rejected
+  })
+
+  it("skips the agent lookup when a pending Trust read completes after cancellation", async () => {
+    const agentPath = vi.fn(() => "/tmp/ssh-agent")
+    const dependencies = createDependencies({ profile: { ...profile, authMethod: "agent" }, agentPath })
+    let finish!: () => void
+    let markStarted!: () => void
+    const gate = new Promise<void>((resolve) => { finish = resolve })
+    const started = new Promise<void>((resolve) => { markStarted = resolve })
+    dependencies.hostKeys.get = async () => { markStarted(); await gate; return "SHA256:first-key" }
+    const controller = new AbortController()
+    const pending = createConnectionResolver(dependencies)({ hostId: profile.id, owner, kind: "terminal", signal: controller.signal })
+    const rejected = expect(pending).rejects.toMatchObject({ reason: "cancelled" })
+    await started
+    controller.abort()
+    finish()
+    await rejected
+    expect(agentPath).not.toHaveBeenCalled()
+  })
+
+  it("does not return a configuration if the agent lookup cancels its request", async () => {
+    const controller = new AbortController()
+    const resolve = createConnectionResolver(createDependencies({
+      profile: { ...profile, authMethod: "agent" },
+      agentPath: () => { controller.abort(); return "/tmp/ssh-agent" }
+    }))
+
+    await expect(resolve({ hostId: profile.id, owner, kind: "terminal", signal: controller.signal })).rejects.toMatchObject({ reason: "cancelled" })
+  })
+
   it("derives timeout and reuse context from the current credential and verified Host Key", async () => {
     let password = "first-secret"
     let fingerprint = "SHA256:first-key"

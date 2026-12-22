@@ -7,7 +7,9 @@ export type {
   HostEnvironment,
   HostPlatform,
   HostProfile,
+  HostSort,
   HostThemeColor,
+  ThemeId,
   StoredHostDocument,
   StoredTerminalLayout,
   StoredWorkspaceDocument,
@@ -15,7 +17,15 @@ export type {
   StoredWorkspaceWindow
 } from "../../electron/storage/types"
 
-export type { DiscoveredPort, ForwardingInfo, ForwardingSpec, PortSource, PortStatus } from "../../electron/ports/types"
+export type {
+  DiscoveredPort,
+  ForwardingInfo,
+  ForwardingProfileRequest,
+  ForwardingProfileView,
+  ForwardingSpec,
+  PortSource,
+  PortStatus
+} from "../../electron/ports/types"
 export type {
   ConnectionTestResult,
   OwnedTerminalSessionEvent,
@@ -27,3 +37,15 @@ export type {
   TerminalSessionState,
   TerminalStateEvent
 } from "../../electron/ssh/types"
+
+export type {
+  SftpDirectory,
+  SftpDirectoryEntry,
+  SftpEntryType,
+  SftpTransferDirection,
+  SftpTransferStartResult,
+  SftpTransferStatus,
+  SftpTransferTask,
+  SftpWorkspaceInfo,
+  SftpWorkspaceState
+} from "../../electron/sftp/types"

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { I18nProvider } from "../i18n"
+import type { WorkspaceSession } from "../features/terminal/session-state"
 import { Sidebar } from "./Sidebar"
 
 describe("Sidebar session actions", () => {
@@ -11,18 +12,60 @@ describe("Sidebar session actions", () => {
     const { container } = render(<I18nProvider><Sidebar width={58} activeNav="hosts" sessions={[]} onNavigate={onNavigate} /></I18nProvider>)
 
     expect(screen.queryByRole("button", { name: "Personal" })).not.toBeInTheDocument()
-    expect(screen.getByAltText("")).toBeInTheDocument()
+    expect(container.querySelector(".sidebar-brand img")).toBeNull()
+    expect(screen.queryByText("Rocker")).toBeNull()
     expect(container.querySelector(".sidebar[data-compact='true']")).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Local Terminal" })).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Hosts" })).toHaveAttribute("aria-current", "page")
     expect(screen.getByRole("button", { name: "Settings" })).not.toHaveAttribute("aria-current")
     expect(screen.queryByText("Current host")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Rocker" })).not.toBeInTheDocument()
     expect(screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
-      "Hosts", "Trust", "SFTP", "Snippets", "Port Forwarding", "History", "Settings"
+      "Settings", "Hosts", "SFTP", "Port Forwarding", "History"
     ])
     expect(onNavigate).not.toHaveBeenCalled()
     expect(container.querySelector(".sidebar-resizer")).toBeNull()
+
+    fireEvent.click(container.querySelector(".sidebar-brand")!)
+    expect(onNavigate).not.toHaveBeenCalled()
+    const settings = screen.getByRole("button", { name: "Settings" })
+    expect(settings.closest(".sidebar-brand")).not.toBeNull()
+    expect(settings.textContent).toBe("")
+    fireEvent.click(settings)
+    expect(onNavigate).toHaveBeenCalledWith("settings")
+    fireEvent.click(screen.getByRole("button", { name: "Port Forwarding" }))
+    expect(onNavigate).toHaveBeenCalledWith("port-forwarding")
+  })
+
+  it("keeps the brand and gear together only when expanded", () => {
+    const { container } = render(<I18nProvider><Sidebar width={180} activeNav="hosts" onNavigate={vi.fn()} /></I18nProvider>)
+    const brand = container.querySelector(".sidebar-brand")
+    expect(brand).toContainElement(screen.getByAltText(""))
+    expect(brand).toContainElement(screen.getByText("Rocker"))
+    expect(brand).toContainElement(screen.getByRole("button", { name: "Settings" }))
+  })
+
+  it.each([["history", "History"], ["hosts", "Hosts"]] as const)("marks the correct destination for %s", (activeNav, name) => {
+    render(<I18nProvider><Sidebar width={220} activeNav={activeNav} sessions={[session]} activeSessionId={session.id} onNavigate={vi.fn()} /></I18nProvider>)
+
+    expect(screen.getByRole("button", { name })).toHaveAttribute("aria-current", "page")
+    expect(screen.getByRole("button", { name: "SSH G11" })).not.toHaveAttribute("aria-current")
+  })
+
+  it("visually marks only the session whose content is currently on stage", () => {
+    const themeForHost = vi.fn(() => "paper")
+    const { rerender } = render(<I18nProvider><Sidebar width={220} activeNav="terminal" sessions={[session]} activeSessionId={session.id} themeForHost={themeForHost} onNavigate={vi.fn()} /></I18nProvider>)
+
+    expect(screen.getByRole("button", { name: "SSH G11" })).toHaveAttribute("aria-current", "page")
+    expect(screen.getByRole("button", { name: "SSH G11" })).toHaveAttribute("data-theme", "paper")
+    expect(themeForHost).toHaveBeenCalledWith("host-1")
+    expect(screen.getByRole("button", { name: "Hosts" })).not.toHaveAttribute("aria-current")
+
+    rerender(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[session]} activeSessionId={session.id} themeForHost={themeForHost} onNavigate={vi.fn()} /></I18nProvider>)
+    expect(screen.getByRole("button", { name: "SSH G11" })).not.toHaveAttribute("aria-current")
+    expect(screen.getByRole("button", { name: "SSH G11" })).not.toHaveAttribute("data-theme")
+    expect(screen.getByRole("button", { name: "Hosts" })).toHaveAttribute("aria-current", "page")
   })
 
   it("activates a session on left click and opens its menu on right click", () => {
@@ -30,23 +73,71 @@ describe("Sidebar session actions", () => {
     const onSessionActivate = vi.fn()
     render(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[session]} onNavigate={onNavigate} onSessionActivate={onSessionActivate} /></I18nProvider>)
 
-    const sessionButton = screen.getByRole("button", { name: "G11" })
+    const sessionButton = screen.getByRole("button", { name: "SSH G11" })
     fireEvent.click(sessionButton)
     expect(onSessionActivate).toHaveBeenCalledWith("session-1")
-    expect(onNavigate).toHaveBeenCalledWith("terminal")
+    expect(onNavigate).not.toHaveBeenCalled()
     expect(screen.queryByRole("button", { name: /Actions for G11/ })).not.toBeInTheDocument()
 
     fireEvent.contextMenu(sessionButton)
-    expect(screen.getByRole("menu", { name: "Session actions for G11" })).toBeInTheDocument()
-    expect(screen.getByRole("menuitem", { name: "Reconnect" })).toBeInTheDocument()
+    const menu = screen.getByRole("menu", { name: "Session actions for G11" })
+    expect(menu).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "SSH G11" }).closest(".sidebar-session-list")).not.toContainElement(menu)
+    expect(menu).toHaveStyle({ visibility: "visible" })
     expect(screen.getByRole("menuitem", { name: "Duplicate" })).toBeInTheDocument()
+    expect(screen.getByRole("menuitem", { name: "Duplicate in a new window" })).toBeInTheDocument()
     expect(screen.getByRole("menuitem", { name: "Close" })).toBeInTheDocument()
+  })
+
+  it.each(["host-port-forwarding", "port-forwarding"] as const)("selects the PF feature alone for %s", activeNav => {
+    const onNavigate = vi.fn()
+    render(<I18nProvider><Sidebar width={220} activeNav={activeNav} forwardingCount={5} sessions={[session]}
+      activeSessionId={session.id} onNavigate={onNavigate} /></I18nProvider>)
+    const feature = screen.getByRole("button", { name: "Port Forwarding" })
+    expect(feature).toHaveAttribute("aria-current", "page")
+    expect(feature).toHaveAttribute("aria-description", "5 Forwarding")
+    expect(screen.getByRole("button", { name: "SSH G11" })).not.toHaveAttribute("aria-current")
+    fireEvent.click(feature)
+    expect(onNavigate).toHaveBeenCalledWith("port-forwarding")
+  })
+
+  it("dispatches the shared Close command from the row close button without activating the session", () => {
+    const onNavigate = vi.fn()
+    const onSessionActivate = vi.fn()
+    const onSessionCommand = vi.fn()
+    render(<I18nProvider><Sidebar width={220} activeNav="terminal" sessions={[session]} activeSessionId={session.id} onNavigate={onNavigate} onSessionActivate={onSessionActivate} onSessionCommand={onSessionCommand} /></I18nProvider>)
+
+    const closeButton = screen.getByRole("button", { name: "Close G11" })
+    expect(closeButton).toHaveAttribute("title", "Close")
+    fireEvent.click(closeButton)
+
+    expect(onSessionCommand).toHaveBeenCalledExactlyOnceWith("session.close", session)
+    expect(onSessionActivate).not.toHaveBeenCalled()
+    expect(onNavigate).not.toHaveBeenCalled()
+  })
+
+  it("keeps compact session icons visible without a close button, but retains menu Close", () => {
+    const onSessionCommand = vi.fn()
+    const { container } = render(<I18nProvider><Sidebar width={58} activeNav="terminal" sessions={[session]} activeSessionId={session.id} onNavigate={vi.fn()} onSessionCommand={onSessionCommand} /></I18nProvider>)
+
+    const row = screen.getByRole("button", { name: "SSH G11" })
+    expect(container.querySelector(".session-type-icon svg")).toHaveAttribute("width", "14")
+    expect(screen.queryByRole("button", { name: "Close G11" })).not.toBeInTheDocument()
+    fireEvent.contextMenu(row)
+    fireEvent.click(screen.getByRole("menuitem", { name: "Close" }))
+    expect(onSessionCommand).toHaveBeenCalledExactlyOnceWith("session.close", session)
+  })
+
+  it("disables the row close button while the session is closing", () => {
+    render(<I18nProvider><Sidebar width={220} activeNav="terminal" sessions={[{ ...session, state: "closing" }]} activeSessionId={session.id} onNavigate={vi.fn()} onSessionCommand={vi.fn()} /></I18nProvider>)
+
+    expect(screen.getByRole("button", { name: "Close G11" })).toBeDisabled()
   })
 
   it("focuses the session menu and closes it on Escape", () => {
     render(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[session]} onNavigate={vi.fn()} /></I18nProvider>)
 
-    const sessionButton = screen.getByRole("button", { name: "G11" })
+    const sessionButton = screen.getByRole("button", { name: "SSH G11" })
     fireEvent.contextMenu(sessionButton)
     const menu = screen.getByRole("menu", { name: "Session actions for G11" })
 
@@ -59,7 +150,7 @@ describe("Sidebar session actions", () => {
   it.each(["ContextMenu", "F10"] as const)("opens the Session menu with %s keyboard input", (key) => {
     render(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[session]} onNavigate={vi.fn()} /></I18nProvider>)
 
-    const sessionButton = screen.getByRole("button", { name: "G11" })
+    const sessionButton = screen.getByRole("button", { name: "SSH G11" })
     sessionButton.focus()
     fireEvent.keyDown(sessionButton, { key, shiftKey: key === "F10" })
 
@@ -69,7 +160,7 @@ describe("Sidebar session actions", () => {
   it("restores focus to the session row after an outside dismissal", () => {
     render(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[session]} onNavigate={vi.fn()} /></I18nProvider>)
 
-    const sessionButton = screen.getByRole("button", { name: "G11" })
+    const sessionButton = screen.getByRole("button", { name: "SSH G11" })
     fireEvent.contextMenu(sessionButton)
     fireEvent.click(document.body)
 
@@ -80,116 +171,125 @@ describe("Sidebar session actions", () => {
   it("closes a Session menu and restores its origin focus after destination changes", () => {
     const { rerender } = render(<I18nProvider><Sidebar width={220} activeNav="terminal" sessions={[session]} onNavigate={vi.fn()} /></I18nProvider>)
 
-    const sessionButton = screen.getByRole("button", { name: "G11" })
+    const sessionButton = screen.getByRole("button", { name: "SSH G11" })
     fireEvent.contextMenu(sessionButton)
     expect(screen.getByRole("menu", { name: "Session actions for G11" })).toBeInTheDocument()
 
     rerender(<I18nProvider><Sidebar width={58} activeNav="hosts" sessions={[session]} activeSessionId={session.id} onNavigate={vi.fn()} /></I18nProvider>)
 
     expect(screen.queryByRole("menu", { name: "Session actions for G11" })).not.toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "G11" })).toHaveFocus()
-    expect(screen.getByRole("button", { name: "G11" })).toHaveAttribute("data-active", "true")
+    expect(screen.getByRole("button", { name: "SSH G11" })).toHaveFocus()
+    expect(screen.getByRole("button", { name: "SSH G11" })).toHaveAttribute("data-active", "true")
   })
 
   it("clears its row menu when the command palette opens", () => {
     const { rerender } = render(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[session]} onNavigate={vi.fn()} commandPaletteOpen={false} /></I18nProvider>)
 
-    fireEvent.contextMenu(screen.getByRole("button", { name: "G11" }))
+    fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
     expect(screen.getByRole("menu", { name: "Session actions for G11" })).toBeInTheDocument()
 
     rerender(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[session]} onNavigate={vi.fn()} commandPaletteOpen /></I18nProvider>)
     expect(screen.queryByRole("menu", { name: "Session actions for G11" })).not.toBeInTheDocument()
-    fireEvent.contextMenu(screen.getByRole("button", { name: "G11" }))
+    fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
     expect(screen.queryByRole("menu", { name: "Session actions for G11" })).not.toBeInTheDocument()
 
     rerender(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[session]} onNavigate={vi.fn()} commandPaletteOpen={false} /></I18nProvider>)
     expect(screen.queryByRole("menu", { name: "Session actions for G11" })).not.toBeInTheDocument()
   })
 
-  it("keeps Duplicate as a submenu and dispatches the selected existing command id", () => {
+  it("shows the requested flat menu order and duplicates in this window", () => {
     const onSessionCommand = vi.fn()
     render(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[{ ...session, state: "disconnected" }]} onNavigate={vi.fn()} onSessionCommand={onSessionCommand} /></I18nProvider>)
 
-    fireEvent.contextMenu(screen.getByRole("button", { name: "G11" }))
+    fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
     const menu = screen.getByRole("menu", { name: "Session actions for G11" })
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-      "Reconnect",
-      "Rename",
       "Duplicate",
-      "Split horizontally",
+      "Duplicate in a new window",
+      "Rename",
+      "Open SFTP",
+      "Port forwarding",
       "Close"
     ])
     const duplicate = screen.getByRole("menuitem", { name: "Duplicate" })
-    expect(duplicate).toHaveAttribute("aria-haspopup", "menu")
-    expect(screen.queryByRole("menu", { name: "Duplicate options" })).not.toBeInTheDocument()
-
-    fireEvent.keyDown(duplicate, { key: "ArrowRight" })
-    const submenu = screen.getByRole("menu", { name: "Duplicate options" })
-    expect(screen.getByRole("menuitem", { name: "In this window" })).toBeInTheDocument()
-    expect(screen.getByRole("menuitem", { name: "In a new window" })).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole("menuitem", { name: "In this window" }))
+    expect(duplicate).not.toHaveAttribute("aria-haspopup")
+    fireEvent.pointerEnter(duplicate)
+    expect(screen.getAllByRole("menu")).toHaveLength(1)
+    fireEvent.click(duplicate)
     expect(onSessionCommand).toHaveBeenCalledTimes(1)
     expect(onSessionCommand).toHaveBeenCalledWith("session.duplicate", expect.objectContaining({ id: session.id }))
     expect(menu).not.toBeInTheDocument()
-    expect(submenu).not.toBeInTheDocument()
   })
 
-  it("opens Duplicate with pointer hover and returns focus on Escape", () => {
-    render(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[session]} onNavigate={vi.fn()} /></I18nProvider>)
+  it("dispatches Duplicate in a new window directly when available", () => {
+    const onSessionCommand = vi.fn()
+    render(<I18nProvider><Sidebar width={220} activeNav="terminal" sessions={[session]} onNavigate={vi.fn()} onSessionCommand={onSessionCommand} /></I18nProvider>)
 
-    fireEvent.contextMenu(screen.getByRole("button", { name: "G11" }))
-    const duplicate = screen.getByRole("menuitem", { name: "Duplicate" })
-    fireEvent.pointerEnter(duplicate)
-    expect(screen.getByRole("menu", { name: "Duplicate options" })).toBeInTheDocument()
-    fireEvent.keyDown(screen.getByRole("menu", { name: "Duplicate options" }), { key: "Escape" })
-    expect(screen.queryByRole("menu", { name: "Duplicate options" })).not.toBeInTheDocument()
-    expect(duplicate).toHaveFocus()
+    fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate in a new window" }))
+
+    expect(onSessionCommand).toHaveBeenCalledExactlyOnceWith("session.duplicate-window", session)
+    expect(screen.queryByRole("menu", { name: "Session actions for G11" })).not.toBeInTheDocument()
   })
 
-  it("only enables Reconnect for disconnected or error sessions", () => {
+  it("dispatches the single Host-local forwarding entry", () => {
+    const onSessionCommand = vi.fn()
+    render(<I18nProvider><Sidebar width={220} activeNav="terminal" sessions={[session]} onNavigate={vi.fn()} onSessionCommand={onSessionCommand} /></I18nProvider>)
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Port forwarding" }))
+
+    expect(onSessionCommand).toHaveBeenCalledWith("session.port-forwarding", session)
+    expect(screen.queryByRole("menu", { name: "Session actions for G11" })).not.toBeInTheDocument()
+  })
+
+  it("dispatches SFTP from an SSH session", () => {
+    const onSessionCommand = vi.fn()
+    render(<I18nProvider><Sidebar width={220} activeNav="terminal" sessions={[session]} onNavigate={vi.fn()} onSessionCommand={onSessionCommand} /></I18nProvider>)
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open SFTP" }))
+
+    expect(onSessionCommand).toHaveBeenCalledExactlyOnceWith("session.sftp", session)
+    expect(screen.queryByRole("menu", { name: "Session actions for G11" })).not.toBeInTheDocument()
+  })
+
+  it("only enables new-window duplication for a connected SSH session", () => {
     const { rerender } = render(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[session]} onNavigate={vi.fn()} onSessionCommand={vi.fn()} /></I18nProvider>)
 
-    fireEvent.contextMenu(screen.getByRole("button", { name: "G11" }))
-    expect(screen.getByRole("menuitem", { name: "Reconnect" })).toBeDisabled()
+    fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
+    expect(screen.getByRole("menuitem", { name: "Duplicate in a new window" })).toBeEnabled()
 
     rerender(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[{ ...session, state: "error" }]} onNavigate={vi.fn()} onSessionCommand={vi.fn()} /></I18nProvider>)
-    fireEvent.contextMenu(screen.getByRole("button", { name: "G11" }))
-    expect(screen.getByRole("menuitem", { name: "Reconnect" })).toBeEnabled()
+    fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
+    expect(screen.getByRole("menuitem", { name: "Duplicate in a new window" })).toBeDisabled()
   })
 
   it.each([
-    ["idle", { reconnect: false, rename: true, duplicate: false, duplicateWindow: false, split: false, close: true }],
-    ["restoring", { reconnect: false, rename: true, duplicate: false, duplicateWindow: false, split: false, close: true }],
-    ["connecting", { reconnect: false, rename: true, duplicate: false, duplicateWindow: false, split: false, close: true }],
-    ["connected", { reconnect: false, rename: true, duplicate: true, duplicateWindow: true, split: true, close: true }],
-    ["reconnecting", { reconnect: false, rename: true, duplicate: false, duplicateWindow: false, split: false, close: true }],
-    ["disconnected", { reconnect: true, rename: true, duplicate: true, duplicateWindow: false, split: false, close: true }],
-    ["error", { reconnect: true, rename: true, duplicate: true, duplicateWindow: false, split: false, close: true }],
-    ["closing", { reconnect: false, rename: false, duplicate: false, duplicateWindow: false, split: false, close: false }]
+    ["idle", { rename: true, duplicate: false, duplicateWindow: false, sftp: true, forwarding: true, close: true }],
+    ["restoring", { rename: true, duplicate: false, duplicateWindow: false, sftp: true, forwarding: true, close: true }],
+    ["connecting", { rename: true, duplicate: false, duplicateWindow: false, sftp: true, forwarding: true, close: true }],
+    ["connected", { rename: true, duplicate: true, duplicateWindow: true, sftp: true, forwarding: true, close: true }],
+    ["reconnecting", { rename: true, duplicate: false, duplicateWindow: false, sftp: true, forwarding: true, close: true }],
+    ["disconnected", { rename: true, duplicate: true, duplicateWindow: false, sftp: true, forwarding: true, close: true }],
+    ["error", { rename: true, duplicate: true, duplicateWindow: false, sftp: true, forwarding: true, close: true }],
+    ["closing", { rename: false, duplicate: false, duplicateWindow: false, sftp: false, forwarding: false, close: false }]
   ] as const)("derives every session action guard from the registry for %s sessions", (state, expected) => {
     render(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[{ ...session, state }]} onNavigate={vi.fn()} onSessionCommand={vi.fn()} /></I18nProvider>)
 
-    fireEvent.contextMenu(screen.getByRole("button", { name: "G11" }))
+    fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
     const enabledByLabel = {
-      reconnect: "Reconnect",
-      rename: "Rename",
       duplicate: "Duplicate",
-      split: "Split horizontally",
+      duplicateWindow: "Duplicate in a new window",
+      rename: "Rename",
+      sftp: "Open SFTP",
+      forwarding: "Port forwarding",
       close: "Close"
     } as const
-    for (const [key, label] of Object.entries(enabledByLabel) as Array<[Exclude<keyof typeof expected, "duplicateWindow">, string]>) {
+    for (const [key, label] of Object.entries(enabledByLabel) as Array<[keyof typeof expected, string]>) {
       const item = screen.getByRole("menuitem", { name: label })
       if (expected[key]) expect(item).toBeEnabled()
       else expect(item).toBeDisabled()
-    }
-    const duplicate = screen.getByRole("menuitem", { name: "Duplicate" })
-    if (expected.duplicate) {
-      fireEvent.pointerEnter(duplicate)
-      const child = screen.getByRole("menuitem", { name: "In this window" })
-      expect(child).toBeEnabled()
-      if (expected.duplicateWindow) expect(screen.getByRole("menuitem", { name: "In a new window" })).toBeEnabled()
-      else expect(screen.getByRole("menuitem", { name: "In a new window" })).toBeDisabled()
     }
   })
 
@@ -197,16 +297,72 @@ describe("Sidebar session actions", () => {
     const onSessionCommand = vi.fn()
     render(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[{ ...session, state: "connecting" }]} onNavigate={vi.fn()} onSessionCommand={onSessionCommand} /></I18nProvider>)
 
-    fireEvent.contextMenu(screen.getByRole("button", { name: "G11" }))
+    fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
     fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }))
     expect(onSessionCommand).not.toHaveBeenCalled()
+  })
+
+  it("renders mixed session kinds with aligned icons and accessible type names", () => {
+    render(<I18nProvider><Sidebar width={220} activeNav="terminal" sessions={[
+      session,
+      { id: "session-2", hostId: "host-1", label: "G11 files", state: "idle", kind: "sftp", detached: true, browser: { path: "/", entries: [], loading: false } },
+      { id: "session-3", hostId: "host-1", label: "G11 forward", state: "disconnected", kind: "pf", profileId: "profile-1", forwardingStatus: "stopped" }
+    ]} activeSessionId="session-2" onNavigate={vi.fn()} /></I18nProvider>)
+
+    expect(screen.getByRole("button", { name: "SSH G11" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "SFTP G11 files" })).toHaveAttribute("data-active", "true")
+    expect(screen.queryByRole("button", { name: "PF G11 forward" })).toBeNull()
+    for (const [type, label] of [["SSH", "G11"], ["SFTP", "G11 files"]]) {
+      const icon = screen.getByRole("button", { name: `${type} ${label}` }).querySelector(".session-type-icon")
+      expect(icon).toHaveAttribute("title", type)
+      expect(icon?.querySelector("svg")).toHaveAttribute("width", "14")
+    }
+    expect(screen.queryByText("10.0.0.11")).not.toBeInTheDocument()
+    expect(screen.queryByText("connected")).not.toBeInTheDocument()
+  })
+
+  it("distinguishes unread SSH output from SFTP transfers without PF badges", () => {
+    const sessions: WorkspaceSession[] = [
+      { ...session, id: "ssh-unread", label: "SSH unread", hasUnreadActivity: true },
+      { ...session, id: "ssh-connected", label: "SSH connected" },
+      { id: "sftp-running", hostId: "host-1", label: "SFTP running", state: "connected", kind: "sftp", detached: true, activeTransferCount: 1, transferBadge: { kind: "upload", percent: 42 }, browser: { path: "/", entries: [], loading: false } },
+      { id: "pf-running", hostId: "host-1", label: "PF running", state: "connected", kind: "pf", profileId: "profile-1", forwardingStatus: "forwarding" },
+      { id: "pf-stopped", hostId: "host-1", label: "PF stopped", state: "disconnected", kind: "pf", profileId: "profile-2", forwardingStatus: "stopped" }
+    ]
+    render(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={sessions} onNavigate={vi.fn()} /></I18nProvider>)
+
+    expect(screen.getByRole("button", { name: "SSH SSH unread" })).toHaveAttribute("aria-description", "New activity")
+    expect(screen.getByRole("button", { name: "SSH SSH unread" }).querySelector(".session-activity-dot")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "SSH SSH connected" })).not.toHaveAttribute("aria-description")
+    expect(screen.getByRole("button", { name: "SSH SSH connected" }).querySelector(".session-activity-dot")).toBeNull()
+    expect(screen.getByRole("button", { name: "SFTP SFTP running" })).toHaveAttribute("aria-description", "SFTP: Uploading 42%")
+    expect(screen.getByRole("button", { name: "SFTP SFTP running" }).querySelector(".session-transfer-ring")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^PF / })).toBeNull()
+  })
+
+  it.each([
+    ["sftp", "SFTP G11", { id: "sftp-1", hostId: "host-1", label: "G11", state: "connected" as const, kind: "sftp" as const, detached: true, browser: { path: "/", entries: [], loading: false } }],
+  ] satisfies Array<[string, string, WorkspaceSession]>)("shows only cross-window duplication, rename, and close for %s sessions", (_kind, accessibleName, typedSession) => {
+    const onSessionCommand = vi.fn()
+    render(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[typedSession]} onNavigate={vi.fn()} onSessionCommand={onSessionCommand} /></I18nProvider>)
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: accessibleName }))
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Duplicate in a new window",
+      "Rename",
+      "Close"
+    ])
+    const duplicateWindow = screen.getByRole("menuitem", { name: "Duplicate in a new window" })
+    expect(duplicateWindow).toBeEnabled()
+    fireEvent.click(duplicateWindow)
+    expect(onSessionCommand).toHaveBeenCalledExactlyOnceWith("session.duplicate-window", typedSession)
   })
 
   it("does not dispatch rename or close for a closing session", () => {
     const onSessionCommand = vi.fn()
     render(<I18nProvider><Sidebar width={220} activeNav="hosts" sessions={[{ ...session, state: "closing" }]} onNavigate={vi.fn()} onSessionCommand={onSessionCommand} /></I18nProvider>)
 
-    fireEvent.contextMenu(screen.getByRole("button", { name: "G11" }))
+    fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11" }))
     fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }))
     expect(onSessionCommand).not.toHaveBeenCalled()
   })

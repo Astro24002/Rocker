@@ -17,6 +17,9 @@ export interface JsonStoreOptions<T> {
   defaultValue: T
   recovery: "default" | "blocked"
   normalize(value: unknown): T | undefined
+  encode?(value: T): unknown
+  blockInvalid?(value: unknown): boolean
+  backupLatest?(value: T): boolean
   sensitive?: boolean
   clock?: () => Date
   nextOperationId?: () => string
@@ -44,6 +47,9 @@ export class JsonStore<T> {
   private readonly defaultValue: T
   private readonly recovery: "default" | "blocked"
   private readonly normalize: (value: unknown) => T | undefined
+  private readonly encode = (value: T): unknown => value
+  private readonly blockInvalid?: (value: unknown) => boolean
+  private readonly backupLatest?: (value: T) => boolean
   private readonly sensitive: boolean
   private readonly clock: () => Date
   private readonly nextOperationId: () => string
@@ -74,6 +80,9 @@ export class JsonStore<T> {
     this.defaultValue = cloneValue(optionsOrFilePath.defaultValue)
     this.recovery = optionsOrFilePath.recovery
     this.normalize = optionsOrFilePath.normalize
+    if (optionsOrFilePath.encode) this.encode = optionsOrFilePath.encode
+    this.blockInvalid = optionsOrFilePath.blockInvalid
+    this.backupLatest = optionsOrFilePath.backupLatest
     this.sensitive = optionsOrFilePath.sensitive === true
     this.clock = optionsOrFilePath.clock ?? (() => new Date())
     this.nextOperationId = optionsOrFilePath.nextOperationId ?? (() => `${++operationSequence}`)
@@ -219,8 +228,8 @@ export class JsonStore<T> {
       phase = "write-primary-temp"
       await writeTemporaryFile(primaryTemporaryPath, prepared.serialized, this.sensitive ? 0o600 : 0o644)
 
-      const hadValidPrimary = loaded.status === "ok" || loaded.status === "recovered"
-      if (hadValidPrimary) {
+      const backupPrevious = (loaded.status === "ok" || loaded.status === "recovered") && !this.backupLatest?.(prepared.value)
+      if (backupPrevious) {
         const current = this.prepareValue(loaded.value)
         const backupTemporaryPath = this.temporaryPath(operationId, "backup")
         temporaryPaths.push(backupTemporaryPath)
@@ -236,7 +245,7 @@ export class JsonStore<T> {
       temporaryPaths.splice(temporaryPaths.indexOf(primaryTemporaryPath), 1)
       if (this.sensitive) await bestEffortChmod(this.filePath, 0o600)
 
-      if (!hadValidPrimary) {
+      if (!backupPrevious) {
         const backupTemporaryPath = this.temporaryPath(operationId, "backup")
         temporaryPaths.push(backupTemporaryPath)
         phase = "write-backup-temp-after-primary"
@@ -335,6 +344,10 @@ export class JsonStore<T> {
     try {
       const parsed: unknown = JSON.parse(serialized)
       const normalized = this.normalize(parsed)
+      // An older backup may lack a required security policy. Leave both files untouched.
+      if (normalized === undefined && this.blockInvalid?.(parsed)) {
+        return { kind: "error", error: new Error("Unsupported or invalid document") }
+      }
       if (normalized === undefined) return { kind: "corrupt" }
       return { kind: "valid", value: cloneValue(normalized) }
     } catch {
@@ -359,12 +372,12 @@ export class JsonStore<T> {
     }
     let serialized: string
     try {
-      const json = JSON.stringify(cloned, null, 2)
+      const json = JSON.stringify(this.encode(cloned), null, 2)
       if (typeof json !== "string") throw new Error("not serializable")
       const reparsed: unknown = JSON.parse(json)
       const validated = this.normalize(reparsed)
       if (validated === undefined) throw new Error("not valid")
-      const canonical = JSON.stringify(cloneValue(validated), null, 2)
+      const canonical = JSON.stringify(this.encode(cloneValue(validated)), null, 2)
       if (typeof canonical !== "string") throw new Error("not serializable")
       serialized = `${canonical}\n`
       cloned = cloneValue(validated)

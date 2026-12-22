@@ -1,0 +1,60 @@
+{
+  "verdict": "PASS",
+  "baselineHead": "c23c64ede2955180a752206be5a4bb8146d84b8a",
+  "sourceState": "uncommitted working tree",
+  "runtimeSourceSha256": "75b276ab04b02d99adfbb37fdb30bda309ff64545bbbee2e8350ba4a7ae7a5b0",
+  "runtimeSourceFiles": 214,
+  "environment": {
+    "platform": "Linux x86_64",
+    "node": "v24.15.0",
+    "vitest": "4.1.11",
+    "server": "loopback ssh2 fixture"
+  },
+  "execution": {
+    "startedAt": "2026-11-06T07:30:31.520Z",
+    "endedAt": "2026-11-06T08:00:32.342Z",
+    "code": 0,
+    "signal": null,
+    "elapsedMs": 1800822
+  },
+  "summary": {
+    "durationMs": 1800000,
+    "iterations": 6195,
+    "failures": 0,
+    "reconnects": 6195,
+    "maximumResources": {
+      "connection": {
+        "connections": 1,
+        "leases": 3,
+        "readyWaiters": 0,
+        "retryTimers": 1,
+        "connectingTransports": 0,
+        "pendingRequests": 1
+      },
+      "terminal": {
+        "sessions": 2,
+        "channels": 2,
+        "outputPumps": 2,
+        "activeAttempts": 2,
+        "recoveryWaiters": 0,
+        "queuedShells": 2
+      },
+      "forwarding": {
+        "forwards": 1,
+        "listeners": 1,
+        "activationTasks": 1
+      }
+    },
+    "finalResourcesAtBaseline": true,
+    "finalRssGrowthRatio": 1.1959321773232343,
+    "rssMedians": {
+      "baseline": 213065728,
+      "final": 254812160
+    }
+  },
+  "limitations": [
+    "First attempt returned 143 without summary; termination source remains unknown.",
+    "This is not external OpenSSH or native Windows/macOS acceptance.",
+    "Two-hour native mixed-use acceptance has not run."
+  ]
+}

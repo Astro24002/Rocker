@@ -42,6 +42,8 @@ export class TerminalController {
   private connected = false
   private disposed = false
   private writing = false
+  private writingGeneration?: number
+  private directory?: { authority: string; path: string }
   private readonly queue: QueuedWrite[] = []
   private lastDimensions?: TerminalDimensions
   private lastPreferences?: TerminalPreferences
@@ -61,6 +63,7 @@ export class TerminalController {
   public setChannelGeneration(generation: number): void {
     if (this.disposed || !Number.isSafeInteger(generation) || generation < 0 || generation <= this.channelGeneration) return
     this.channelGeneration = generation
+    this.directory = undefined
     this.nextSequence = 1
     for (let index = this.queue.length - 1; index >= 0; index -= 1) {
       const item = this.queue[index]
@@ -68,20 +71,44 @@ export class TerminalController {
     }
   }
 
-  public acceptOutput(packet: TerminalOutputPacket): void {
+  public acceptOutput(packet: TerminalOutputPacket): boolean {
     if (
       this.disposed ||
       packet.sessionId !== this.sessionId ||
       packet.channelGeneration !== this.channelGeneration ||
       packet.sequence !== this.nextSequence ||
       packet.bytes.byteLength === 0
-    ) return
+    ) return false
     this.nextSequence += 1
     this.queue.push({
       bytes: packet.bytes,
       packet: { channelGeneration: packet.channelGeneration, sequence: packet.sequence }
     })
     this.flush()
+    return true
+  }
+
+  // An OSC 7 URI is an untrusted hint for a remote directory read, never a local URL.
+  public reportDirectory(uri: string): void {
+    if (this.disposed || !this.connected || this.writingGeneration !== this.channelGeneration) return
+    this.directory = undefined
+    if (uri.length > 4096) return
+    const match = /^file:\/\/([a-zA-Z0-9._-]+|\[[a-fA-F0-9:]+\])(\/[^?#]*)$/.exec(uri)
+    if (!match || /%2f/i.test(match[2])) return
+    try {
+      const path = decodeURIComponent(match[2])
+      if (path.startsWith("//") || path.trim() !== path || /[\\\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(path)) return
+      if (path.split("/").some(segment => segment === "." || segment === "..")) return
+      this.directory = { authority: match[1].toLowerCase(), path }
+    } catch {
+      // Malformed percent escapes invalidate an earlier report as well.
+    }
+  }
+
+  public remoteDirectory(host: string, generation: number): string | undefined {
+    if (this.disposed || !this.connected || generation !== this.channelGeneration || !this.directory) return
+    const authority = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host
+    return authority.toLowerCase() === this.directory.authority ? this.directory.path : undefined
   }
 
   public writeLocalNotice(kind: "reconnected" | "restored-new-shell", message?: string): void {
@@ -94,6 +121,7 @@ export class TerminalController {
   public setConnected(connected: boolean): void {
     if (this.disposed) return
     this.connected = connected
+    if (!connected) this.directory = undefined
     this.terminal.setDisableStdin(!connected)
   }
 
@@ -136,8 +164,10 @@ export class TerminalController {
     const item = this.queue.shift()
     if (!item) return
     this.writing = true
+    this.writingGeneration = item.packet?.channelGeneration
     this.terminal.write(item.bytes, () => {
       this.writing = false
+      this.writingGeneration = undefined
       if (this.disposed) return
       if (item.packet && item.packet.channelGeneration === this.channelGeneration) {
         this.callbacks.onAck(item.packet.channelGeneration, item.packet.sequence)

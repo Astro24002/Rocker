@@ -25,13 +25,15 @@ type RecoveryReasonKey =
   | "bootstrap.reason.permission"
   | "bootstrap.reason.unavailable"
   | "bootstrap.reason.recoveryFailed"
+  | "bootstrap.reason.conflict"
   | "bootstrap.reason.recoveredBackup"
 
 const blockedReasonLabels: Record<StorageFailureReason, RecoveryReasonKey> = {
   corrupt: "bootstrap.reason.corrupt",
   permission: "bootstrap.reason.permission",
   unavailable: "bootstrap.reason.unavailable",
-  "recovery-failed": "bootstrap.reason.recoveryFailed"
+  "recovery-failed": "bootstrap.reason.recoveryFailed",
+  conflict: "bootstrap.reason.conflict"
 }
 
 export function RecoveryBanner({ state, onRetry, onExportDiagnostics }: RecoveryBannerProps) {
@@ -40,7 +42,7 @@ export function RecoveryBanner({ state, onRetry, onExportDiagnostics }: Recovery
   const retryable = retryableBootstrapResources(state)
   const [dismissed, setDismissed] = useState(false)
   const [exporting, setExporting] = useState(false)
-  const [exported, setExported] = useState(false)
+  const [exportStatus, setExportStatus] = useState<"idle" | "success" | "error">("idle")
   const isError = state.phase === "error" || state.error === true
   const affected = useMemo(() => isError
     ? [...retryableBootstrapResources(state)]
@@ -56,7 +58,7 @@ export function RecoveryBanner({ state, onRetry, onExportDiagnostics }: Recovery
 
   useEffect(() => {
     setDismissed(false)
-    setExported(false)
+    setExportStatus("idle")
   }, [issueKey])
 
   if (affected.length === 0 || (capabilities.blocked.length === 0 && dismissed)) return null
@@ -67,12 +69,12 @@ export function RecoveryBanner({ state, onRetry, onExportDiagnostics }: Recovery
   const exportDiagnostics = async (): Promise<void> => {
     if (exporting) return
     setExporting(true)
-    setExported(false)
+    setExportStatus("idle")
     try {
-      await onExportDiagnostics()
-      setExported(true)
+      const result = await onExportDiagnostics()
+      setExportStatus(result.canceled ? "idle" : "success")
     } catch {
-      setExported(false)
+      setExportStatus("error")
     } finally {
       setExporting(false)
     }
@@ -91,7 +93,7 @@ export function RecoveryBanner({ state, onRetry, onExportDiagnostics }: Recovery
           </span>
         )}
         {isError && reasonDetails.length === 0 && <small>{t("bootstrap.reasonLabel")}: {t("bootstrap.reason.bootstrapRequest")}</small>}
-        {exported && <small>{t("bootstrap.diagnosticsExported")}</small>}
+        {exportStatus !== "idle" && <small role="status">{t(exportStatus === "success" ? "bootstrap.diagnosticsExported" : "bootstrap.diagnosticsExportFailed")}</small>}
       </div>
       <div className="recovery-banner-actions">
         {retryable.length > 0 && <button type="button" className="recovery-banner-command" disabled={state.retrying.length > 0} onClick={() => void onRetry(retryable)}><RotateCw aria-hidden="true" size={14} />{t("bootstrap.retry")}</button>}

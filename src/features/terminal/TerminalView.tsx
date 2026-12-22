@@ -3,7 +3,7 @@ import { Terminal } from "@xterm/xterm"
 import { useCallback, useEffect, useRef, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import type { TerminalDimensions } from "../../../electron/ssh/types"
 import type { TerminalCommandSurface } from "../commands/command-registry"
-import type { WorkspaceSession } from "./session-state"
+import type { SshWorkspaceSession } from "./session-state"
 import { createTerminalSearchAdapter, TerminalSearchController } from "./terminal-search"
 import { readRockerTerminalTheme } from "./terminal-theme"
 import { TerminalController, type TerminalPreferences } from "./terminal-controller"
@@ -11,8 +11,13 @@ import { TerminalController, type TerminalPreferences } from "./terminal-control
 type TerminalOptionsWithBell = ConstructorParameters<typeof Terminal>[0] & { bellStyle?: "sound" | "none" }
 type TerminalRuntimeOptions = TerminalOptionsWithBell & { bellStyle: "sound" | "none" }
 
+function terminalFontFamily(preferred: string): string {
+  const family = preferred.trim()
+  return !family || /(?:^|,)\s*monospace$/i.test(family) ? family || "monospace" : `${family}, monospace`
+}
+
 export interface TerminalViewProps {
-  session: WorkspaceSession
+  session: SshWorkspaceSession
   visible: boolean
   preferences: TerminalPreferences
   confirmMultilinePaste: boolean
@@ -24,6 +29,7 @@ export interface TerminalViewProps {
   onSearchController?(sessionId: string, controller: TerminalSearchController | undefined): void
   onCommandSurface?(sessionId: string, surface: TerminalCommandSurface | undefined): void
   onContextMenu?(event: MouseEvent): void
+  themeId?: string
 }
 
 export function TerminalView(props: TerminalViewProps) {
@@ -61,12 +67,12 @@ export function TerminalView(props: TerminalViewProps) {
       cursorBlink: propsRef.current.preferences.cursorBlink,
       cursorStyle: propsRef.current.preferences.cursorStyle,
       disableStdin: propsRef.current.session.state !== "connected",
-      fontFamily: propsRef.current.preferences.fontFamily,
+      fontFamily: terminalFontFamily(propsRef.current.preferences.fontFamily),
       fontSize: propsRef.current.preferences.fontSize,
       lineHeight: 1.25,
       scrollback: propsRef.current.preferences.scrollback,
       bellStyle: propsRef.current.preferences.terminalBell ? "sound" : "none",
-      theme: readRockerTerminalTheme()
+      theme: readRockerTerminalTheme(container)
     } as TerminalOptionsWithBell)
     const terminalOptions = terminal.options as TerminalRuntimeOptions
     const fitAddon = new FitAddon()
@@ -82,7 +88,7 @@ export function TerminalView(props: TerminalViewProps) {
         dispose: () => terminal.dispose(),
         setDisableStdin: (disabled) => { terminal.options.disableStdin = disabled },
         setPreferences: (preferences) => {
-          terminalOptions.fontFamily = preferences.fontFamily
+          terminalOptions.fontFamily = terminalFontFamily(preferences.fontFamily)
           terminalOptions.fontSize = preferences.fontSize
           terminalOptions.scrollback = preferences.scrollback
           terminalOptions.cursorStyle = preferences.cursorStyle
@@ -106,6 +112,10 @@ export function TerminalView(props: TerminalViewProps) {
     controller.setChannelGeneration(propsRef.current.session.channelGeneration)
     controller.setConnected(propsRef.current.session.state === "connected")
     controller.attach()
+    const directoryHandler = terminal.parser?.registerOscHandler(7, uri => {
+      controller.reportDirectory(uri)
+      return true
+    })
     terminalRef.current = terminal
     controllerRef.current = controller
     propsRef.current.onController(props.session.id, controller)
@@ -148,6 +158,7 @@ export function TerminalView(props: TerminalViewProps) {
 
     return () => {
       observer?.disconnect()
+      directoryHandler?.dispose()
       dataDisposable.dispose()
       if (frameRef.current !== undefined && frameRef.current !== 0 && typeof window.cancelAnimationFrame === "function") {
         window.cancelAnimationFrame(frameRef.current)
@@ -177,6 +188,13 @@ export function TerminalView(props: TerminalViewProps) {
   }, [props.preferences, scheduleFit])
 
   useEffect(() => {
+    const terminal = terminalRef.current
+    const container = containerRef.current
+    if (!terminal || !container) return
+    terminal.options.theme = readRockerTerminalTheme(container)
+  }, [props.themeId])
+
+  useEffect(() => {
     if (props.visible) scheduleFit()
   }, [props.visible, scheduleFit])
 
@@ -199,6 +217,7 @@ export function TerminalView(props: TerminalViewProps) {
       className="terminal-surface"
       data-active={props.visible}
       data-session-id={props.session.id}
+      data-theme={props.themeId}
       data-testid="terminal-surface"
       data-visible={props.visible}
       onClick={() => controllerRef.current?.focus()}

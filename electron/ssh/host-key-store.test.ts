@@ -12,6 +12,21 @@ afterEach(async () => {
 })
 
 describe("JsonHostKeyStore", () => {
+  it("does not revive removed or superseded trust when the primary is truncated", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "rocker-trust-recovery-"))
+    temporaryPaths.push(directory)
+    const path = join(directory, "host-keys.json")
+    const store = new JsonHostKeyStore(path)
+    await store.trust("server", 22, "old")
+    await store.replace("server", 22, "old", "current")
+    await writeFile(path, "{")
+    const recovered = new JsonHostKeyStore(path)
+    expect(await recovered.get("server", 22)).toBe("current")
+    await recovered.remove("server", 22, "current")
+    await writeFile(path, "{")
+    expect(await new JsonHostKeyStore(path).entries()).toEqual([])
+  })
+
   it("blocks malformed protected Host Key storage and exposes health without values", async () => {
     const directory = await mkdtemp(join(tmpdir(), "rocker-host-key-store-"))
     temporaryPaths.push(directory)

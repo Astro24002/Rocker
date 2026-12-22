@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ComponentProps } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { WorkspaceSession } from "./session-state"
+import type { SshWorkspaceSession } from "./session-state"
 import { TerminalView } from "./TerminalView"
 import type { TerminalPreferences } from "./terminal-controller"
 import "../../styles/base.css"
@@ -89,7 +89,7 @@ vi.mock("@xterm/xterm", () => ({ Terminal: xterm.Terminal }))
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: fit.FitAddon }))
 vi.mock("@xterm/addon-search", () => ({ SearchAddon: search.SearchAddon }))
 
-const session: WorkspaceSession = {
+const session: SshWorkspaceSession = {
   id: "11111111-1111-4111-8111-111111111111",
   hostId: "host-a",
   label: "G11",
@@ -107,7 +107,10 @@ describe("TerminalView", () => {
     vi.clearAllMocks()
   })
 
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
 
   it("confirms a multi-line paste and lets unselected Ctrl+C reach the shell", () => {
     const onInput = vi.fn()
@@ -172,6 +175,7 @@ describe("TerminalView", () => {
   it("keeps one xterm instance while applying live appearance preferences", async () => {
     const { rerender } = render(<TerminalView {...createProps()} />)
     const terminal = xterm.terminals[0]
+    expect(terminal.options.fontFamily).toBe("JetBrains Mono, monospace")
 
     rerender(<TerminalView {...createProps({ preferences: {
       fontFamily: "Cascadia Mono",
@@ -183,13 +187,33 @@ describe("TerminalView", () => {
     } })} />)
 
     expect(xterm.terminals).toHaveLength(1)
-    expect(terminal.options.fontFamily).toBe("Cascadia Mono")
+    expect(terminal.options.fontFamily).toBe("Cascadia Mono, monospace")
     expect(terminal.options.fontSize).toBe(15)
     expect(terminal.options.scrollback).toBe(25000)
     expect(terminal.options.cursorStyle).toBe("underline")
     expect(terminal.options.cursorBlink).toBe(false)
     expect(terminal.options.bellStyle).toBe("none")
     await waitFor(() => expect(fit.addons[0].fit).toHaveBeenCalled())
+  })
+
+  it("keeps a connected terminal stable across resize and state updates", async () => {
+    let notifyResize: ResizeObserverCallback | undefined
+    vi.stubGlobal("ResizeObserver", class {
+      public constructor(callback: ResizeObserverCallback) { notifyResize = callback }
+      public observe() {}
+      public disconnect() {}
+    })
+    const onResize = vi.fn()
+    const { rerender } = render(<TerminalView {...createProps({ onResize, session: { ...session, state: "connecting" } })} />)
+    await waitFor(() => expect(onResize).toHaveBeenCalledTimes(1))
+
+    rerender(<TerminalView {...createProps({ onResize })} />)
+    notifyResize?.([], {} as ResizeObserver)
+    await waitFor(() => expect(fit.addons[0].fit).toHaveBeenCalledTimes(2))
+
+    expect(xterm.terminals).toHaveLength(1)
+    expect(xterm.terminals[0].dispose).not.toHaveBeenCalled()
+    expect(onResize).toHaveBeenCalledTimes(1)
   })
 
   it("registers its controller for the stable session and clears it on disposal", () => {

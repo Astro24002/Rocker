@@ -1,17 +1,349 @@
-import { fireEvent, render, screen } from "@testing-library/react"
-import { describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { useMemo, useState } from "react"
+import type { DiscoveredPort, ForwardingProfileRequest, ForwardingProfileView, HostProfile } from "../../app/types"
+import { forwardingList, initialQuery } from "./forwarding-list"
+import { useForwarding, usePortDiscovery } from "./use-forwarding"
 import type { RockerBridge } from "../../../electron/ipc/bridge-contract"
 import { I18nProvider } from "../../i18n"
+import { LegacyPortsView } from "./LegacyPortsView"
 import { PortsView } from "./PortsView"
 
-describe("PortsView", () => {
+const hosts: HostProfile[] = ["G11", "G12", "Web-01", "Empty"].map((name, i) => ({
+  id: `host-${"abcd"[i]}`, name, host: `192.0.2.${11+i}`, username: "root", authMethod: "password", port: 22, favorite: false, notes: ""
+}))
+function sample(host: number, name: string, localPort: number, remotePort: number, state: "forwarding" | "error" | "stopped" | "suspended" = "forwarding"): ForwardingProfileView {
+  const profile = { ...profileFixture(), id: name, hostId: hosts[host].id, name, localPort, remotePort }
+  return { profile, runtime: { ...profile, id: `runtime-${name}`, profileId: name, status: state } }
+}
+const rows = [
+  sample(0, "Admin console", 18080, 8080, "error"), sample(0, "Development API", 13000, 3000),
+  sample(0, "PostgreSQL", 15432, 5432, "stopped"), sample(0, "Redis cache", 16379, 6379),
+  sample(1, "Grafana", 23000, 3000), sample(1, "Prometheus", 19090, 9090),
+  sample(2, "Documentation", 15173, 5173, "stopped"), sample(2, "Staging gateway", 18443, 8443)
+]
+const minio: DiscoveredPort = { id: "minio", process: "MinIO", source: "ss", remoteAddress: "0.0.0.0", remotePort: 9000, status: "discovered" }
+function fixture(data = rows) {
+  const ports = {
+    listOverview: vi.fn(async () => data), list: vi.fn(async () => data.flatMap(row => row.runtime ?? [])),
+    openWorkspace: vi.fn(async (_id: string, _hostId: string) => undefined), closeWorkspace: vi.fn(async () => undefined),
+    scan: vi.fn(async () => [minio]), startProfile: vi.fn(), resume: vi.fn(), stop: vi.fn(), removeProfile: vi.fn(),
+    createProfile: vi.fn(async () => profileFixture()), updateProfile: vi.fn(async (_id: string, _form: ForwardingProfileRequest) => profileFixture())
+  }
+  let emit = () => {}
+  const bridge = { ports, events: { onForwardingEvent: (fn: () => void) => { emit = fn; return () => {} } } } as unknown as RockerBridge
+  function TestWindow({ initial }: { initial?: HostProfile }) {
+    const [host, setHost] = useState(initial)
+    const target = useMemo(() => host && { hostId: host.id }, [host])
+    const forwarding = useForwarding(bridge, true, host ? "detail" : "overview")
+    const discovery = usePortDiscovery(bridge, target)
+    return <I18nProvider><output data-testid="count">{forwarding.running}</output>
+      <PortsView bridge={bridge} host={host} hosts={hosts} forwarding={forwarding} discovery={discovery} sshAvailable
+        onHost={setHost} onBack={() => setHost(undefined)} bindAddress="127.0.0.1"/></I18nProvider>
+  }
+  return { ports, bridge, emit: () => emit(), mount: (initial?: HostProfile) => render(<TestWindow initial={initial}/> ) }
+}
+const button = (name: string) => screen.getByRole("button", { name })
+const search = (value: string) => fireEvent.change(screen.getByRole("searchbox"), { target: { value } })
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+describe("PF feature", () => {
+  it("caps each legacy host independently, preferring live profiles without mutating the source", () => {
+    const { groups, counts } = forwardingList(rows, hosts, initialQuery)
+    expect(groups.map(g => g.total)).toEqual([4, 2, 2])
+    expect(groups[0].rules.map(r => r.profile.remotePort)).toEqual([3000, 6379, 5432])
+    expect(counts).toEqual({ all: 8, forwarding: 5, stopped: 2, error: 1 })
+    expect(groups[1].rules.map(r => r.profile.remotePort)).toEqual([3000, 9090])
+    expect(rows[0].profile.name).toBe("Admin console")
+    expect(forwardingList(rows, hosts, { ...initialQuery, text: "192.0.2.11", status: "error" }).counts.all).toBe(4)
+    expect(forwardingList(rows, hosts, { ...initialQuery, text: "3000" }).groups).toHaveLength(2)
+    expect(forwardingList(rows, hosts, { ...initialQuery, text: "3000" }, hosts[0]).counts.all).toBe(1)
+    expect(forwardingList(rows, hosts, { ...initialQuery, text: " gRaFaNa " }, hosts[0]).counts.all).toBe(0)
+    expect(forwardingList(rows, hosts, initialQuery, hosts[0], [{ ...minio, remotePort: 3000 }]).available).toHaveLength(0)
+  })
+
+  it("ranks successful activations, not edits, and searches beyond the three displayed rules", () => {
+    const data = rows.slice(0, 4).map(({ profile, runtime }, i) => ({ runtime, profile: {
+      ...profile, lastForwardedAt: `2026-12-0${[1, 3, 4, 2][i]}T00:00:00.000Z`,
+      updatedAt: `2026-12-0${9-i}T00:00:00.000Z`
+    } }))
+    const list = (text = "", host?: HostProfile) => forwardingList(data, hosts, { ...initialQuery, text }, host).groups[0]
+    expect(list().rules.map(row => row.profile.remotePort)).toEqual([5432, 3000, 6379])
+    expect(list("8080").rules.map(row => row.profile.name)).toEqual(["Admin console"])
+    expect(list("8080").total).toBe(4)
+    expect(list("", hosts[0]).rules.map(row => row.profile.remotePort)).toEqual([3000, 5432, 6379, 8080])
+  })
+
+  it("updates live switches without re-reading recency until refresh or re-entry", async () => {
+    const data = ["One", "Two", "Three", "Four"].map((name, i) => sample(0, name, 5000 + i, 3000 + i, "stopped"))
+    const { mount, ports, emit } = fixture(data)
+    ports.startProfile.mockImplementation((name: string) => {
+      const index = data.findIndex(row => row.profile.id === name)
+      const row = data[index]
+      data[index] = { profile: { ...row.profile, lastForwardedAt: "2026-12-01" }, runtime: { ...row.runtime!, status: "forwarding" } }
+    })
+    mount()
+    await screen.findByText("One")
+    const names = () => screen.getAllByText(/^(One|Two|Three|Four)$/).map(node => node.textContent)
+    fireEvent.click(screen.getAllByRole("switch")[2])
+    await waitFor(() => expect(screen.getAllByRole("switch")[2]).toHaveAttribute("aria-checked", "true"))
+    expect(names()).toEqual(["One", "Two", "Three"])
+    ports.stop.mockImplementation(() => { data[2] = { profile: data[2].profile } })
+    fireEvent.click(screen.getAllByRole("switch")[2])
+    await waitFor(() => expect(screen.getAllByRole("switch")[2]).toHaveAttribute("aria-checked", "false"))
+    expect(names()).toEqual(["One", "Two", "Three"])
+    search("Four")
+    fireEvent.click(screen.getByRole("switch"))
+    await waitFor(() => expect(screen.getByTestId("count")).toHaveTextContent("1"))
+    search("")
+    await act(async () => { emit(); window.dispatchEvent(new Event("focus")) })
+    expect(ports.listOverview).toHaveBeenCalledOnce()
+    expect(names()).toEqual(["One", "Two", "Three"])
+    fireEvent.click(button("Refresh overview"))
+    await waitFor(() => expect(names()).toEqual(["Three", "Four", "One"]))
+    fireEvent.click(button("Details G11"))
+    await screen.findByText("Two")
+    data[1].profile.lastForwardedAt = "2026-12-02"
+    fireEvent.click(button("Forwarding overview"))
+    await waitFor(() => expect(names()).toEqual(["Two", "Three", "Four"]))
+  })
+
+  it("preserves filtered cards, scroll and global running count across host switches", async () => {
+    const { mount, ports } = fixture()
+    mount()
+    await screen.findByText("Development API")
+    expect(screen.getByTestId("count")).toHaveTextContent("5")
+    const card = within(screen.getByRole("region", { name: "G11" }))
+    expect(card.getAllByRole("switch")).toHaveLength(3)
+    expect(screen.queryByText("Admin console")).toBeNull()
+    expect(screen.queryByText("Scan remote services")).toBeNull()
+    expect(ports.openWorkspace).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole("button", { name: /^Error/ }))
+    expect(card.getByText("Admin console")).toBeVisible()
+    search("3000")
+    fireEvent.click(screen.getByRole("button", { name: /^Forwarding/ }))
+    document.querySelector(".patchbay")!.scrollTop = 72
+    fireEvent.click(screen.getByRole("button", { name: /G11.*View all 4/ }))
+    expect(screen.getAllByRole("switch")).toHaveLength(4)
+    expect(await screen.findByRole("button", { name: "Scan remote services" })).toBeEnabled()
+    expect(screen.getByRole("searchbox")).toHaveValue("")
+    expect(ports.scan).not.toHaveBeenCalled()
+    search("Grafana")
+    expect(screen.getByText("No matches.")).toBeVisible()
+    fireEvent.click(button("Clear filters"))
+    fireEvent.click(screen.getByTitle("Switch host"))
+    const current = screen.getByRole("menuitemradio", { name: "G11" })
+    expect(current).toHaveFocus()
+    fireEvent.keyDown(current, { key: "End" })
+    const empty = screen.getByRole("menuitemradio", { name: "Empty" })
+    expect(empty).toHaveFocus()
+    fireEvent.click(empty)
+    expect(screen.getByTitle("Switch host")).toHaveFocus()
+    expect(screen.getByText("No forwarding rules for this Host")).toBeVisible()
+    fireEvent.click(button("Forwarding overview"))
+    expect(screen.getByRole("searchbox")).toHaveValue("3000")
+    expect(screen.getByRole("button", { name: /^Forwarding/ })).toHaveAttribute("aria-pressed", "true")
+    expect(screen.getByText("Grafana")).toBeVisible()
+    expect(document.querySelector(".patchbay")!.scrollTop).toBe(72)
+    search("")
+    expect(screen.getAllByRole("switch")).toHaveLength(5)
+    expect(screen.getByTestId("count")).toHaveTextContent("5")
+    expect(ports.stop).not.toHaveBeenCalled()
+  })
+
+  it("requires an explicit global host and opens that host only after saving", async () => {
+    const { mount, ports } = fixture([])
+    mount()
+    fireEvent.click(button("New forward"))
+    fireEvent.change(screen.getByLabelText("Profile name"), { target: { value: "Web console" } })
+    fireEvent.click(button("Save profile"))
+    expect(ports.createProfile).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByRole("combobox", { name: "Host" }), { target: { value: hosts[0].id } })
+    fireEvent.click(button("Save profile"))
+    expect(await screen.findByTitle("Switch host")).toHaveTextContent("G11")
+    expect(ports.createProfile).toHaveBeenCalledWith(hosts[0].id, expect.objectContaining({ name: "Web console" }))
+    expect(ports.startProfile).not.toHaveBeenCalled()
+  })
+
+  it("restores keyboard focus and keeps slash out of a menu or modal", async () => {
+    fixture().mount(hosts[0])
+    await screen.findByText("Development API")
+    fireEvent.keyDown(document, { key: "/" })
+    expect(screen.getByRole("searchbox")).toHaveFocus()
+    const trigger = screen.getByTitle("Switch host")
+    fireEvent.click(trigger)
+    const selected = screen.getByRole("menuitemradio", { name: "G11" })
+    fireEvent.keyDown(selected, { key: "/" })
+    expect(selected).toHaveFocus()
+    fireEvent.keyDown(selected, { key: "Escape" })
+    expect(trigger).toHaveFocus()
+    const opener = button("New forward")
+    opener.focus()
+    fireEvent.click(opener)
+    fireEvent.keyDown(document, { key: "/" })
+    expect(screen.getByLabelText("Profile name")).toHaveFocus()
+    fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }))
+    expect(opener).toHaveFocus()
+  })
+
+  it("keeps one pending request across navigation and sends failures to the profile log", async () => {
+    const { ports, mount } = fixture([sample(0, "Test", 10010, 10, "stopped")])
+    let reject!: (error: Error) => void
+    ports.startProfile.mockReturnValueOnce(new Promise((_, fail) => { reject = fail }))
+    mount()
+    fireEvent.click(await screen.findByRole("switch"))
+    fireEvent.click(button("Details G11"))
+    expect(screen.getByRole("switch")).toBeDisabled()
+    await act(async () => reject(new Error("LOCAL_PORT_IN_USE")))
+    expect(screen.queryByText(/already in use/)).toBeNull()
+    fireEvent.click(screen.getByTitle("Log"))
+    expect(screen.getByRole("log")).toHaveTextContent("already in use")
+    expect(ports.startProfile).toHaveBeenCalledOnce()
+  })
+
+  it("retries failed authentication and prefills a discovered service without starting until save and start", async () => {
+    const { mount, ports } = fixture()
+    ports.openWorkspace.mockRejectedValueOnce(new Error("Authentication failed"))
+    mount(hosts[0])
+    expect(await screen.findByRole("alert")).toHaveTextContent("Authentication failed")
+    fireEvent.click(button("Scan remote services"))
+    await screen.findByText("MinIO")
+    search("minio")
+    expect(screen.queryByText("No matches.")).toBeNull()
+    expect(screen.queryByRole("switch")).toBeNull()
+    fireEvent.click(screen.getByTitle("Forward port"))
+    expect(screen.queryByRole("combobox", { name: "Host" })).toBeNull()
+    expect(screen.getByLabelText("Remote port")).toHaveValue(9000)
+    expect(screen.getByLabelText("Profile name")).toHaveValue("MinIO")
+    expect(ports.startProfile).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText("Local address"), { target: { value: "0.0.0.0" } })
+    expect(screen.getByText("This exposes the port to your network.")).toBeVisible()
+    fireEvent.click(button("Save and start"))
+    await waitFor(() => expect(ports.startProfile).toHaveBeenCalledWith("profile-1"))
+    expect(ports.createProfile).toHaveBeenCalledWith(hosts[0].id, expect.objectContaining({ localAddress: "0.0.0.0", remotePort: 9000 }))
+  })
+
+  it.each([["LOCAL_PORT_IN_USE", "already in use"], ["FORWARDING_LEASE_RELEASE_FAILED", "Could not release"]])("opens %s only in Log and edits without autoStart", async (error, explanation) => {
+    const rule = sample(0, "Console", 15000, 5000, "error")
+    rule.runtime!.error = error
+    rule.profile.autoStart = true
+    const { mount, ports } = fixture([rule])
+    mount(hosts[0])
+    fireEvent.click(await screen.findByTitle("Log"))
+    expect(screen.getByRole("log")).toHaveTextContent(explanation)
+    fireEvent.click(button("Save profile"))
+    await waitFor(() => expect(ports.updateProfile).toHaveBeenCalledOnce())
+    expect(ports.updateProfile.mock.calls[0][1]).not.toHaveProperty("autoStart")
+    expect(ports.startProfile).not.toHaveBeenCalled()
+  })
+
+  it.each(["starting", "stopping"] as const)("keeps %s out of the Stopped filter and prevents duplicate commands", async state => {
+    const row = sample(0, "Processing", 65321, 65432)
+    row.runtime!.status = state
+    fixture([row]).mount()
+    expect(await screen.findByRole("switch")).toBeDisabled()
+    expect(screen.getByText(state === "starting" ? "Starting" : "Stopping")).toBeVisible()
+    expect(screen.getByTestId("count")).toHaveTextContent("0")
+    fireEvent.click(screen.getByRole("button", { name: /Stopped/ }))
+    expect(screen.getByText("No matches.")).toBeVisible()
+  })
+
+  it("uses profile IDs for start and runtime IDs for pause and resume", async () => {
+    const { mount, ports } = fixture([...rows, sample(1, "Test", 9999, 99, "suspended")])
+    mount()
+    fireEvent.click(await screen.findByRole("switch", { name: "Start forwarding PostgreSQL" }))
+    fireEvent.click(screen.getByRole("switch", { name: "Pause forwarding Grafana" }))
+    fireEvent.click(screen.getByRole("switch", { name: "Resume forwarding Test" }))
+    expect(ports.startProfile).toHaveBeenCalledWith("PostgreSQL")
+    expect(ports.stop).toHaveBeenCalledWith("runtime-Grafana")
+    expect(ports.resume).toHaveBeenCalledWith("runtime-Test")
+  })
+
+  it("copies the actual address and validated SSH command, then asks before deleting", async () => {
+    const { mount, ports } = fixture()
+    const writeText = vi.fn(async () => undefined)
+    vi.stubGlobal("navigator", { clipboard: { writeText } })
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true)
+    mount(hosts[1])
+    fireEvent.click(await screen.findByRole("button", { name: "Copy address 127.0.0.1:23000" }))
+    expect(writeText).toHaveBeenCalledWith("127.0.0.1:23000")
+    fireEvent.click(button("Actions Grafana"))
+    fireEvent.click(button("Copy SSH command"))
+    expect(writeText).toHaveBeenCalledWith('ssh -N -L "127.0.0.1:23000:127.0.0.1:3000" -p 22 "root@192.0.2.12"')
+    for (let count = 0; count < 2; count++) {
+      fireEvent.click(button("Actions Grafana"))
+      fireEvent.click(button("Remove forwarding profile"))
+      expect(ports.removeProfile).toHaveBeenCalledTimes(count)
+    }
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(ports.startProfile).not.toHaveBeenCalled()
+  })
+
+  it("keeps an orphan group deletable without rebinding it to a same-named host", async () => {
+    const { mount, ports } = fixture([{ profile: { ...profileFixture(), hostId: "deleted" } }])
+    mount()
+    const group = await screen.findByRole("region", { name: /deleted/ })
+    expect(within(group).getByRole("switch")).toBeDisabled()
+    vi.spyOn(window, "confirm").mockReturnValue(true)
+    fireEvent.click(button("Actions Web console"))
+    fireEvent.click(button("Remove forwarding profile"))
+    expect(ports.removeProfile).toHaveBeenCalledWith("profile-1")
+  })
+
+  it("discards a late scan after switching away and back and releases discovery only", async () => {
+    const { bridge, ports } = fixture()
+    let complete!: (items: DiscoveredPort[]) => void
+    ports.scan.mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
+    const view = renderHook(target => usePortDiscovery(bridge, target), { initialProps: { hostId: "a" } })
+    await waitFor(() => expect(view.result.current.busy).toBeUndefined())
+    act(() => view.result.current.scan())
+    view.rerender({ hostId: "b" })
+    view.rerender({ hostId: "a" })
+    await act(async () => complete([minio]))
+    expect(view.result.current.services).toEqual([])
+    expect(new Set(ports.openWorkspace.mock.calls.map(call => call[0])).size).toBe(3)
+    expect(ports.closeWorkspace).toHaveBeenCalledWith(ports.openWorkspace.mock.calls[0][0])
+    view.unmount()
+    expect(ports.stop).not.toHaveBeenCalled()
+  })
+
+  it("does not authenticate a restored PF target and releases a late open after leaving", async () => {
+    const { bridge, ports } = fixture()
+    let done!: () => void
+    ports.openWorkspace.mockReturnValueOnce(new Promise(resolve => { done = () => resolve(undefined) }))
+    const target = { hostId: "a", restored: true }
+    const view = renderHook(() => usePortDiscovery(bridge, target))
+    expect(ports.openWorkspace).not.toHaveBeenCalled()
+    act(() => view.result.current.scan())
+    const id = ports.openWorkspace.mock.calls[0][0]
+    view.unmount()
+    expect(ports.closeWorkspace).toHaveBeenCalledWith(id)
+    await act(async () => done())
+    expect(ports.closeWorkspace).toHaveBeenCalledTimes(2)
+    expect(ports.scan).not.toHaveBeenCalled()
+    expect(ports.stop).not.toHaveBeenCalled()
+  })
+
+  it("ignores an outdated overview and deduplicates repeated events", async () => {
+    const { mount, ports, emit } = fixture()
+    let complete!: (items: ForwardingProfileView[]) => void
+    ports.listOverview.mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
+    mount()
+    await act(async () => { emit(); emit() })
+    await act(async () => complete([]))
+    expect(screen.getByText("Development API")).toBeVisible()
+    expect(screen.getByTestId("count")).toHaveTextContent("5")
+  })
+})
+
+describe("LegacyPortsView", () => {
   it("does not scan remote ports when the view mounts", () => {
     const scan = vi.fn(async () => [])
     const bridge = {
       ports: { scan, list: vi.fn(async () => []), start: vi.fn(), stop: vi.fn(), openAddress: vi.fn() }
     } as unknown as RockerBridge
 
-    render(<I18nProvider><PortsView bridge={bridge} connectionId="connection" session={{ id: "local", hostId: "host", label: "Server", state: "connected", channelGeneration: 1 }} /></I18nProvider>)
+    render(<I18nProvider><LegacyPortsView bridge={bridge} connectionId="connection" session={{ id: "local", hostId: "host", label: "Server", state: "connected", channelGeneration: 1 }} /></I18nProvider>)
 
     expect(screen.getByRole("button", { name: "Scan remote services" })).toBeInTheDocument()
     expect(scan).not.toHaveBeenCalled()
@@ -46,13 +378,14 @@ describe("PortsView", () => {
       }
     } as unknown as RockerBridge
 
-    render(<I18nProvider><PortsView bridge={bridge} connectionId="connection" session={{ id: "local", hostId: "host", label: "Server", state: "connected", channelGeneration: 1 }} /></I18nProvider>)
+    render(<I18nProvider><LegacyPortsView bridge={bridge} connectionId="connection" session={{ id: "local", hostId: "host", label: "Server", state: "connected", channelGeneration: 1 }} /></I18nProvider>)
     fireEvent.click(screen.getByRole("button", { name: "Scan remote services" }))
 
     const resumeButton = await screen.findByRole("button", { name: "Resume forwarding" })
     fireEvent.click(resumeButton)
 
     expect(resume).toHaveBeenCalledWith("forward-1")
+    expect(resume).toHaveBeenCalledOnce()
   })
 
   it("keeps a suspended forward visible after its last terminal closes", async () => {
@@ -84,7 +417,7 @@ describe("PortsView", () => {
       }
     } as unknown as RockerBridge
 
-    render(<I18nProvider><PortsView bridge={bridge} /></I18nProvider>)
+    render(<I18nProvider><LegacyPortsView bridge={bridge} /></I18nProvider>)
 
     fireEvent.click(await screen.findByRole("button", { name: "Resume forwarding" }))
 
@@ -92,3 +425,19 @@ describe("PortsView", () => {
     expect(bridge.ports.scan).not.toHaveBeenCalled()
   })
 })
+
+function profileFixture() {
+  return {
+    id: "profile-1",
+    hostId: "host-a",
+    name: "Web console",
+    description: "Console",
+    localAddress: "127.0.0.1" as const,
+    localPort: 18080,
+    remoteAddress: "127.0.0.1",
+    remotePort: 8080,
+    autoStart: false,
+    createdAt: "2026-09-08T00:00:00.000Z",
+    updatedAt: "2026-09-08T00:00:00.000Z"
+  }
+}

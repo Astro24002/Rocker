@@ -68,27 +68,38 @@ export class DiagnosticLogger {
   }
 
   public async flush(): Promise<void> {
-    this.clearWriteTimer()
-    await this.writeChain
-    if (!this.dirty) return
-
-    const events = this.snapshot()
-    this.dirty = false
-    const nextWrite = this.writeChain.catch(() => undefined).then(() => this.persist(events))
-    this.writeChain = nextWrite
-    await nextWrite
-
-    if (this.dirty) await this.flush()
+    // Routine logging must never reject connection or session lifecycle work.
+    await this.flushPending()
   }
 
   public async close(): Promise<void> {
     if (this.closePromise) return this.closePromise
     this.closing = true
     this.clearWriteTimer()
-    this.closePromise = this.flush().finally(() => {
+    this.closePromise = this.flushPending().then((saved) => {
+      if (!saved) throw new Error("Diagnostics could not be saved.")
+    }).finally(() => {
       this.closed = true
     })
     await this.closePromise
+  }
+
+  private flushPending(): Promise<boolean> {
+    this.clearWriteTimer()
+    const nextWrite = this.writeChain.then(async () => {
+      while (this.dirty) {
+        this.dirty = false
+        try {
+          await this.persist(this.snapshot())
+        } catch {
+          this.dirty = true
+          return false
+        }
+      }
+      return true
+    })
+    this.writeChain = nextWrite.then(() => undefined)
+    return nextWrite
   }
 
   private scheduleWrite(): void {
@@ -117,15 +128,11 @@ export class DiagnosticLogger {
   }
 
   private async persist(events: DiagnosticEvent[]): Promise<void> {
-    try {
-      await mkdir(this.directory, { recursive: true })
-      const temporaryPath = `${this.filePath}.tmp`
-      const content = events.map((event) => `${JSON.stringify(event)}\n`).join("")
-      await writeFile(temporaryPath, content, "utf8")
-      await rename(temporaryPath, this.filePath)
-    } catch {
-      // Diagnostics are best effort and must never affect SSH lifecycle work.
-    }
+    await mkdir(this.directory, { recursive: true })
+    const temporaryPath = `${this.filePath}.tmp`
+    const content = events.map((event) => `${JSON.stringify(event)}\n`).join("")
+    await writeFile(temporaryPath, content, "utf8")
+    await rename(temporaryPath, this.filePath)
   }
 }
 

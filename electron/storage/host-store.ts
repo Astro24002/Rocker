@@ -1,4 +1,6 @@
-import { createHash, randomUUID } from "node:crypto"
+import { randomUUID } from "node:crypto"
+import { parseOpenSSHConfig } from "../ssh/config-import"
+import { assertNotReferenced, validateRoutes, validSshOptions } from "../ssh/route-plan"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { JsonStore } from "./json-store"
@@ -6,6 +8,21 @@ import { StorageBlockedError, type LoadResult, type StorageDiagnosticSink } from
 import type { HostCharset, HostEnvironment, HostPlatform, HostProfile, HostThemeColor, StoredHostDocument } from "./types"
 
 const defaultDocument: StoredHostDocument = { hosts: [] }
+
+export function hostNameKey(name: string): string {
+  return name.trim().normalize("NFKC").toLowerCase()
+}
+
+export function uniqueHostName(name: string, existingNames: Iterable<string>): string {
+  const base = name.trim().slice(0, 256).trimEnd()
+  const taken = new Set(Array.from(existingNames, hostNameKey))
+  if (!taken.has(hostNameKey(base))) return base
+  for (let suffixNumber = 2; ; suffixNumber += 1) {
+    const suffix = ` (${suffixNumber})`
+    const candidate = `${base.slice(0, 256 - suffix.length).trimEnd()}${suffix}`
+    if (!taken.has(hostNameKey(candidate))) return candidate
+  }
+}
 
 export class HostStore {
   private readonly store: JsonStore<StoredHostDocument>
@@ -29,6 +46,7 @@ export class HostStore {
     if (!normalized) throw new Error("Host profile is invalid")
     await this.store.update((document) => {
       const next = normalizeHostDocument(document) ?? structuredClone(defaultDocument)
+      assertUniqueHostName(next.hosts, normalized)
       const index = next.hosts.findIndex((host) => host.id === normalized.id)
       if (index === -1) next.hosts.push(normalized)
       else next.hosts[index] = normalized
@@ -49,6 +67,7 @@ export class HostStore {
       }
       const normalized = normalizeHostProfile(candidate)
       if (!normalized) throw new Error("Host profile is invalid")
+      assertUniqueHostName(next.hosts, normalized)
       const index = next.hosts.findIndex((host) => host.id === normalized.id)
       if (index === -1) next.hosts.push(normalized)
       else next.hosts[index] = normalized
@@ -64,22 +83,20 @@ export class HostStore {
       if (!source) throw new Error("Host profile was not found")
       duplicate = {
         id: randomUUID(),
-        name: `${source.name} copy`,
+        name: uniqueHostName(`${source.name} copy`, next.hosts.map((host) => host.name)),
         host: source.host,
         port: source.port,
         username: source.username,
-        authMethod: "agent",
+        authMethod: "password",
+        ...(source.ssh?.jumpHostIds?.length || source.ssh?.interactive ? { ssh: structuredClone(source.ssh) } : {}),
         ...(source.platform ? { platform: source.platform } : {}),
-        ...(source.group ? { group: source.group } : {}),
-        ...(source.environment ? { environment: source.environment } : {}),
-        ...(source.tags ? { tags: [...source.tags] } : {}),
         charset: source.charset ?? "utf-8",
         themeColor: source.themeColor ?? "rocker",
         publicKeyEnabled: false,
-        snippetsEnabled: false,
         favorite: false,
         notes: source.notes
       }
+      if (duplicate.ssh) delete duplicate.ssh.agent
       next.hosts.push(duplicate)
       return next
     })
@@ -104,24 +121,33 @@ export class HostStore {
   public async remove(id: string): Promise<void> {
     await this.store.update((document) => {
       const next = normalizeHostDocument(document) ?? structuredClone(defaultDocument)
+      assertNotReferenced(next.hosts, id)
       return { hosts: next.hosts.filter((host) => host.id !== id) }
     })
   }
 
-  public async importOpenSSHConfig(text: string, homeDirectory = homedir()): Promise<HostProfile[]> {
-    const profiles = parseOpenSSHConfig(text, homeDirectory)
+  public async importOpenSSHConfig(
+    text: string | import("../ssh/config-import").Directive[], homeDirectory = homedir(),
+    expected?: readonly HostProfile[], selected?: ReadonlySet<string>
+  ): Promise<HostProfile[]> {
+    const profiles = parseOpenSSHConfig(text, homeDirectory).filter(host => !selected || selected.has(host.id))
+    let imported: HostProfile[] = []
     await this.store.update((document) => {
       const next = normalizeHostDocument(document) ?? structuredClone(defaultDocument)
+      if (expected && JSON.stringify(expected) !== JSON.stringify(next.hosts)) throw new Error("Host list changed since preview")
       const existingIds = new Set(next.hosts.map((host) => host.id))
+      imported = []
       for (const profile of profiles) {
         if (!existingIds.has(profile.id)) {
-          next.hosts.push(profile)
+          const candidate = { ...profile, name: uniqueHostName(profile.name, next.hosts.map((host) => host.name)) }
+          next.hosts.push(candidate)
+          imported.push(candidate)
           existingIds.add(profile.id)
         }
       }
       return next
     })
-    return profiles
+    return imported
   }
 }
 
@@ -136,20 +162,42 @@ function createJsonStore(filePath: string, onDiagnostic?: StorageDiagnosticSink)
     defaultValue: defaultDocument,
     recovery: "blocked",
     normalize: normalizeHostDocument,
+    // A previous revision can still route the same ID directly, bypassing the new jump.
+    backupLatest: document => document.hosts.some(host => host.ssh),
+    blockInvalid(value) {
+      return isRecord(value) && (value.version !== undefined || value.profiles !== undefined ||
+        (Array.isArray(value.hosts) && value.hosts.some(row => isRecord(row) && row.ssh !== undefined)))
+    },
+    encode(document) {
+      if (!document.hosts.some(host => host.ssh)) return document
+      // A v1 reader must never silently discard a jump route and connect directly.
+      return { version: 2, profiles: document.hosts }
+    },
     onDiagnostic
   })
 }
 
 export function normalizeHostDocument(value: unknown): StoredHostDocument | undefined {
-  if (!isRecord(value) || !Array.isArray(value.hosts)) return undefined
-  const hosts = value.hosts.map(normalizeHostProfile)
-  if (hosts.some((host): host is undefined => host === undefined)) return undefined
-  return { hosts: hosts.filter((host): host is HostProfile => host !== undefined) }
+  if (!isRecord(value) || (value.version !== undefined && value.version !== 2)) return undefined
+  const source = value.version === 2 ? value.profiles : value.hosts
+  if (!Array.isArray(source)) return undefined
+  const normalizedHosts = source.map(normalizeHostProfile)
+  if (normalizedHosts.some((host): host is undefined => host === undefined)) return undefined
+  const hosts: HostProfile[] = []
+  for (const host of normalizedHosts) {
+    if (!host) continue
+    hosts.push({ ...host, name: uniqueHostName(host.name, hosts.map((entry) => entry.name)) })
+  }
+  if (value.version === 2 || hosts.some(host => host.ssh)) {
+    try { validateRoutes(hosts) } catch { return undefined }
+  }
+  return { hosts }
 }
 
 export function normalizeHostProfile(value: unknown): HostProfile | undefined {
   if (!isRecord(value)) return undefined
-  if (!isBoundedString(value.id, 128) || !isBoundedString(value.name, 256) || !isBoundedString(value.host, 512)) return undefined
+  if (value.ssh !== undefined && !validSshOptions(value.ssh)) return undefined
+  if (!isBoundedString(value.id, 128) || !isBoundedString(value.name, 256) || !value.name.trim() || !isBoundedString(value.host, 512)) return undefined
   if (!isPort(value.port) || !isString(value.username, 256) || !isString(value.notes, 10_000)) return undefined
   if (value.authMethod !== "password" && value.authMethod !== "privateKey" && value.authMethod !== "agent") return undefined
   if (typeof value.favorite !== "boolean") return undefined
@@ -158,27 +206,32 @@ export function normalizeHostProfile(value: unknown): HostProfile | undefined {
   const identityFile = typeof value.identityFile === "string" && value.identityFile.trim() ? value.identityFile : undefined
   const group = typeof value.group === "string" ? value.group.trim() : undefined
   const publicKeyEnabled = value.authMethod === "privateKey"
-  const snippetsEnabled = value.snippetsEnabled === true && isBoundedString(value.snippetCollection, 256)
   const tags = normalizeHostTags(value.tags)
   return {
     id: value.id,
-    name: value.name,
+    name: value.name.trim(),
     host: value.host,
     port: value.port,
     username: value.username,
     authMethod: value.authMethod,
+    ...(value.ssh ? { ssh: structuredClone(value.ssh) } : {}),
     ...(isHostPlatform(value.platform) ? { platform: value.platform } : {}),
     ...(identityFile ? { identityFile } : {}),
     ...(group ? { group } : {}),
     publicKeyEnabled,
-    snippetsEnabled,
-    ...(snippetsEnabled ? { snippetCollection: value.snippetCollection as string } : {}),
     charset: isHostCharset(value.charset) ? value.charset : "utf-8",
     themeColor: isHostThemeColor(value.themeColor) ? value.themeColor : "rocker",
     ...(isHostEnvironment(value.environment) ? { environment: value.environment } : {}),
     ...(tags ? { tags } : {}),
     favorite: value.favorite,
     notes: value.notes
+  }
+}
+
+function assertUniqueHostName(hosts: readonly HostProfile[], candidate: HostProfile): void {
+  const candidateKey = hostNameKey(candidate.name)
+  if (hosts.some((host) => host.id !== candidate.id && hostNameKey(host.name) === candidateKey)) {
+    throw new Error("Host name already exists")
   }
 }
 
@@ -238,79 +291,4 @@ function isPort(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65_535
 }
 
-export function parseOpenSSHConfig(text: string, homeDirectory = homedir()): HostProfile[] {
-  const profiles: HostProfile[] = []
-  let current: Partial<HostConfigBlock> | undefined
-
-  const flush = (): void => {
-    if (!current || !current.alias || current.alias.includes("*") || !current.host) {
-      current = undefined
-      return
-    }
-    const identityFile = current.identityFile ? expandHome(current.identityFile, homeDirectory) : undefined
-    const username = current.username ?? ""
-    const port = parsePort(current.port)
-    profiles.push({
-      id: stableHostId(current.alias, current.host, port, username),
-      name: current.alias,
-      host: current.host,
-      port,
-      username,
-      authMethod: identityFile ? "privateKey" : "agent",
-      identityFile,
-      favorite: false,
-      notes: ""
-    })
-    current = undefined
-  }
-
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.replace(/\s+#.*$/, "").trim()
-    if (!line || line.startsWith("#")) {
-      continue
-    }
-    const separator = line.search(/\s+/)
-    if (separator === -1) {
-      continue
-    }
-    const key = line.slice(0, separator).toLowerCase()
-    const value = line.slice(separator).trim()
-    if (key === "host") {
-      flush()
-      current = { alias: value.split(/\s+/)[0] }
-      continue
-    }
-    if (!current) {
-      continue
-    }
-    if (key === "hostname") current.host = value
-    if (key === "user") current.username = value
-    if (key === "port") current.port = value
-    if (key === "identityfile") current.identityFile = value.split(/\s+/)[0]
-  }
-  flush()
-  return profiles
-}
-
-interface HostConfigBlock {
-  alias: string
-  host: string
-  username?: string
-  port?: string
-  identityFile?: string
-}
-
-function expandHome(value: string, homeDirectory: string): string {
-  if (value === "~") return homeDirectory
-  if (value.startsWith("~/")) return join(homeDirectory, value.slice(2))
-  return value
-}
-
-function parsePort(value: string | undefined): number {
-  const parsed = Number(value ?? 22)
-  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : 22
-}
-
-function stableHostId(alias: string, host: string, port: number, username: string): string {
-  return createHash("sha256").update(`${alias}\0${host}\0${port}\0${username}`).digest("hex").slice(0, 20)
-}
+export { parseOpenSSHConfig }

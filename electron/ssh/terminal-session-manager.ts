@@ -7,6 +7,7 @@ import {
   type ConnectionLease
 } from "./connection-manager"
 import { TerminalOutputPump } from "./terminal-output-pump"
+import { parseTerminalDirectory, terminalDirectoryCommand } from "./terminal-directory"
 import type { TerminalResourceSnapshot } from "../runtime/resource-snapshot"
 import { ConnectionFailureError } from "./types"
 import type {
@@ -27,6 +28,7 @@ interface TerminalChannel {
   pause(): void
   resume(): void
   end(): void
+  close?(): void
   on(event: "data" | "close", listener: (data?: Buffer) => void): void
 }
 
@@ -55,6 +57,7 @@ interface SessionRecord {
   connectionId?: string
   lease?: ConnectionLease
   channel?: TerminalChannel
+  shellOrder?: number
   output?: TerminalOutputPump
   pendingStart?: PendingStart
   pendingStarts: Set<PendingStart>
@@ -103,6 +106,7 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
   private readonly restoreAdmissions = new Map<string, RestoreAdmission>()
   private readonly unsubscribeConnectionEvents: () => void
   private nextQueueOrder = 0
+  private nextShellOrder = 0
   private drainingQueue = false
   private queueDrainScheduled = false
 
@@ -121,6 +125,10 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
 
   public connectionIdForSession(sessionId: string): string | undefined {
     return this.sessions.get(sessionId)?.connectionId
+  }
+
+  public hostIdForSession(sessionId: string): string | undefined {
+    return this.sessions.get(sessionId)?.request.hostId
   }
 
   public resourceSnapshot(): TerminalResourceSnapshot {
@@ -276,8 +284,12 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
     this.emitState(record, "closing")
     record.output?.close()
     record.output = undefined
-    record.channel?.end()
+    // An SSH EOF alone can leave the remote PTY alive on a shared transport.
+    // Retire only this channel so subsequent directory lookups see the live PTYs.
+    const channel = record.channel
     record.channel = undefined
+    channel?.end()
+    channel?.close?.()
     this.releaseRestoreAdmission(record)
     await this.removeRecord(sessionId, false)
   }
@@ -305,6 +317,33 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
 
   public retryAfterResume(): void {
     this.options.connections.retryNow()
+  }
+
+  public async terminalDirectory(sessionId: string, generation: number): Promise<string | undefined> {
+    const record = this.sessions.get(sessionId)
+    if (!record?.channel || record.state !== "connected" || record.channelGeneration !== generation || !record.connectionId) return
+    const { connectionId, attempt } = record
+    // Shell requests are serialized by drainQueue. Snapshot actual opens,
+    // not UI order: duplicates and reconnects can share one SSH transport.
+    const peers = () => [...this.sessions.values()]
+      .filter(peer => peer.connectionId === connectionId && peer.channel && peer.shellOrder !== undefined)
+      .sort((a, b) => a.shellOrder! - b.shellOrder!)
+    const snapshot = peers()
+    const channels = snapshot.map(peer => peer.channel)
+    const index = snapshot.indexOf(record)
+    if (index < 0) return
+    try {
+      const output = await this.exec(sessionId, terminalDirectoryCommand(index, channels.length), {
+        timeoutMs: 1500, maxOutputBytes: 4097, signal: attempt.controller.signal
+      })
+      const current = peers()
+      if (!this.isCurrentAttempt(record, attempt) || record.channelGeneration !== generation ||
+        current.length !== channels.length || current.some((peer, i) => peer.channel !== channels[i])) return
+      return parseTerminalDirectory(output)
+    } catch {
+      // Restricted accounts and non-Linux hosts may not support the probe.
+      return undefined
+    }
   }
 
   public async exec(sessionId: string, command: string, options?: RemoteExecOptions): Promise<string> {
@@ -459,6 +498,7 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
 
     record.channelGeneration = generation
     record.channel = channel
+    record.shellOrder = this.nextShellOrder++
     record.output = new TerminalOutputPump(channel, record.request.sessionId, generation, (packet) => {
       if (this.isCurrent(record) && record.channelGeneration === generation) this.emit(record, { kind: "output", packet })
     })

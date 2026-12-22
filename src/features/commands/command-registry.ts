@@ -1,6 +1,6 @@
 import type { TerminalSessionState } from "../../../electron/ssh/types"
 import type { TranslationKey } from "../../i18n/en"
-import type { WorkspaceSession } from "../terminal/session-state"
+import { isSshSession as isSshEntry, type WorkspaceSession } from "../terminal/session-state"
 
 export type CommandId =
   | "terminal.search"
@@ -18,17 +18,20 @@ export type CommandId =
   | "session.duplicate-window"
   | "session.split-horizontal"
   | "session.close"
+  | "session.sftp"
+  | "session.show-terminal"
+  | "session.close-sftp"
+  | "session.port-forwarding"
   | "navigation.hosts"
+  | "navigation.sftp"
   | "navigation.trust"
   | "navigation.history"
   | "navigation.ports"
   | "navigation.settings"
-  | "navigation.sftp"
-  | "navigation.snippets"
   | "palette.open"
 
 export type CommandCategory = "terminal" | "session" | "navigation" | "palette"
-export type NavigationCommand = "hosts" | "trust" | "history" | "ports" | "settings" | "sftp" | "snippets" | "terminal"
+export type NavigationCommand = "hosts" | "sftp" | "trust" | "history" | "port-forwarding" | "settings"
 
 export interface TerminalCommandSurface {
   hasSelection(): boolean
@@ -74,6 +77,9 @@ export interface CommandActions {
     duplicateWindow(session: WorkspaceSession): void | Promise<void>
     splitHorizontal(session: WorkspaceSession): void | Promise<void>
     close(session: WorkspaceSession): void | Promise<void>
+    sftp?(session: WorkspaceSession): void | Promise<void>
+    closeSftp?(session: WorkspaceSession): void | Promise<void>
+    portForwarding?(session: WorkspaceSession): void | Promise<void>
   }
   navigation: {
     navigate(destination: NavigationCommand): void | Promise<void>
@@ -90,7 +96,7 @@ export interface CommandContext {
   terminal?: TerminalCommandSurface
   selection?: CommandSelection
   clipboard?: CommandClipboard
-  activeNavigation: NavigationCommand
+  activeNavigation: NavigationCommand | "session-sftp" | "host-sftp" | "terminal" | "host-port-forwarding"
   settingsAvailable: boolean
   settingsPersistenceAvailable?: boolean
   recentSessions: readonly RecentSessionCommand[]
@@ -209,7 +215,7 @@ export const commandRegistry: readonly CommandDefinition[] = [
     labelKey: "commands.reconnect",
     category: "session",
     keywords: ["retry", "connection"],
-    isEnabled: (context) => sessionState(context) === "disconnected" || sessionState(context) === "error",
+    isEnabled: (context) => isSshSession(context) && (sessionState(context) === "disconnected" || sessionState(context) === "error"),
     execute: executeForSession((context, session) => context.actions.session.reconnect(session))
   },
   {
@@ -258,12 +264,57 @@ export const commandRegistry: readonly CommandDefinition[] = [
     execute: executeForSession((context, session) => context.actions.session.close(session))
   },
   {
+    id: "session.sftp",
+    label: "SFTP",
+    labelKey: "commands.sftp",
+    category: "session",
+    keywords: ["files", "transfer", "host"],
+    isEnabled: (context) => hasSession(context) && isSshSession(context),
+    execute: executeForSession((context, session) => context.actions.session.sftp?.(session))
+  },
+  {
+    id: "session.show-terminal",
+    label: "Show Terminal",
+    labelKey: "commands.showTerminal",
+    category: "session",
+    keywords: ["ssh", "return"],
+    isEnabled: context => hasAttachedFiles(context) && context.activeNavigation === "session-sftp",
+    execute: executeForSession((context, session) => context.actions.session.activate(session))
+  },
+  {
+    id: "session.close-sftp",
+    label: "Close SFTP",
+    labelKey: "commands.closeSftp",
+    category: "session",
+    keywords: ["files"],
+    isEnabled: hasAttachedFiles,
+    execute: executeForSession((context, session) => context.actions.session.closeSftp?.(session))
+  },
+  {
+    id: "session.port-forwarding",
+    label: "Port forwarding",
+    labelKey: "commands.portForwarding",
+    category: "session",
+    keywords: ["forward", "host"],
+    isEnabled: hasSession,
+    execute: executeForSession((context, session) => context.actions.session.portForwarding?.(session))
+  },
+  {
     id: "navigation.hosts",
     label: "Hosts",
     labelKey: "nav.hosts",
     category: "navigation",
     isEnabled: alwaysEnabled,
     execute: ({ actions }) => actions.navigation.navigate("hosts")
+  },
+  {
+    id: "navigation.sftp",
+    label: "SFTP",
+    labelKey: "nav.sftp",
+    category: "navigation",
+    keywords: ["files", "transfer"],
+    isEnabled: alwaysEnabled,
+    execute: ({ actions }) => actions.navigation.navigate("sftp")
   },
   {
     id: "navigation.trust",
@@ -289,7 +340,7 @@ export const commandRegistry: readonly CommandDefinition[] = [
     category: "navigation",
     keywords: ["ports", "forwarding"],
     isEnabled: alwaysEnabled,
-    execute: ({ actions }) => actions.navigation.navigate("ports")
+    execute: ({ actions }) => actions.navigation.navigate("port-forwarding")
   },
   {
     id: "navigation.settings",
@@ -298,24 +349,6 @@ export const commandRegistry: readonly CommandDefinition[] = [
     category: "navigation",
     isEnabled: alwaysEnabled,
     execute: ({ actions }) => actions.navigation.navigate("settings")
-  },
-  {
-    id: "navigation.sftp",
-    label: "SFTP",
-    labelKey: "nav.sftp",
-    category: "navigation",
-    keywords: ["files", "transfer"],
-    isEnabled: alwaysEnabled,
-    execute: ({ actions }) => actions.navigation.navigate("sftp")
-  },
-  {
-    id: "navigation.snippets",
-    label: "Snippets",
-    labelKey: "nav.snippets",
-    category: "navigation",
-    keywords: ["commands", "templates"],
-    isEnabled: alwaysEnabled,
-    execute: ({ actions }) => actions.navigation.navigate("snippets")
   },
   {
     id: "palette.open",
@@ -426,21 +459,31 @@ function hasSession(context: CommandContext): boolean {
   return context.activeSession !== undefined && state !== "closing"
 }
 
+function hasAttachedFiles(context: CommandContext): boolean {
+  return hasSession(context) && isSshEntry(context.activeSession) && !!context.activeSession.files
+}
+
 function canDuplicateSession(context: CommandContext): boolean {
+  if (!isSshSession(context)) return false
   const state = sessionState(context)
   return state === "connected" || state === "disconnected" || state === "error"
 }
 
 function canDuplicateWindow(context: CommandContext): boolean {
-  return sessionState(context) === "connected"
+  if (!hasSession(context)) return false
+  return !isSshSession(context) || sessionState(context) === "connected"
 }
 
 function canSplitSession(context: CommandContext): boolean {
-  return sessionState(context) === "connected"
+  return isSshSession(context) && sessionState(context) === "connected"
+}
+
+function isSshSession(context: CommandContext): boolean {
+  return (context.activeSession?.kind ?? "ssh") === "ssh"
 }
 
 function hasTerminalBuffer(context: CommandContext): boolean {
-  return hasSession(context) && context.terminalBufferAvailable !== false
+  return hasSession(context) && isSshSession(context) && context.terminalBufferAvailable !== false
 }
 
 function hasSelection(context: CommandContext): boolean {

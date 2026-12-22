@@ -1,0 +1,17 @@
+.ssh-auth {
+  width: min(420px, 90vw);
+  max-height: 85vh;
+  margin: auto;
+  background: var(--overlay);
+  color: var(--text-primary);
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  padding: 24px;
+  overflow-wrap: anywhere;
+}
+.ssh-auth::backdrop { background: rgb(0 0 0 / 55%); }
+.ssh-auth form { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.ssh-auth h2 { margin: 0; font-size: 18px; }
+.ssh-auth small { color: var(--text-secondary); }
+.ssh-auth footer { display: flex; justify-content: flex-end; gap: 12px; }
+.ssh-auth :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

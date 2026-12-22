@@ -9,6 +9,24 @@ const temporaryPaths: string[] = []
 afterEach(async () => Promise.all(temporaryPaths.splice(0).map((path) => rm(path, { recursive: true, force: true }))))
 
 describe("SettingsStore", () => {
+  it("defaults new settings to Consolas and preserves an existing font preference", () => {
+    expect(defaultSettings.terminalFont).toBe("Consolas")
+    const normalized = normalizeSettings({
+      locale: "en",
+      sidebarWidth: 220,
+      terminalFont: "JetBrains Mono",
+      terminalFontSize: 13,
+      connectionTimeout: 15,
+      autoReconnect: true,
+      bindAddress: "127.0.0.1"
+    })
+
+    expect(normalized?.terminalFont).toBe("JetBrains Mono")
+    expect(normalized?.sidebarFontSize).toBe(14)
+    expect(normalizeSettings({ ...normalized, sidebarFontSize: 12 })).toMatchObject({ sidebarFontSize: 12, terminalFontSize: 13 })
+    expect(normalizeSettings({ ...normalized, sidebarFontSize: 16 })?.sidebarFontSize).toBe(14)
+  })
+
   it.each([
     [58, 58],
     [119, 58],
@@ -116,11 +134,41 @@ describe("SettingsStore", () => {
     expect(result).toMatchObject({
       status: "ok",
       value: {
+        globalThemeId: "forest",
+        hostThemeOverrides: {},
+        hostSort: "name-asc",
+        hostFavoritesOnly: false,
+        connectionsTab: "history",
         scrollback: 10000,
         cursorStyle: "bar",
         cursorBlink: true,
         terminalBell: true
       }
+    })
+  })
+
+  it("keeps only known Theme and workspace preference values", () => {
+    const normalized = normalizeSettings({
+      locale: "zh-CN",
+      sidebarWidth: 220,
+      terminalFont: "JetBrains Mono",
+      terminalFontSize: 13,
+      connectionTimeout: 15,
+      autoReconnect: true,
+      bindAddress: "127.0.0.1",
+      globalThemeId: "dracula",
+      hostThemeOverrides: { "host-a": "paper", bad: "invalid" },
+      hostSort: "recent",
+      hostFavoritesOnly: true,
+      connectionsTab: "trust"
+    })
+
+    expect(normalized).toMatchObject({
+      globalThemeId: "dracula",
+      hostThemeOverrides: { "host-a": "paper" },
+      hostSort: "recent",
+      hostFavoritesOnly: true,
+      connectionsTab: "trust"
     })
   })
 

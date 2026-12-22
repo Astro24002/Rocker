@@ -1,6 +1,6 @@
 import type { RemoteOperationFailureReason, TerminalFailureReason } from "../ssh/types"
 
-export type StorageFailureReason = "corrupt" | "permission" | "unavailable" | "recovery-failed"
+export type StorageFailureReason = "corrupt" | "permission" | "unavailable" | "recovery-failed" | "conflict"
 
 export type DiagnosticReason = TerminalFailureReason | StorageFailureReason | RemoteOperationFailureReason
 

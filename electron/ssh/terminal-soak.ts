@@ -26,6 +26,7 @@ export interface TerminalSoakOptions {
   cycleTimeoutMs?: number
   now?: () => number
   rss?: () => number
+  onProgress?: (progress: { elapsedMs: number; iterations: number; failures: number; reconnects: number }) => void
 }
 
 export interface TerminalSoakSummary {
@@ -96,6 +97,7 @@ export async function runTerminalSoak(options: TerminalSoakOptions = {}): Promis
   let reconnects = 0
   let iterations = 0
   let failures = 0
+  let nextReport = 60_000
   const rssSamples: RssSample[] = []
   let maximumResources = emptyRuntimeResources()
 
@@ -113,6 +115,8 @@ export async function runTerminalSoak(options: TerminalSoakOptions = {}): Promis
 
   try {
     while (iterations < 2 || now() - startedAt < durationMs) {
+      // Session IDs are unique per cycle; old test observations must not inflate RSS.
+      terminalEvents.length = 0
       iterations += 1
       try {
         await runCycle({ fixture, connections, sessions, forwarding, terminalEvents, cycleTimeoutMs }, iterations)
@@ -123,6 +127,11 @@ export async function runTerminalSoak(options: TerminalSoakOptions = {}): Promis
       rssSamples.push({ elapsedMs: Math.max(0, now() - startedAt), rss: rss() })
       await releaseOwnerResources({ fixture, connections, sessions, forwarding, cycleTimeoutMs, observe })
       observe()
+      const elapsedMs = Math.round(now() - startedAt)
+      if (elapsedMs >= nextReport) {
+        options.onProgress?.({ elapsedMs, iterations, failures, reconnects })
+        nextReport += 60_000
+      }
     }
   } finally {
     unsubscribeSessions()
@@ -256,11 +265,11 @@ class AcceleratedRetryScheduler implements RetryScheduler {
   }
 }
 
-function computeRssMedians(samples: RssSample[], durationMs: number): { baseline: number | null; final: number | null } {
+export function computeRssMedians(samples: RssSample[], durationMs: number): { baseline: number | null; final: number | null } {
   if (samples.length === 0 || durationMs < 600_000) return { baseline: null, final: null }
   const baseline = samples.filter((sample) => sample.elapsedMs >= 300_000 && sample.elapsedMs < 600_000).map((sample) => sample.rss)
   const final = samples.filter((sample) => sample.elapsedMs >= Math.max(0, durationMs - 300_000)).map((sample) => sample.rss)
-  return { baseline: median(baseline.length ? baseline : samples.map((sample) => sample.rss)), final: median(final.length ? final : samples.map((sample) => sample.rss)) }
+  return { baseline: median(baseline), final: median(final) }
 }
 
 function hasTerminalState(events: SoakTerminalEvent[], sessionId: string, state: string): boolean {
@@ -280,7 +289,7 @@ function median(values: number[]): number | null {
 
 function emptyRuntimeResources(): RuntimeResourceSnapshot {
   return {
-    connection: { connections: 0, leases: 0, readyWaiters: 0, retryTimers: 0, connectingTransports: 0 },
+    connection: { connections: 0, leases: 0, readyWaiters: 0, retryTimers: 0, connectingTransports: 0, pendingRequests: 0 },
     terminal: { sessions: 0, channels: 0, outputPumps: 0, activeAttempts: 0, recoveryWaiters: 0, queuedShells: 0 },
     forwarding: { forwards: 0, listeners: 0, activationTasks: 0 }
   }

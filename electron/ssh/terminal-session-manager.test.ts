@@ -10,6 +10,28 @@ const owner7: RuntimeOwner = { webContentsId: 7, rendererGeneration: 1 }
 const owner8: RuntimeOwner = { webContentsId: 8, rendererGeneration: 1 }
 
 describe("TerminalSessionManager", () => {
+  it("rejects stale, noisy and failed terminal directory probes without writing to the PTY", async () => {
+    const { sessions } = createSessionHarness()
+    const sessionId = "11111111-1111-4111-8111-111111111111"
+    await sessions.open({ sessionId, hostId: "host-a", cols: 80, rows: 24, owner: owner7 })
+    const exec = vi.spyOn(sessions, "exec")
+    await expect(sessions.terminalDirectory(sessionId, 2)).resolves.toBeUndefined()
+    expect(exec).not.toHaveBeenCalled()
+    exec.mockResolvedValueOnce("/opt/with spaces\0")
+    await expect(sessions.terminalDirectory(sessionId, 1)).resolves.toBe("/opt/with spaces")
+    for (const output of ["", "welcome\n/tmp\0", "/tmp", "/tmp\0/etc\0", "/tmp/../etc\0", "/tmp\n\0", "/tmp (deleted)\0"]) {
+      exec.mockResolvedValueOnce(output)
+      await expect(sessions.terminalDirectory(sessionId, 1)).resolves.toBeUndefined()
+    }
+    exec.mockRejectedValueOnce(new Error("exec disabled"))
+    await expect(sessions.terminalDirectory(sessionId, 1)).resolves.toBeUndefined()
+    exec.mockImplementationOnce(async () => {
+      await sessions.close(sessionId)
+      return "/old\0"
+    })
+    await expect(sessions.terminalDirectory(sessionId, 1)).resolves.toBeUndefined()
+  })
+
   it("returns count-only resources and returns to baseline after closing a session", async () => {
     const { sessions } = createSessionHarness()
     const sessionId = "11111111-1111-4111-8111-111111111111"
@@ -51,6 +73,7 @@ describe("TerminalSessionManager", () => {
     })
 
     await sessions.close(sessionId)
+    expect(channels.get(1)?.close).toHaveBeenCalledOnce()
     expect(events.at(-1)).toMatchObject({ kind: "state", sessionId, state: "closing", channelGeneration: 1 })
   })
 
@@ -598,6 +621,7 @@ interface FakeChannel {
   pause: ReturnType<typeof vi.fn>
   resume: ReturnType<typeof vi.fn>
   end: ReturnType<typeof vi.fn>
+  close: ReturnType<typeof vi.fn>
   on: EventEmitter["on"]
   emitClose(): void
 }
@@ -659,6 +683,7 @@ function createFakeChannel(): FakeChannel {
     pause: vi.fn(),
     resume: vi.fn(),
     end: vi.fn(),
+    close: vi.fn(),
     on: emitter.on.bind(emitter),
     emitClose: () => emitter.emit("close")
   }

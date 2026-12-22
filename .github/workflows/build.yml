@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Release commit to verify and package
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -13,8 +18,12 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -47,23 +56,49 @@ jobs:
           fi
 
   soak:
-    # The long soak is a v1 release gate. v0 releases use the local short soak
-    # and the ordinary verify/package jobs without waiting thirty minutes.
-    if: startsWith(github.ref, 'refs/tags/v1.') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run test:soak
+      - name: Run SSH gate (3 minutes for RC pushes, otherwise 30 minutes)
+        timeout-minutes: 36
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run test:soak -- --release-gate | tee soak.log
+          grep -q '^ROCKER_SOAK_SUMMARY=' soak.log
+      - name: Record tested source
+        if: always()
+        shell: bash
+        run: |
+          git rev-parse HEAD > soak-source.txt
+          git show -s --format=%cI HEAD >> soak-source.txt
+          node --version >> soak-source.txt
+          sha256sum package-lock.json >> soak-source.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ssh-soak-${{ github.sha }}
+          path: |
+            soak.log
+            soak-source.txt
+          if-no-files-found: error
 
   package:
     needs: verify
+    permissions:
+      contents: read
     strategy:
       matrix:
         include:
@@ -72,7 +107,7 @@ jobs:
             artifacts: |
               release/Rocker-v*-x64.exe
               release/Rocker-v*-arm64.exe
-          - os: macos-14
+          - os: macos-15
             command: npm run dist:mac
             artifacts: |
               release/Rocker-v*.dmg
@@ -80,12 +115,21 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
       - run: npm ci
       - run: ${{ matrix.command }}
+      - name: Record source and installer digests
+        run: node scripts/release-candidate.mjs record
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proof-${{ runner.os }}
+          path: proof-${{ runner.os }}.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: rocker-${{ runner.os }}
@@ -93,83 +137,25 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.package.result == 'success' && (needs.soak.result == 'success' || needs.soak.result == 'skipped')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.package.result == 'success' && needs.soak.result == 'success'
     needs: [package, soak]
     runs-on: ubuntu-latest
+    concurrency: publish-${{ github.ref }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - uses: actions/download-artifact@v4
         with:
           pattern: rocker-*
           path: release
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: proof-*
+          path: proofs
           merge-multiple: true
-      - name: Publish GitHub release assets
+      - name: Verify candidate, resume draft and publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" \
-              --repo "$GITHUB_REPOSITORY" \
-              --verify-tag \
-              --title "Rocker $GITHUB_REF_NAME" \
-              --generate-notes
-          fi
-
-          existing_assets="$(gh release view "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --json assets \
-            --jq '.assets | map(.name) | .[]' || true)"
-          while IFS= read -r existing; do
-            [ -z "$existing" ] && continue
-            release_version="${GITHUB_REF_NAME#v}"
-            case "$existing" in
-              "Rocker-v${release_version}-x64.exe"|"Rocker-v${release_version}-arm64.exe"|\
-              "Rocker-v${release_version}-x64.dmg"|"Rocker-v${release_version}-arm64.dmg"|\
-              "Rocker-v${release_version}-x64.zip"|"Rocker-v${release_version}-arm64.zip") ;;
-              *) gh release delete-asset "$GITHUB_REF_NAME" "$existing" --repo "$GITHUB_REPOSITORY" --yes ;;
-            esac
-          done <<< "$existing_assets"
-
-          echo "Downloaded release files:"
-          find release -type f -print | sort
-          rm -rf release-publish
-          mkdir -p release-publish
-          release_version="${GITHUB_REF_NAME#v}"
-          missing=0
-          for asset_name in \
-            "Rocker-v${release_version}-x64.exe" \
-            "Rocker-v${release_version}-arm64.exe" \
-            "Rocker-v${release_version}-x64.dmg" \
-            "Rocker-v${release_version}-arm64.dmg" \
-            "Rocker-v${release_version}-x64.zip" \
-            "Rocker-v${release_version}-arm64.zip"; do
-            mapfile -t matches < <(find release -type f -name "$asset_name" -print)
-            if [ "${#matches[@]}" -eq 1 ]; then
-              asset="${matches[0]}"
-              cp "$asset" "release-publish/$asset_name"
-            elif [ "${#matches[@]}" -eq 0 ]; then
-              echo "::error::Missing expected release asset: $asset_name"
-              missing=1
-            else
-              echo "::error::Duplicate release asset paths for $asset_name: ${matches[*]}"
-              missing=1
-            fi
-          done
-          node scripts/verify-release-assets.mjs "$release_version" release-publish
-          for asset in \
-            "release-publish/Rocker-v${release_version}-x64.exe" \
-            "release-publish/Rocker-v${release_version}-arm64.exe" \
-            "release-publish/Rocker-v${release_version}-x64.dmg" \
-            "release-publish/Rocker-v${release_version}-arm64.dmg" \
-            "release-publish/Rocker-v${release_version}-x64.zip" \
-            "release-publish/Rocker-v${release_version}-arm64.zip"; do
-            if [ -f "$asset" ]; then
-              gh release upload "$GITHUB_REF_NAME" "$asset" \
-                --repo "$GITHUB_REPOSITORY" \
-                --clobber
-            else
-              echo "::error::Missing normalized release asset: $asset"
-              missing=1
-            fi
-          done
-          exit "$missing"
+        run: node scripts/release-candidate.mjs publish

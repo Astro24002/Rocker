@@ -1,9 +1,9 @@
 import { Copy, Minus, Square, X } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { getRockerBridge } from "../app/bridge"
 import { useI18n } from "../i18n"
 
-export function WindowChrome() {
+export function WindowChrome({ children }: { children?: ReactNode }) {
   const bridge = useMemo(() => getRockerBridge(), [])
   const { t } = useI18n()
   const [maximized, setMaximized] = useState(false)
@@ -12,14 +12,19 @@ export function WindowChrome() {
 
   useEffect(() => {
     let active = true
-    void Promise.resolve()
-      .then(() => bridge.app.isMaximized?.() ?? false)
-      .then((next) => {
-        if (active) setMaximized(Boolean(next))
-      })
-      .catch(() => undefined)
+    const updateMaximized = (): void => {
+      void Promise.resolve()
+        .then(() => bridge.app.isMaximized?.() ?? false)
+        .then((next) => {
+          if (active) setMaximized(Boolean(next))
+        })
+        .catch(() => undefined)
+    }
+    updateMaximized()
+    window.addEventListener("resize", updateMaximized)
     return () => {
       active = false
+      window.removeEventListener("resize", updateMaximized)
     }
   }, [bridge])
 
@@ -56,6 +61,7 @@ export function WindowChrome() {
     <header className="window-chrome" data-maximized={String(maximized)} data-platform={platform}>
       {isMac ? controls : null}
       <div aria-hidden="true" className="window-drag-region" />
+      {children && <div className="window-controls window-view-switch">{children}</div>}
       {isMac ? null : controls}
     </header>
   )

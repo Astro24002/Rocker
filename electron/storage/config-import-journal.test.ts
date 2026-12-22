@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
@@ -13,6 +13,23 @@ afterEach(async () => {
 })
 
 describe("ConfigImportJournalStore", () => {
+  it("preserves a routed rollback on restart and blocks unknown journal versions", async () => {
+    const path = join(await temporaryDirectory(), "config-import.json")
+    const target = createTarget({ hosts: [importedHost()] })
+    const restore: HostProfile = { ...localHost(), ssh: { version: 1, jumpHostIds: ["jump"] } }
+    await new ConfigImportJournalStore(path).begin({
+      version: 2, state: "pending", hosts: [{ kind: "restore-replaced", expected: importedHost(), restore }], hostKeys: []
+    })
+    const raw = await readFile(path, "utf8")
+    expect(JSON.parse(raw).journal.version).toBe(2)
+    await writeFile(path, JSON.stringify({ journal: { ...JSON.parse(raw).journal, version: 3 } }))
+    await expect(new ConfigImportJournalStore(path).recover(target)).rejects.toThrow()
+    expect(target.hosts).toEqual([importedHost()])
+    await writeFile(path, raw)
+    await new ConfigImportJournalStore(path).recover(target)
+    expect(target.hosts[0]).toMatchObject(restore)
+  })
+
   it("restores a pending import only when its imported values are still present", async () => {
     const directory = await temporaryDirectory()
     const journal = new ConfigImportJournalStore(join(directory, "config-import.json"))
@@ -31,7 +48,8 @@ describe("ConfigImportJournalStore", () => {
 
     await expect(journal.recover(target)).resolves.toBeUndefined()
     expect(target.hosts[0]).toMatchObject({ name: "Local", host: "old.example" })
-    expect(target.settings).toEqual(localSettings())
+    expect(target.settings).toMatchObject(localSettings())
+    expect(target.settings).toMatchObject({ globalThemeId: "forest", connectionsTab: "history" })
     expect(target.hostKeys.get("server.example:22")).toBe("old-fingerprint")
   })
 
