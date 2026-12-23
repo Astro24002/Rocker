@@ -117,6 +117,7 @@ export function registerForwardingHandlers(dependencies: IpcDependencies, handle
       assertCurrentOwner(dependencies, owner)
       await dependencies.forwarding.stopProfile(profileId, owner)
       await store.remove(profileId)
+      dependencies.forwarding.forgetProfileResult(profileId)
     })
   })
   handle(ipcChannels.portsStartProfile, async (event, profileId: unknown) => {

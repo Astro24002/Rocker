@@ -522,6 +522,7 @@ describe("registerIpcHandlers", () => {
     expect(harness.forwarding.stopProfile).toHaveBeenCalledWith(profile.id)
     expect(harness.forwarding.stop).toHaveBeenCalledWith(runtime.id)
     expect(harness.forwardingProfiles.remove).toHaveBeenCalledWith(profile.id)
+    expect(harness.forwarding.forgetProfileResult).toHaveBeenCalledWith(profile.id)
     expect(harness.hosts.remove).toHaveBeenCalledWith(profile.hostId)
   })
 
@@ -564,6 +565,17 @@ describe("registerIpcHandlers", () => {
     expect(await start).toMatchObject({ message: "cancelled" })
     expect(harness.forwarding.stopProfile).toHaveBeenCalledWith(profile.id, owner21)
     expect(harness.forwardingProfiles.remove).toHaveBeenCalledWith(profile.id)
+    expect(harness.forwarding.forgetProfileResult).toHaveBeenCalledWith(profile.id)
+  })
+
+  it("keeps the last stopped result if deleting the saved rule fails", async () => {
+    const harness = createHarness()
+    const profile = testForwardingProfile()
+    harness.forwardingProfiles.get.mockResolvedValue(profile)
+    harness.forwardingProfiles.remove.mockRejectedValue(new Error("write failed"))
+    registerIpcHandlers(harness.dependencies)
+    await expect(invokeFrom(21, ipcChannels.portsRemoveProfile, profile.id)).rejects.toThrow("write failed")
+    expect(harness.forwarding.forgetProfileResult).not.toHaveBeenCalled()
   })
 
   it("preserves the saved profile when its listener belongs to another window", async () => {
@@ -575,6 +587,7 @@ describe("registerIpcHandlers", () => {
     await expect(invokeFrom(22, ipcChannels.portsRemoveProfile, profile.id)).rejects.toThrow("another window")
     expect(harness.forwarding.stopProfile).toHaveBeenCalledWith(profile.id, owner22)
     expect(harness.forwardingProfiles.remove).not.toHaveBeenCalled()
+    expect(harness.forwarding.forgetProfileResult).not.toHaveBeenCalled()
   })
 
   it("does not start a profile removed while its start waits for the mutation queue", async () => {
@@ -1543,7 +1556,7 @@ function createHarness() {
     loadWorkspace: vi.fn(),
     loadWorkspaceWithStatus: vi.fn()
   }
-  const forwarding = { start: vi.fn(), stop: vi.fn(), stopProfile: vi.fn(), list: vi.fn(() => [] as ForwardingInfo[]), get: vi.fn(), resume: vi.fn(), ownerForForwarding: vi.fn(), releaseOwner: vi.fn(), onEvent: vi.fn(() => vi.fn()), startProfile: vi.fn() }
+  const forwarding = { assertProfileOwner: vi.fn(), start: vi.fn(), stop: vi.fn(), stopProfile: vi.fn(), forgetProfileResult: vi.fn(), list: vi.fn(() => [] as ForwardingInfo[]), get: vi.fn(), resume: vi.fn(), ownerForForwarding: vi.fn(), releaseOwner: vi.fn(), onEvent: vi.fn(() => vi.fn()), startProfile: vi.fn() }
   const sftp = {
     open: vi.fn(),
     rename: vi.fn(),

@@ -62,6 +62,7 @@ export function registerHostsHandlers(dependencies: IpcDependencies, handle: Reg
       if (dependencies.forwardingProfiles) {
         await Promise.all(profiles.map((profile) => dependencies.forwardingProfiles!.remove(profile.id)))
       }
+      for (const profile of profiles) dependencies.forwarding.forgetProfileResult(profile.id)
       await dependencies.hosts.remove(id)
       await Promise.all([
         dependencies.credentials.clear(id, "password"),

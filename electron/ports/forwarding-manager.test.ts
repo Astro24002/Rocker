@@ -47,6 +47,96 @@ const profile: ForwardingProfile = {
 }
 
 describe("ForwardingManager", () => {
+  it("retires 1,000 temporary forwards without enumerating or stopping their history", async () => {
+    const connections = new FakeConnections()
+    const forwards = new ForwardingManager(connections, { createListener: createListenerFactory().create })
+    const sibling = await forwards.start("connection-b", loopbackSpec, otherOwner)
+    const stop = vi.spyOn(forwards, "stop")
+    const ids: string[] = []
+    for (let i = 0; i < 1_000; i += 1) {
+      const forward = await forwards.start(connectionId, loopbackSpec, owner)
+      ids.push(forward.id)
+      await forwards.stop(forward.id)
+    }
+    expect(forwards.list()).toEqual([sibling])
+    expect(forwards.listForOwner(owner)).toEqual([])
+    expect(forwards.get(ids[0])).toBeUndefined()
+    expect(forwards.get(ids[999])?.status).toBe("stopped")
+    expect(forwards.resultCounts()).toEqual({ saved: 0, temporary: 64 })
+    stop.mockClear()
+    await forwards.releaseOwner(owner)
+    expect(stop).not.toHaveBeenCalled()
+    expect(connections.activeLeaseCount()).toBe(1)
+    await forwards.stop(sibling.id)
+    expect(forwards.resourceSnapshot()).toEqual({ forwards: 0, listeners: 0, activationTasks: 0 })
+  })
+
+  it("keeps one detached saved profile result across restarts and forgets it on removal", async () => {
+    const connections = new FakeConnections()
+    const forwards = new ForwardingManager(connections, { createListener: createListenerFactory().create })
+    const first = await forwards.createProfileRuntime(profile, connectionId, owner)
+    await forwards.stop(first.id)
+    const stop = vi.spyOn(forwards, "stop")
+    await forwards.releaseOwner(owner)
+    expect(stop).not.toHaveBeenCalled()
+    const restarted = await forwards.createProfileRuntime({ ...profile, remotePort: 5000 }, "connection-b", otherOwner)
+    expect(restarted).toMatchObject({ id: first.id, remotePort: 5000, status: "forwarding" })
+    expect(forwards.list()).toEqual([restarted])
+    await forwards.stop(restarted.id)
+    expect(forwards.list()).toEqual([{ ...restarted, status: "stopped" }])
+    expect(forwards.resultCounts()).toEqual({ saved: 1, temporary: 0 })
+    expect(connections.activeLeaseCount()).toBe(0)
+    forwards.forgetProfileResult(profile.id)
+    expect(forwards.get(first.id)).toBeUndefined()
+    expect(forwards.list()).toEqual([])
+  })
+
+  it("bounds failed temporary starts after cleanup without hiding a recent error", async () => {
+    const connections = new FakeConnections()
+    const listeners = createListenerFactory({ listenError: Object.assign(new Error("in use"), { code: "EADDRINUSE" }) })
+    const forwards = new ForwardingManager(connections, { createListener: listeners.create })
+    for (let i = 0; i < 100; i += 1) {
+      await expect(forwards.start(connectionId, loopbackSpec, owner)).rejects.toThrow("LOCAL_PORT_IN_USE")
+    }
+    expect(forwards.list().length).toBeLessThanOrEqual(64)
+    expect(forwards.list().at(-1)).toMatchObject({ status: "error", error: "LOCAL_PORT_IN_USE" })
+    expect(connections.activeLeaseCount()).toBe(0)
+    expect(forwards.resourceSnapshot().forwards).toBe(0)
+    await forwards.releaseOwner(owner)
+    expect(forwards.list()).toEqual([])
+  })
+
+  it("does not let direct requests claim a saved profile or retain arbitrary fields", async () => {
+    const connections = new FakeConnections()
+    const forwards = new ForwardingManager(connections, { createListener: createListenerFactory().create })
+    const extra = { ...loopbackSpec, profileId: profile.id, hostId: profile.hostId, metadata: "extra" }
+    const direct = await forwards.start(connectionId, extra, owner)
+    expect(direct).not.toHaveProperty("profileId")
+    expect(direct).not.toHaveProperty("metadata")
+    await forwards.stopProfile(profile.id)
+    expect(forwards.get(direct.id)?.status).toBe("forwarding")
+    await forwards.stop(direct.id)
+    expect(forwards.list()).toEqual([])
+  })
+
+  it("keeps a failed cleanup live while newer direct results are evicted", async () => {
+    const connections = new FakeConnections()
+    const listeners = createListenerFactory()
+    const forwards = new ForwardingManager(connections, { createListener: listeners.create })
+    const failed = await forwards.start(connectionId, loopbackSpec, owner)
+    listeners.created[0].failNextClose(new Error("close failed"))
+    await expect(forwards.stop(failed.id)).rejects.toThrow("LOCAL_LISTENER_CLOSE_FAILED")
+    for (let i = 0; i < 80; i += 1) {
+      const forward = await forwards.start("other", loopbackSpec, otherOwner)
+      await forwards.stop(forward.id)
+    }
+    expect(forwards.ownerForForwarding(failed.id)).toEqual(owner)
+    expect(forwards.resourceSnapshot()).toMatchObject({ forwards: 1, listeners: 1 })
+    await forwards.stop(failed.id)
+    expect(connections.activeLeaseCount()).toBe(0)
+    expect(forwards.resourceSnapshot().forwards).toBe(0)
+  })
+
   it.each(["owner", "webContents"] as const)("cancels a pending profile start on %s release", async (scope) => {
     const connections = new FakeConnections()
     let signal: AbortSignal | undefined
