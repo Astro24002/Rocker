@@ -1,0 +1,8 @@
+{
+  "summary": "B02：新建、续传、转公开前后及已发布重试均核对标题和冻结说明全文。缺文件或内容不符时停止，不生成替代说明或覆盖远端编辑。",
+  "code": ["scripts/publish-candidate.mjs"],
+  "docs": ["CONTRIBUTING.md", "docs/maintenance/release-process.md", "docs/product-roadmap.md"],
+  "tests": ["tests/release-assets.test.ts"],
+  "verification": "修复前 tests/release-assets.test.ts 中 7 项失败（6 个漏检场景和 1 项查询字段检查）；补新建草稿与缺文件用例后，npm test -- tests/release-assets.test.ts tests/release-policy.test.ts tests/packaging.test.ts 共 60 项通过。仅模拟远端命令。",
+  "risk": "远端读取与转公开不是原子操作。公开后发现差异只能报告，不能自动撤回。未触发真实发布；回退脚本会丢失说明一致性检查。"
+}

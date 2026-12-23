@@ -52,3 +52,4 @@
 3. `git diff --check`、`npm run verify`，改依赖或打包时加 `npm run audit:release`。新增依赖须说明随包范围及必要性。CI 另外执行生产审计。
 4. SSH、PF、SFTP 或窗口变更补同目标多会话、窗口所有权、取消、故障和释放测试。可用隔离 Linux 环境时构建后运行 `node scripts/verify-openssh-local.mjs --agent --electron`。不在日志、Issue 或测试夹具中留下真实主机、密钥或用户路径。
 5. 变更存储先验证旧数据升级、异常中断和回退；UI 变更附中英文截图及窄窗口、键盘检查。记录未执行项和原因，确认没有无关差异后再合入。提交标题建议 `fix(hosts): ...`、`test(ssh): ...`、`ci(release): ...`。
+6. 改动发布脚本时，用模拟命令验证新建、续传、已发布重试和[说明不一致时停止](docs/maintenance/release-process.md#异常与回退)。不要用真实标签、草稿或安装包发布来测试。
