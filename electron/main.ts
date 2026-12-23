@@ -7,6 +7,7 @@ import { readStartupSettings, reportStartupFailure, type StartupFailureContext }
 import { diagnosticFileName, writeDiagnosticExport } from "./diagnostics/diagnostic-export"
 import { releaseResources, type CleanupFailureReason } from "./application/release-resources"
 import { finishShutdown } from "./application/shutdown"
+import { quitConfirmation } from "./application/quit-confirmation"
 import { registerIpcHandlers, type IpcDependencies } from "./ipc/register"
 import { ipcChannels } from "./ipc/bridge-contract"
 import { AuthPrompts } from "./ssh/auth-prompts"
@@ -43,6 +44,8 @@ import { WorkAreaMaximizer } from "./windows/work-area-maximizer"
 import { loadWindowRenderer } from "./windows/renderer-loader"
 
 interface ApplicationRuntime {
+  hosts: ReturnType<typeof createHostStore>
+  settings: SettingsStore
   connections: SshConnectionManager
   sessions: TerminalSessionManager
   forwarding: ForwardingManager
@@ -56,7 +59,7 @@ interface ApplicationRuntime {
 }
 
 let runtime: ApplicationRuntime | undefined
-let shutdown: Promise<void> | undefined
+let quitApproved = false
 let quitPrompt: Promise<void> | undefined
 let pendingFocus = false
 const startupFailureContext: StartupFailureContext = { phase: "data-directory" }
@@ -91,12 +94,21 @@ function createNativeWindow(options: WorkspaceWindowOptions, diagnostics: Diagno
     diagnostics.record({ category: "window", action: "preload-error", reason: "configuration", details: { webContentsId: window.webContents.id } })
   })
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
+  let loadFailed = false
+  window.on("close", event => {
+    if (!runtime || quitApproved || loadFailed || settingsPage) return
+    // The last window otherwise releases its resources before Electron emits before-quit.
+    if (quitPrompt || (process.platform !== "darwin" && runtime.windows.isLastWorkspace(window.webContents.id))) {
+      event.preventDefault()
+      requestQuit(runtime)
+    }
+  })
   windowMaximizer?.track(window)
   const rendererUrl = process.env.ELECTRON_RENDERER_URL
   void loadWindowRenderer({
     webContentsId: window.webContents.id,
     load: () => rendererUrl ? window.loadURL(rendererUrl) : window.loadFile(join(__dirname, "../renderer/index.html")),
-    isDestroyed: () => window.isDestroyed(), close: () => window.close(),
+    isDestroyed: () => window.isDestroyed(), close: () => { loadFailed = true; window.close() },
     readSettings: () => readStartupSettings(join(app.getPath("userData"), "settings.json")),
     record: (event) => diagnostics.record(event),
     showFailure: async (presentation) => {
@@ -316,7 +328,7 @@ async function startApplication(): Promise<void> {
   app.on("activate", () => {
     if (windows.ownerWebContentsIds().length === 0) windows.createNew()
   })
-  runtime = { connections, sessions, forwarding, sftp, snapshots, windows, diagnostics, forwardingProfiles, history, ports }
+  runtime = { hosts, settings, connections, sessions, forwarding, sftp, snapshots, windows, diagnostics, forwardingProfiles, history, ports }
   if (pendingFocus) {
     pendingFocus = false
     windows.focusMostRecentOrCreate()
@@ -574,35 +586,40 @@ bootstrapPrimaryInstance(app, {
   }
 })
 
-app.on("before-quit", (event) => {
-  if (shutdown || !runtime) return
-  const currentRuntime = runtime
-  const activeTransfers = currentRuntime.sftp.activeTransferCount()
-  if (activeTransfers > 0) {
-    event.preventDefault()
-    if (quitPrompt) return
-    quitPrompt = dialog.showMessageBox({
-      type: "question",
-      title: "Active tasks",
-      message: `${activeTransfers} SFTP transfer(s) are still running.`,
-      detail: "Cancel to keep Rocker open, or quit and stop the active tasks.",
-      buttons: ["Cancel", "Quit and stop tasks"],
-      defaultId: 0,
-      cancelId: 0
-    }).then((result) => {
-      if (result.response !== 1) return
-      shutdown = shutdownApplication(currentRuntime)
-      return shutdown.finally(() => app.quit())
-    }).catch(() => undefined).finally(() => {
-      quitPrompt = undefined
-    })
-    return
+function requestQuit(current: ApplicationRuntime): void {
+  if (quitPrompt || quitApproved) return
+  quitPrompt = confirmQuit(current).catch(() => undefined).finally(() => { quitPrompt = undefined })
+}
+
+async function confirmQuit(current: ApplicationRuntime): Promise<void> {
+  const [hosts, settings] = await Promise.all([current.hosts.list().catch(() => []), current.settings.get().catch(() => defaultSettings)])
+  const options = quitConfirmation(settings.locale === "zh-CN", {
+    hosts, terminals: current.sessions.activeSessions(), forwards: current.forwarding.list(), transfers: current.sftp.activeTransfers()
+  })
+  const result = await dialog.showMessageBox(options)
+  if (result.response !== 1) return
+  await exitApplication(current)
+}
+
+async function exitApplication(current: ApplicationRuntime): Promise<void> {
+  try {
+    await shutdownApplication(current)
+  } finally {
+    quitApproved = true
+    app.quit()
   }
+}
+
+app.on("before-quit", (event) => {
+  if (quitApproved || !runtime) return
   event.preventDefault()
-  shutdown = shutdownApplication(currentRuntime)
-  void shutdown.finally(() => app.quit())
+  requestQuit(runtime)
 })
 
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit()
+  if (process.platform === "darwin" || quitApproved || quitPrompt) return
+  // The ordinary last-window close was intercepted while it was still cancellable.
+  // A failed renderer already had its own explicit Close dialog.
+  if (runtime) quitPrompt = exitApplication(runtime)
+  else app.quit()
 })

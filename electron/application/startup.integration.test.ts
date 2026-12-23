@@ -96,6 +96,7 @@ function rejectedNativeLoad(): Promise<void> {
 }
 
 async function quitMain(): Promise<void> {
+  native.dialog.showMessageBox.mockResolvedValue({ response: 1 })
   const beforeQuit = native.app.on.mock.calls.find(([event]) => event === "before-quit")?.[1]
   beforeQuit({ preventDefault: vi.fn() })
   await vi.waitFor(() => expect(native.app.quit).toHaveBeenCalledOnce())
@@ -247,10 +248,32 @@ describe("main startup failure", () => {
       expect(await invoke(ipcChannels.hostsList)).toMatchObject([{ id: hostId, name: "Direct" }])
       expect(fixture.connectionCount).toBe(3)
       expect(fixture.resourceSnapshot().shells).toBe(1)
+      native.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
+      native.app.on.mock.calls.find(([event]) => event === "before-quit")?.[1]({ preventDefault: vi.fn() })
+      await vi.waitFor(() => expect(native.dialog.showMessageBox.mock.calls.at(-1)?.[0].detail).toContain("SSH (1)\nDirect"))
+      expect(fixture.resourceSnapshot().shells).toBe(1)
+      expect(native.app.quit).not.toHaveBeenCalled()
     } finally {
       try { await quitMain() } finally { await fixture.close() }
     }
   }, 15000)
+  it("guards the last workspace before cleanup, cancels safely and coalesces repeated quit requests", async () => {
+    if (process.platform === "darwin") return
+    vi.stubGlobal("__dirname", directory)
+    const window = createWindowHarness()
+    native.BrowserWindow.mockImplementation(function () { return window })
+    await import("../main")
+    await vi.waitFor(() => expect(window.loadFile).toHaveBeenCalledOnce())
+    native.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
+    window.close()
+    window.close()
+    await vi.waitFor(() => expect(native.dialog.showMessageBox).toHaveBeenCalledOnce())
+    expect(native.dialog.showMessageBox.mock.calls[0][0]).toMatchObject({ message: "Quit Rocker?", detail: "", cancelId: 0, defaultId: 0 })
+    expect(native.app.quit).not.toHaveBeenCalled()
+    expect(window.isDestroyed()).toBe(false)
+    await quitMain()
+    expect(native.dialog.showMessageBox).toHaveBeenCalledTimes(2)
+  })
   it("waits for a reloaded renderer's own generation before retrying bootstrap", async () => {
     vi.stubGlobal("__dirname", directory)
     const window = createWindowHarness()

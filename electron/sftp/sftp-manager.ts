@@ -126,7 +126,13 @@ export class SftpManager {
   }
 
   public activeTransferCount(): number {
-    return [...this.transfers.values()].filter((record) => record.task.status === "queued" || record.task.status === "running").length
+    return this.activeTransfers().length
+  }
+
+  public activeTransfers(): Pick<SftpTransferTask, "hostId" | "direction" | "status">[] {
+    return [...this.transfers.values()]
+      .filter(({ task }) => task.status === "queued" || task.status === "running")
+      .map(({ task: { hostId, direction, status } }) => ({ hostId, direction, status }))
   }
 
   public async open(workspaceId: string, hostId: string, owner: RuntimeOwner): Promise<SftpWorkspaceInfo> {

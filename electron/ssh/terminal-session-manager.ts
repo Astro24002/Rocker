@@ -133,6 +133,12 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
     return this.sessions.get(sessionId)?.request.hostId
   }
 
+  public activeSessions(): TerminalSessionInfo[] {
+    return [...this.sessions.values()]
+      .filter(record => ["connected", "connecting", "restoring", "reconnecting"].includes(record.state))
+      .map(record => this.info(record))
+  }
+
   public firstLoginName(sessionId: string): string | undefined {
     return this.sessions.get(sessionId)?.firstLogin?.profile.name
   }

@@ -48,6 +48,19 @@ export async function verifyElectron({ repository, directory, username, port, fi
       timeout: 15000
     })
     try {
+      // The headless backend cannot answer OS dialogs. Stub only the quit confirmation.
+      await app.evaluate(({ dialog }) => {
+        const original = dialog.showMessageBox.bind(dialog)
+        globalThis.rockerQuitPrompts = []
+        dialog.showMessageBox = async (...args) => {
+          const options = args.at(-1)
+          if (options.message !== "Quit Rocker?") return original(...args)
+          globalThis.rockerQuitPrompts.push(options)
+          const response = globalThis.cancelNextQuit ? 0 : 1
+          globalThis.cancelNextQuit = false
+          return { response, checkboxChecked: false }
+        }
+      })
       assert.equal(await app.evaluate(({ app }) => app.getPath("userData")), userData)
       const page = await app.firstWindow({ timeout: 15000 })
       page.setDefaultTimeout(10000)
@@ -506,6 +519,18 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await other.waitForFunction(() => window.rocker !== undefined, undefined, { timeout: 10000 })
     await waitForSshHistory(other, 2)
     await checkTerminal(other, "WINDOW")
+    await app.evaluate(({ app }) => { globalThis.cancelNextQuit = true; app.quit() })
+    await page.waitForFunction(() => window.rocker !== undefined)
+    const prompt = await app.evaluate(async () => {
+      for (let i = 0; i < 100 && !globalThis.rockerQuitPrompts.length; i++) await new Promise(r => setTimeout(r, 20))
+      return globalThis.rockerQuitPrompts.at(-1)
+    })
+    assert.match(prompt.detail, /SSH \(2\)/)
+    assert.match(prompt.detail, /Port Forwarding \(1\)/)
+    assert.ok(prompt.detail.includes(`${localPort} → ${remotePort}`))
+    assert.doesNotMatch(prompt.detail, /SFTP/)
+    await checkTerminal(other, "CANCELLED_QUIT")
+    await checkForward()
     const blocked = await other.evaluate(async id => {
       try { await window.rocker.ports.removeProfile(id); return false }
       catch (error) { return error.message.includes("another window") }
@@ -565,7 +590,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await waitForBridge(() => direct.evaluate(async () =>
       (await window.rocker.hosts.list()).some(h => h.name === 'First login')
     ), 'saved first-login host')
-    console.log("ROCKER_FIRST_LOGIN=PASS real-pty,saved-host")
+    console.log("ROCKER_FIRST_LOGIN=PASS real-pty,saved-host,multi-window-quit-cancel")
   } finally {
     await reopened.app.close()
   }

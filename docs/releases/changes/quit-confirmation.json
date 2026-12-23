@@ -1,0 +1,8 @@
+{
+  "summary": "退出确认汇总多窗口 SSH、转发与排队或传输中的 SFTP，取消时保留运行资源。",
+  "code": ["electron/main.ts", "electron/application/quit-confirmation.ts", "electron/windows/workspace-window-manager.ts", "electron/sftp/sftp-manager.ts", "electron/ssh/terminal-session-manager.ts", "scripts/verify-electron-local.mjs"],
+  "docs": ["docs/product-roadmap.md"],
+  "tests": ["electron/application/quit-confirmation.test.ts", "electron/application/startup.integration.test.ts", "electron/sftp/sftp-manager.integration.test.ts"],
+  "verification": "本机验证退出取消与排队任务统计；原生确认框使用替身。",
+  "risk": "Windows 和 macOS 原生退出交互待验。"
+}
