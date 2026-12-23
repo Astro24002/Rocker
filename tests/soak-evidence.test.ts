@@ -57,6 +57,29 @@ it('does not allow a short run to claim a full RSS comparison', () => {
   expect(() => checkSoakLog(log(), rc)).toThrow()
 })
 
+it('cross-checks cycle memory when present without invalidating earlier logs', () => {
+  const window = (rss: number) => ({ samples: 500, medians: { rss, heapTotal: 50, heapUsed: 30.5, external: 20, arrayBuffers: 0 } })
+  const cycleMemory = { initial: window(80), baseline: window(100), final: window(125) }
+  const { summary, log } = evidence()
+  expect(checkSoakLog(log(), push).cycleMemory).toBeUndefined()
+  Object.assign(summary, { cycleMemory })
+  expect(checkSoakLog(log(), push).cycleMemory).toEqual(cycleMemory)
+  for (const patch of [
+    { baseline: null }, { final: window(124) }, { initial: { ...window(80), samples: 0 } },
+    { baseline: { ...window(100), samples: 2500 } }, { final: { samples: 500, medians: { rss: 125 } } },
+    { baseline: window(101) }, { initial: { samples: 1, medians: { ...window(80).medians, external: -1 } } }
+  ]) {
+    Object.assign(summary, { cycleMemory: { ...cycleMemory, ...patch } })
+    expect(() => checkSoakLog(log(), push)).toThrow(/cycle memory/)
+  }
+  const short = evidence(3)
+  const initial = { ...window(80), samples: 299 }
+  Object.assign(short.summary, { cycleMemory: { initial, baseline: null, final: null } })
+  expect(checkSoakLog(short.log(), rc).cycleMemory.initial.samples).toBe(299)
+  Object.assign(short.summary, { cycleMemory: { initial, baseline: window(100), final: null } })
+  expect(() => checkSoakLog(short.log(), rc)).toThrow(/cycle memory/)
+})
+
 it('requires distinct, ordered minute samples and cleaned-up resources', () => {
   const { progress, log } = evidence()
   const minute = progress[6]

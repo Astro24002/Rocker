@@ -40,10 +40,20 @@ export interface TerminalSoakOptions {
   }) => void
 }
 
-export interface TerminalSoakSummary {
+interface MemoryWindow {
+  samples: number
+  medians: NodeJS.MemoryUsage
+}
+
+interface SoakMemorySummary {
+  cycleMemory: { initial: MemoryWindow | null; baseline: MemoryWindow | null; final: MemoryWindow | null }
+  rssMedians: { baseline: number | null; final: number | null }
+}
+
+export interface TerminalSoakSummary extends SoakMemorySummary {
   mode: "shared" | "isolated-diagnostic"
   finalMemory: NodeJS.MemoryUsage
-  fixture?: { pid: number; memory: NodeJS.MemoryUsage; rssMedians: ReturnType<typeof computeRssMedians> }
+  fixture?: { pid: number; memory: NodeJS.MemoryUsage } & SoakMemorySummary
   durationMs: number
   iterations: number
   failures: number
@@ -53,12 +63,6 @@ export interface TerminalSoakSummary {
   finalResults: ReturnType<ForwardingManager["resultCounts"]>
   finalResourcesAtBaseline: boolean
   finalRssGrowthRatio: number | null
-  rssMedians: { baseline: number | null; final: number | null }
-}
-
-interface RssSample {
-  elapsedMs: number
-  rss: number
 }
 
 interface SoakTerminalEvent {
@@ -73,12 +77,11 @@ export async function runTerminalSoak(options: TerminalSoakOptions = {}): Promis
   const durationMs = normalizeDuration(options.durationMs ?? DEFAULT_DURATION_MS)
   const cycleTimeoutMs = normalizeCycleTimeout(options.cycleTimeoutMs ?? CYCLE_TIMEOUT_MS)
   const now = options.now ?? (() => performance.timeOrigin + performance.now())
-  const rss = options.rss ?? (() => process.memoryUsage().rss)
   const startedAt = now()
   const mode = options.isolateFixture ? "isolated-diagnostic" : "shared"
   const fixture = await createSoakFixture(mode === "isolated-diagnostic")
   let finalFixture: Awaited<ReturnType<SoakFixture["close"]>>
-  const fixtureSamples: RssSample[] = []
+  const fixtureSamples = createSoakMemoryTracker(durationMs)
   const scheduler = new AcceleratedRetryScheduler()
   const trustedFingerprints = new Set<string>()
   const resolved: ResolvedConnectionRequest = {
@@ -117,7 +120,7 @@ export async function runTerminalSoak(options: TerminalSoakOptions = {}): Promis
   let iterations = 0
   let failures = 0
   let nextReport = 60_000
-  const rssSamples: RssSample[] = []
+  const samples = createSoakMemoryTracker(durationMs)
   let maximumResources = emptyRuntimeResources()
 
   const observe = (): void => {
@@ -145,11 +148,13 @@ export async function runTerminalSoak(options: TerminalSoakOptions = {}): Promis
       }
       observe()
       const sampleTime = Math.max(0, now() - startedAt)
-      rssSamples.push({ elapsedMs: sampleTime, rss: rss() })
+      const usage = process.memoryUsage()
+      if (options.rss) usage.rss = options.rss()
+      samples.record(sampleTime, usage)
       if (options.isolateFixture) {
         const { memory } = await fixture.snapshot()
         if (!memory) throw new Error("Missing isolated fixture memory")
-        fixtureSamples.push({ elapsedMs: sampleTime, rss: memory.rss })
+        fixtureSamples.record(sampleTime, memory)
       }
       await releaseOwnerResources({ fixture, connections, sessions, forwarding, cycleTimeoutMs, observe })
       observe()
@@ -179,7 +184,7 @@ export async function runTerminalSoak(options: TerminalSoakOptions = {}): Promis
   }
   const finalResourcesAtBaseline = runtimeResourcesAtBaseline(finalResources) &&
     Object.values(finalFixture.resources).every(value => value === 0)
-  const rssMedians = computeRssMedians(rssSamples, durationMs)
+  const { rssMedians, cycleMemory } = samples.summary()
   const finalRssGrowthRatio = rssMedians.baseline !== null && rssMedians.final !== null && rssMedians.baseline > 0
     ? rssMedians.final / rssMedians.baseline
     : null
@@ -188,7 +193,7 @@ export async function runTerminalSoak(options: TerminalSoakOptions = {}): Promis
     mode,
     finalMemory: process.memoryUsage(),
     fixture: finalFixture.pid && finalFixture.memory ? {
-      pid: finalFixture.pid, memory: finalFixture.memory, rssMedians: computeRssMedians(fixtureSamples, durationMs)
+      pid: finalFixture.pid, memory: finalFixture.memory, ...fixtureSamples.summary()
     } : undefined,
     durationMs,
     iterations,
@@ -199,6 +204,7 @@ export async function runTerminalSoak(options: TerminalSoakOptions = {}): Promis
     finalResults: forwarding.resultCounts(),
     finalResourcesAtBaseline,
     finalRssGrowthRatio,
+    cycleMemory,
     rssMedians
   }
 }
@@ -300,11 +306,30 @@ class AcceleratedRetryScheduler implements RetryScheduler {
   }
 }
 
-export function computeRssMedians(samples: RssSample[], durationMs: number): { baseline: number | null; final: number | null } {
-  if (samples.length === 0 || durationMs < 600_000) return { baseline: null, final: null }
-  const baseline = samples.filter((sample) => sample.elapsedMs >= 300_000 && sample.elapsedMs < 600_000).map((sample) => sample.rss)
-  const final = samples.filter((sample) => sample.elapsedMs >= durationMs - 300_000 && sample.elapsedMs <= durationMs).map((sample) => sample.rss)
-  return { baseline: median(baseline), final: median(final) }
+export function createSoakMemoryTracker(durationMs: number) {
+  const initial: NodeJS.MemoryUsage[] = []
+  const baseline: NodeJS.MemoryUsage[] = []
+  const final: NodeJS.MemoryUsage[] = []
+  return {
+    record(elapsedMs: number, usage: NodeJS.MemoryUsage): void {
+      if (elapsedMs > durationMs) return
+      if (elapsedMs < 300_000) initial.push(usage)
+      if (durationMs < 600_000) return
+      if (elapsedMs >= 300_000 && elapsedMs < 600_000) baseline.push(usage)
+      if (elapsedMs >= durationMs - 300_000) final.push(usage)
+    },
+    summary(): SoakMemorySummary {
+      // Calculate only after the run. Post-cleanup minute snapshots never enter these windows.
+      const cycleMemory = { initial: summarize(initial), baseline: summarize(baseline), final: summarize(final) }
+      return {
+        cycleMemory,
+        rssMedians: {
+          baseline: cycleMemory.baseline?.medians.rss ?? null,
+          final: cycleMemory.final?.medians.rss ?? null
+        }
+      }
+    }
+  }
 }
 
 function hasTerminalState(events: SoakTerminalEvent[], sessionId: string, state: string): boolean {
@@ -315,11 +340,20 @@ function hasReconnectedTerminal(events: SoakTerminalEvent[], sessionId: string):
   return events.some((event) => event.kind === "state" && event.sessionId === sessionId && event.state === "connected" && event.notice === "reconnected" && (event.channelGeneration ?? 0) >= 2)
 }
 
-function median(values: number[]): number | null {
-  if (values.length === 0) return null
-  const sorted = [...values].sort((left, right) => left - right)
-  const middle = Math.floor(sorted.length / 2)
-  return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+function summarize(samples: NodeJS.MemoryUsage[]): MemoryWindow | null {
+  if (!samples.length) return null
+  const median = (field: keyof NodeJS.MemoryUsage): number => {
+    const sorted = samples.map(sample => sample[field]).sort((a, b) => a - b)
+    const middle = Math.floor(sorted.length / 2)
+    return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+  }
+  return {
+    samples: samples.length,
+    medians: {
+      rss: median("rss"), heapTotal: median("heapTotal"), heapUsed: median("heapUsed"),
+      external: median("external"), arrayBuffers: median("arrayBuffers")
+    }
+  }
 }
 
 function emptyRuntimeResources(): RuntimeResourceSnapshot {
