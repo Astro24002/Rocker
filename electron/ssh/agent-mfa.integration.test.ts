@@ -1,13 +1,17 @@
+import { generateKeyPairSync } from "node:crypto"
 import { once } from "node:events"
 import { OpenSSHAgent, Server, utils, type SignCallback, type SigningRequestOptions } from "ssh2"
 import { expect, it, vi } from "vitest"
 import { SshConnectionManager } from "./connection-manager"
 
+// Generate ephemeral PEM fixtures independently of ssh2's OpenSSH key writer.
+const fixtureKey = () => generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "sec1", format: "pem" })
+
 it.each(["accepted", "denied", "other-method", "premature"])("handles %s during Agent authentication without guessing MFA", async outcome => {
   const owner = { webContentsId: 12, rendererGeneration: 1 }
-  const key = utils.parseKey(utils.generateKeyPairSync("ed25519").private)
+  const key = utils.parseKey(fixtureKey())
   if (key instanceof Error) throw key
-  const server = new Server({ hostKeys: [utils.generateKeyPairSync("ed25519").private] })
+  const server = new Server({ hostKeys: [fixtureKey()] })
   let signatures = 0
   server.on("connection", client => {
     client.on("authentication", context => {

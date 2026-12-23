@@ -1,0 +1,8 @@
+{
+  "summary": "清理停止的转发运行记录，限制临时结果留存，记录长测中资源计数。",
+  "code": ["electron/ports/forwarding-manager.ts", "electron/ipc/forwarding-handlers.ts", "electron/ipc/hosts-handlers.ts", "electron/ssh/terminal-soak.ts"],
+  "docs": ["docs/maintenance/2026-12-22-legacy-audit.md"],
+  "tests": ["electron/ports/forwarding-manager.test.ts", "electron/ssh/terminal-soak.test.ts"],
+  "verification": "阶段性 30 分钟结果见 docs/releases/2026-12-22-v0.8.2-pf-lifecycle-verification.md，仅对应其中被测源码。",
+  "risk": "CI 负载下 RSS 波动仍待复核，冻结候选必须重跑。"
+}

@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url"
 import { build } from "vite"
 
 // Source/JSON compatibility only. This never launches historical installers.
-const references = ["v0.7.2", "v0.8.0", ...Array.from({ length: 9 }, (_, index) => `v0.8.1-rc.${index + 4}`)]
+const references = ["v0.7.2", "v0.8.0", ...Array.from({ length: 9 }, (_, index) => `v0.8.1-rc.${index + 4}`), "v0.8.1"]
 const repository = resolve(".")
 const directory = await mkdtemp(join(tmpdir(), "rocker-storage-compatibility-"))
 const results = []

@@ -1,4 +1,5 @@
 import { execFile as execFileCallback } from "node:child_process"
+import { readFileSync } from "node:fs"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -54,6 +55,9 @@ describe("release asset allow-list", () => {
 
 describe("release candidate retry", () => {
   const tag = "v0.8.1-rc.7"
+  const notesFile = `docs/releases/${tag}-notes.md`
+  const notes = readFileSync(notesFile, "utf8").replaceAll("\r\n", "\n")
+  const files = assetSuffixes.map(name => ({ name, file: name, digest: `sha256:${name}`, size: 42 }))
   const source = { version: tag.slice(1), runId: "567", commit: "a".repeat(40) }
   const load = (name: string) => import(pathToFileURL(resolve("scripts", `${name}.mjs`)).href)
 
@@ -78,11 +82,54 @@ describe("release candidate retry", () => {
     await expect(verifyCandidate(directory, proofs, source)).rejects.toThrow("missing")
   })
 
+  it.each([
+    { scenario: "old title before resuming", phase: "resume", change: { name: "Old title" }, writes: [] },
+    { scenario: "missing disclosure before resuming", phase: "resume", change: { body: notes.replace(/^\*\*Known stability risk:.*$/m, "") }, writes: [] },
+    { scenario: "missing body", phase: "resume", change: { body: null }, writes: [] },
+    { scenario: "wrong notes on a new draft", phase: "create", change: { body: "wrong" }, writes: ["create"] },
+    { scenario: "edited notes during upload", phase: "upload", change: { body: "edited" }, writes: ["upload"] },
+    { scenario: "edited title after publishing", phase: "edit", change: { name: "Edited" }, writes: ["edit"] },
+    { scenario: "outdated published release", phase: "published", change: { body: "outdated" }, writes: [] },
+  ])("rejects $scenario without overwriting metadata", async ({ phase, change, writes }) => {
+    const { publishCandidate } = await load("publish-candidate")
+    const release = {
+      id: 1, draft: phase !== "published", prerelease: true, name: `Rocker ${tag}`, body: notes,
+      assets: files.map(file => ({ ...file, state: "uploaded" }))
+    }
+    const last = phase === "resume" || phase === "upload" || phase === "create" ? release.assets.pop() : undefined
+    const operations: string[] = []
+    function execute(command: string, ...args: string[]) {
+      if (command === "git") return `${source.commit}\trefs/tags/${tag}`
+      if (args[0] === "api") {
+        if (phase === "create" && !operations.length) return ""
+        const stage = operations.at(-1) ?? (release.draft ? "resume" : "published")
+        return JSON.stringify(stage === phase ? { ...release, ...change } : release)
+      }
+      operations.push(args[1])
+      if (args[1] === "upload" && last) release.assets.push(last)
+      if (args[1] === "edit") release.draft = false
+      return ""
+    }
+    const candidate = new Map(files.map(file => [file.name, file]))
+    await expect(publishCandidate(candidate, tag, source.commit, execute, async () => {})).rejects.toThrow(/release (title|notes) mismatch/i)
+    expect(operations).toEqual(writes)
+  })
+
+  it("never creates a release with generated notes when the frozen file is absent", async () => {
+    const { publishCandidate } = await load("publish-candidate")
+    const commands: string[] = []
+    await expect(publishCandidate(new Map(), "v0.0.0-rc.987654", source.commit, (command: string) => {
+      commands.push(command)
+      return ""
+    })).rejects.toThrow(/ENOENT/)
+    expect(commands).toEqual([])
+  })
+
   it("reuses only matching draft files, refuses changed tags and never mutates published assets", async () => {
     const { publishCandidate } = await load("publish-candidate")
-    const files = assetSuffixes.map(name => ({ name, file: name, digest: `sha256:${name}`, size: 42 }))
     const candidate = new Map(files.map(file => [file.name, file]))
-    const release = { id: 1, draft: true, prerelease: true, assets: [] as Array<typeof files[number] & { state: string }> }
+    const release = { id: 1, draft: true, prerelease: true, name: `Rocker ${tag}`,
+      body: notes.trimEnd().replaceAll("\n", "\r\n"), assets: [] as Array<typeof files[number] & { state: string }> }
     let commit = source.commit
     let created = false
     let staleReads = 2
@@ -91,10 +138,17 @@ describe("release candidate retry", () => {
     const writes: string[] = []
     function execute(command: string, ...args: string[]) {
       if (command === "git") return `${commit}\trefs/tags/${tag}`
-      if (args[0] === "api") return created && staleReads-- <= 0 ? JSON.stringify(release) : ""
+      if (args[0] === "api") {
+        const query = args[args.indexOf("--jq") + 1]
+        expect(query).toMatch(/\bname\b/)
+        expect(query).toMatch(/\bbody\b/)
+        return created && staleReads-- <= 0 ? JSON.stringify(release) : ""
+      }
       expect(args[0]).toBe("release")
       expect(args).not.toContain("--clobber")
       if (args[1] === "create") {
+        expect(args[args.indexOf("--title") + 1]).toBe(release.name)
+        expect(args[args.indexOf("--notes-file") + 1]).toBe(notesFile)
         expect(args).toContain("--draft")
         expect(args).toContain("--prerelease")
         created = true

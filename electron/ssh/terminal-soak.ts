@@ -1,5 +1,6 @@
 import { performance } from "node:perf_hooks"
-import { createSshTestServer, TEST_PASSWORD, TEST_USERNAME } from "./test-fixtures/ssh-server"
+import { TEST_PASSWORD, TEST_USERNAME } from "./test-fixtures/ssh-server"
+import { createSoakFixture, type SoakFixture } from "./test-fixtures/soak-fixture"
 import {
   SshConnectionManager,
   type ResolvedConnectionRequest,
@@ -9,6 +10,7 @@ import { TerminalSessionManager } from "./terminal-session-manager"
 import { ForwardingManager } from "../ports/forwarding-manager"
 import {
   runtimeResourcesAtBaseline,
+  type ForwardingResourceSnapshot,
   type RuntimeResourceSnapshot,
 } from "../runtime/resource-snapshot"
 import type { RuntimeOwner } from "../runtime/owner"
@@ -22,19 +24,33 @@ const owner: RuntimeOwner = { webContentsId: 9001, rendererGeneration: 1 }
 const soakExecOptions: RemoteExecOptions = { timeoutMs: 8_000, maxOutputBytes: 1_024 }
 
 export interface TerminalSoakOptions {
+  isolateFixture?: boolean
   durationMs?: number
   cycleTimeoutMs?: number
   now?: () => number
   rss?: () => number
-  onProgress?: (progress: { elapsedMs: number; iterations: number; failures: number; reconnects: number }) => void
+  onProgress?: (progress: {
+    mode: TerminalSoakSummary["mode"]
+    elapsedMs: number; iterations: number; failures: number; reconnects: number
+    memory: NodeJS.MemoryUsage
+    fixtureMemory?: NodeJS.MemoryUsage
+    forwarding: ForwardingResourceSnapshot
+    results: ReturnType<ForwardingManager["resultCounts"]>
+    ptyRequests: number; ptyResizes: number
+  }) => void
 }
 
 export interface TerminalSoakSummary {
+  mode: "shared" | "isolated-diagnostic"
+  finalMemory: NodeJS.MemoryUsage
+  fixture?: { pid: number; memory: NodeJS.MemoryUsage; rssMedians: ReturnType<typeof computeRssMedians> }
   durationMs: number
   iterations: number
   failures: number
   reconnects: number
   maximumResources: RuntimeResourceSnapshot
+  finalForwarding: ForwardingResourceSnapshot
+  finalResults: ReturnType<ForwardingManager["resultCounts"]>
   finalResourcesAtBaseline: boolean
   finalRssGrowthRatio: number | null
   rssMedians: { baseline: number | null; final: number | null }
@@ -59,7 +75,10 @@ export async function runTerminalSoak(options: TerminalSoakOptions = {}): Promis
   const now = options.now ?? (() => performance.timeOrigin + performance.now())
   const rss = options.rss ?? (() => process.memoryUsage().rss)
   const startedAt = now()
-  const fixture = await createSshTestServer()
+  const mode = options.isolateFixture ? "isolated-diagnostic" : "shared"
+  const fixture = await createSoakFixture(mode === "isolated-diagnostic")
+  let finalFixture: Awaited<ReturnType<SoakFixture["close"]>>
+  const fixtureSamples: RssSample[] = []
   const scheduler = new AcceleratedRetryScheduler()
   const trustedFingerprints = new Set<string>()
   const resolved: ResolvedConnectionRequest = {
@@ -115,8 +134,9 @@ export async function runTerminalSoak(options: TerminalSoakOptions = {}): Promis
 
   try {
     while (iterations < 2 || now() - startedAt < durationMs) {
-      // Session IDs are unique per cycle; old test observations must not inflate RSS.
+      // Keep only this cycle's test observations; never clear the managers under test.
       terminalEvents.length = 0
+      await fixture.reset()
       iterations += 1
       try {
         await runCycle({ fixture, connections, sessions, forwarding, terminalEvents, cycleTimeoutMs }, iterations)
@@ -124,12 +144,23 @@ export async function runTerminalSoak(options: TerminalSoakOptions = {}): Promis
         failures += 1
       }
       observe()
-      rssSamples.push({ elapsedMs: Math.max(0, now() - startedAt), rss: rss() })
+      const sampleTime = Math.max(0, now() - startedAt)
+      rssSamples.push({ elapsedMs: sampleTime, rss: rss() })
+      if (options.isolateFixture) {
+        const { memory } = await fixture.snapshot()
+        if (!memory) throw new Error("Missing isolated fixture memory")
+        fixtureSamples.push({ elapsedMs: sampleTime, rss: memory.rss })
+      }
       await releaseOwnerResources({ fixture, connections, sessions, forwarding, cycleTimeoutMs, observe })
       observe()
       const elapsedMs = Math.round(now() - startedAt)
       if (elapsedMs >= nextReport) {
-        options.onProgress?.({ elapsedMs, iterations, failures, reconnects })
+        const server = await fixture.snapshot()
+        options.onProgress?.({
+          mode, elapsedMs, iterations, failures, reconnects,
+          memory: process.memoryUsage(), fixtureMemory: server.memory, forwarding: forwarding.resourceSnapshot(),
+          results: forwarding.resultCounts(), ptyRequests: server.ptyRequests, ptyResizes: server.ptyResizes
+        })
         nextReport += 60_000
       }
     }
@@ -138,7 +169,7 @@ export async function runTerminalSoak(options: TerminalSoakOptions = {}): Promis
     connectionUnsubscribe()
     await releaseOwnerResources({ fixture, connections, sessions, forwarding, cycleTimeoutMs, observe }).catch(() => { failures += 1 })
     scheduler.cancelAll()
-    await fixture.close().catch(() => { failures += 1 })
+    finalFixture = await fixture.close()
   }
 
   const finalResources = {
@@ -146,20 +177,26 @@ export async function runTerminalSoak(options: TerminalSoakOptions = {}): Promis
     terminal: sessions.resourceSnapshot(),
     forwarding: forwarding.resourceSnapshot()
   }
-  const fixtureResources = fixture.resourceSnapshot()
   const finalResourcesAtBaseline = runtimeResourcesAtBaseline(finalResources) &&
-    fixtureResources.clients === 0 && fixtureResources.sessions === 0 && fixtureResources.shells === 0 && fixtureResources.forwards === 0
+    Object.values(finalFixture.resources).every(value => value === 0)
   const rssMedians = computeRssMedians(rssSamples, durationMs)
   const finalRssGrowthRatio = rssMedians.baseline !== null && rssMedians.final !== null && rssMedians.baseline > 0
     ? rssMedians.final / rssMedians.baseline
     : null
 
   return {
+    mode,
+    finalMemory: process.memoryUsage(),
+    fixture: finalFixture.pid && finalFixture.memory ? {
+      pid: finalFixture.pid, memory: finalFixture.memory, rssMedians: computeRssMedians(fixtureSamples, durationMs)
+    } : undefined,
     durationMs,
     iterations,
     failures,
     reconnects,
     maximumResources,
+    finalForwarding: finalResources.forwarding,
+    finalResults: forwarding.resultCounts(),
     finalResourcesAtBaseline,
     finalRssGrowthRatio,
     rssMedians
@@ -167,7 +204,7 @@ export async function runTerminalSoak(options: TerminalSoakOptions = {}): Promis
 }
 
 interface CycleContext {
-  fixture: Awaited<ReturnType<typeof createSshTestServer>>
+  fixture: SoakFixture
   connections: SshConnectionManager
   sessions: TerminalSessionManager
   forwarding: ForwardingManager
@@ -195,7 +232,7 @@ async function runCycle(context: CycleContext, iteration: number): Promise<void>
     remotePort: context.fixture.port
   }, owner)
 
-  context.fixture.dropTransports()
+  await context.fixture.dropTransports()
   await waitFor(() => hasTerminalState(context.terminalEvents, first.sessionId, "reconnecting") &&
     hasTerminalState(context.terminalEvents, second.sessionId, "reconnecting"), context.cycleTimeoutMs)
   await waitFor(() => hasReconnectedTerminal(context.terminalEvents, first.sessionId) &&
@@ -211,7 +248,7 @@ async function releaseOwnerResources(context: {
   connections: SshConnectionManager
   sessions: TerminalSessionManager
   forwarding: ForwardingManager
-  fixture: Awaited<ReturnType<typeof createSshTestServer>>
+  fixture: SoakFixture
   cycleTimeoutMs: number
   observe: () => void
 }): Promise<void> {
@@ -219,23 +256,21 @@ async function releaseOwnerResources(context: {
   await context.sessions.releaseOwner(owner)
   await context.connections.releaseOwner(owner)
   try {
-    await waitFor(() => {
+    await waitFor(async () => {
       context.observe()
-      const connection = context.connections.resourceSnapshot()
-      const terminal = context.sessions.resourceSnapshot()
-      const forwarding = context.forwarding.resourceSnapshot()
-      const fixture = context.fixture.resourceSnapshot()
-      return connection.connections === 0 && connection.leases === 0 && connection.readyWaiters === 0 && connection.retryTimers === 0 && connection.connectingTransports === 0 &&
-        terminal.sessions === 0 && terminal.channels === 0 && terminal.outputPumps === 0 && terminal.activeAttempts === 0 && terminal.recoveryWaiters === 0 && terminal.queuedShells === 0 &&
-        forwarding.forwards === 0 && forwarding.listeners === 0 && forwarding.activationTasks === 0 &&
-        fixture.clients === 0 && fixture.sessions === 0 && fixture.shells === 0 && fixture.forwards === 0
+      const clientIdle = runtimeResourcesAtBaseline({
+        connection: context.connections.resourceSnapshot(),
+        terminal: context.sessions.resourceSnapshot(),
+        forwarding: context.forwarding.resourceSnapshot()
+      })
+      return clientIdle && Object.values((await context.fixture.snapshot()).resources).every(value => value === 0)
     }, context.cycleTimeoutMs)
   } catch (error) {
     throw new Error(`${error instanceof Error ? error.message : "Resource cleanup timed out"}: ${JSON.stringify({
       connection: context.connections.resourceSnapshot(),
       terminal: context.sessions.resourceSnapshot(),
       forwarding: context.forwarding.resourceSnapshot(),
-      fixture: context.fixture.resourceSnapshot()
+      fixture: (await context.fixture.snapshot()).resources
     })}`)
   }
 }
@@ -268,7 +303,7 @@ class AcceleratedRetryScheduler implements RetryScheduler {
 export function computeRssMedians(samples: RssSample[], durationMs: number): { baseline: number | null; final: number | null } {
   if (samples.length === 0 || durationMs < 600_000) return { baseline: null, final: null }
   const baseline = samples.filter((sample) => sample.elapsedMs >= 300_000 && sample.elapsedMs < 600_000).map((sample) => sample.rss)
-  const final = samples.filter((sample) => sample.elapsedMs >= Math.max(0, durationMs - 300_000)).map((sample) => sample.rss)
+  const final = samples.filter((sample) => sample.elapsedMs >= durationMs - 300_000 && sample.elapsedMs <= durationMs).map((sample) => sample.rss)
   return { baseline: median(baseline), final: median(final) }
 }
 
@@ -330,9 +365,9 @@ function sessionId(iteration: number, slot: number): string {
   return `00000000-0000-4000-8000-${value}`
 }
 
-async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<void> {
+async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs
-  while (!predicate()) {
+  while (!await predicate()) {
     if (Date.now() >= deadline) throw new Error("Timed out waiting for terminal soak event")
     await new Promise<void>((resolve) => setTimeout(resolve, 10))
   }

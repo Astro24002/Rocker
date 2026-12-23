@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, open as openFile, readdir, rename, rm, rmdir, stat, unl
 import { tmpdir } from "node:os"
 import { join, posix } from "node:path"
 import { connect, type Socket } from "node:net"
-import { Server, type AuthContext, type PseudoTtyInfo, type SFTPWrapper, type ServerChannel, type Session, type WindowChangeInfo } from "ssh2"
+import ssh2, { type Server, type AuthContext, type PseudoTtyInfo, type SFTPWrapper, type ServerChannel, type Session, type WindowChangeInfo } from "ssh2"
 
 export const TEST_USERNAME = "rocker-test"
 export const TEST_PASSWORD = "rocker-password"
@@ -109,7 +109,7 @@ export interface SshTestServer {
 export async function createSshTestServer(options: SshTestServerOptions = {}): Promise<SshTestServer> {
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
   const hostKey = privateKey.export({ type: "pkcs1", format: "pem" })
-  const server = new Server({ hostKeys: [hostKey] })
+  const server = new ssh2.Server({ hostKeys: [hostKey] })
   const sftpRoot = await mkdtemp(join(tmpdir(), "rocker-sftp-"))
   await mkdir(join(sftpRoot, "docs"), { recursive: true })
   await writeFile(join(sftpRoot, "README.txt"), "Rocker SFTP fixture\n", "utf8")

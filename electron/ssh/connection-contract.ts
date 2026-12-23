@@ -1,11 +1,12 @@
 import type { readFile } from "node:fs/promises"
 import type { Client } from "ssh2"
-import type { AuthMethod } from "../storage/types"
+import type { AuthMethod, HostProfile } from "../storage/types"
 import type { RuntimeOwner } from "../runtime/owner"
 import type { RemoteExecOptions, ConnectionFailureReason } from "./types"
 import type { HostKeyInspection, HostKeyStore } from "./host-keys"
 
 export interface ConnectionAcquireRequest {
+  firstLogin?: { profile: HostProfile; credentials?: { password?: string; passphrase?: string } }
   hostId: string
   owner: RuntimeOwner
   kind: "terminal" | "forward" | "sftp"

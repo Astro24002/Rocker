@@ -131,12 +131,12 @@ export function HostEditor({ open, profile, connectOnSave, hosts, onClose, onSav
           <div>
             <span className="view-eyebrow">{t("hosts.editor.eyebrow")}</span>
             <h2>{title}</h2>
-            <p>{editing ? t("hosts.editor.editHint") : t("hosts.editor.addHint")}</p>
+            <p>{connectOnSave ? t("hosts.editor.directHint") : editing ? t("hosts.editor.editHint") : t("hosts.editor.addHint")}</p>
           </div>
           <IconButton label={t("hosts.editor.close")} onClick={onClose}><X size={17} /></IconButton>
         </header>
         <form onSubmit={submit}>
-          <div className="form-grid host-editor-grid">
+          <div className="form-grid host-editor-grid" inert={isSaving}>
             <EditorSection icon={<Server size={15} />} title={t("hosts.editor.identity")}>
               <Field label={t("hosts.editor.label")} wide>
                 <input
@@ -260,10 +260,10 @@ export function HostEditor({ open, profile, connectOnSave, hosts, onClose, onSav
             </EditorSection>
           </div>
           <footer className="drawer-footer host-editor-footer">
-            {saveError && <p className="inline-error" role="status">{t("hosts.editor.saveError")}</p>}
+            {saveError && <p className="inline-error" role="status">{t(connectOnSave ? "hosts.editor.directError" : "hosts.editor.saveError")}</p>}
             <div className="host-editor-actions">
-              <button className="secondary-command" type="button" onClick={onClose} disabled={isSaving}>{t("hosts.editor.cancel")}</button>
-              <button className="primary-command" type="submit" disabled={isSaving}>{isSaving ? t("hosts.editor.saving") : saveLabel}</button>
+              <button className="secondary-command" type="button" onClick={onClose} disabled={isSaving && !connectOnSave}>{t("hosts.editor.cancel")}</button>
+              <button className="primary-command" type="submit" disabled={isSaving}>{isSaving ? t(connectOnSave ? "terminal.connecting" : "hosts.editor.saving") : saveLabel}</button>
             </div>
           </footer>
         </form>

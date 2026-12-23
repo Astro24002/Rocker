@@ -1,0 +1,8 @@
+{
+  "summary": "SSH 发布检查逐分钟验证同进程日志和唯一汇总，区分 RC 与长测，按运行和重试编号保留输出、错误及日志摘要。",
+  "code": ["scripts/check-soak-log.mjs", ".github/workflows/build.yml"],
+  "docs": ["docs/maintenance/release-process.md", "docs/maintenance/2026-12-22-legacy-audit.md", "docs/product-roadmap.md"],
+  "tests": ["tests/soak-evidence.test.ts", "tests/packaging.test.ts"],
+  "verification": "62 项定向测试通过。首次同进程中断；30 分钟重跑 1071 轮，RSS +1.79%；隔离 1018 轮，RC 模拟 107 轮。见 docs/releases/2026-12-23-v0.8.2-soak-comparison.md 及维护台账第 14–15 节。",
+  "risk": "日志核验依赖现有夹具和输出格式，不能替代进程退出状态、冻结源码 CI 或原生验收。不调整 RSS 上限；历史波动原因未定。"
+}

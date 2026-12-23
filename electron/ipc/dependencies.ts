@@ -9,6 +9,7 @@ import type { SerializedOperationQueue } from "../storage/operation-queue"
 import type { ConfigBundleService, ExportSnapshot } from "../storage/config-bundle"
 import type { HistoryStore } from "../storage/history-store"
 import type { HostStore } from "../storage/host-store"
+import type { HostMutationJournal } from "../storage/host-mutation-journal"
 import type { SettingsStore } from "../storage/settings-store"
 import type { StorageHealth } from "../storage/storage-result"
 import type { SshConnectionManager } from "../ssh/connection-manager"
@@ -21,6 +22,7 @@ import type { SessionLaunchRequest } from "./bridge-contract"
 export interface IpcDependencies {
   authPrompts?: import("../ssh/auth-prompts").AuthPrompts
   hosts: HostStore
+  hostChanges: Pick<HostMutationJournal, "run">
   credentials: CredentialVault
   hostKeys: HostKeyManagementStore
   sessions: TerminalSessionManager

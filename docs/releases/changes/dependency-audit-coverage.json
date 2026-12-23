@@ -1,0 +1,8 @@
+{
+  "summary": "发布审计检查渲染层传递依赖及 npm 分级统计；生产 OSV 回退拒绝不完整的清单或结果。",
+  "code": ["scripts/audit-production.mjs", "scripts/audit-release.mjs"],
+  "docs": ["CONTRIBUTING.md", "docs/maintenance/release-process.md", "docs/maintenance/2026-12-22-legacy-audit.md", "docs/product-roadmap.md"],
+  "tests": ["tests/production-audit.test.ts", "tests/release-policy.test.ts"],
+  "verification": "维护台账第 16 节：59 项定向测试通过，生产 npm 和 OSV 检查通过，全量审计保留打包链告警；未冻结开发工作树被准入检查拒绝。",
+  "risk": "未升级打包依赖，9 个受影响包仍须评估；审计格式变化可能停止检查。锁文件不替代双平台制品验收。"
+}

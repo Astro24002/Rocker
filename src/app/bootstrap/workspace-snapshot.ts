@@ -74,13 +74,14 @@ function normalizeLayout(layout: TerminalLayout | undefined, sessionIds: Set<str
   return normalized
 }
 
-export function serializeWorkspace(workspace: TerminalWorkspaceState): {
+export function serializeWorkspace(workspace: TerminalWorkspaceState, unsaved?: ReadonlySet<string>): {
   activeSessionId?: string
   sessions: StoredWorkspaceSession[]
   layout?: TerminalLayout
 } {
   const sessions: StoredWorkspaceSession[] = []
   for (const session of workspace.sessions) {
+    if (unsaved?.has(session.id)) continue
     if (isSshSession(session)) {
       if (session.dimensions && validDimensions(session.dimensions.cols, session.dimensions.rows)) {
         sessions.push({ sessionId: session.id, hostId: session.hostId, label: session.label, cols: session.dimensions.cols, rows: session.dimensions.rows })

@@ -1,0 +1,15 @@
+{
+  "summary": "SFTP 底栏与列表的 × 清除该次传输记录和重试信息，不删除文件。失败或取消且未清除的任务保留重试，成功仍在一分钟后过期。",
+  "code": [
+    "electron/sftp/sftp-manager.ts", "electron/ipc/bridge-contract.ts", "electron/ipc/sftp-handlers.ts", "electron/preload.ts",
+    "src/app/bridge.ts", "src/features/sftp/SftpWorkspacePage.tsx", "src/sftp-preview.tsx", "src/i18n/en.ts", "src/i18n/zh-CN.ts",
+    "scripts/verify-electron-local.mjs"
+  ],
+  "docs": ["docs/architecture.md", "docs/product-roadmap.md", "docs/maintenance/2026-12-22-legacy-audit.md"],
+  "tests": [
+    "electron/sftp/sftp-manager.test.ts", "electron/sftp/sftp-manager.integration.test.ts", "electron/ipc/register.test.ts",
+    "src/features/workspace/WorkspaceLandingViews.test.tsx", "src/app/App.test.tsx"
+  ],
+  "verification": "npm run verify 通过（1,374 通过、1 项独立长测跳过）。本机 OpenSSH + Electron 实测 ROCKER_SFTP_DISMISS=PASS。批量取消与失败、并发重试、迟到快照及窄窗口验证见 docs/maintenance/2026-12-22-legacy-audit.md 第 12 节。",
+  "risk": "未清除的失败和取消记录仍在所属运行上下文保留路径和重试进度。运行引用计数不代表 RSS 长测。Windows/macOS 及外部主机待验；回退需同步主进程、preload 和页面，无存储迁移。"
+}

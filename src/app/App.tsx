@@ -31,7 +31,7 @@ import { TerminalWorkspace } from "../features/terminal/TerminalWorkspace"
 import { I18nProvider, useI18n } from "../i18n"
 import { desktopBridgeUnavailable, getRockerBridge } from "./bridge"
 import { AuthenticationDialog } from "../features/hosts/AuthenticationDialog"
-import type { HostKeyInventoryEntry, HostSaveProfile, RockerBridge } from "../../electron/ipc/bridge-contract"
+import { toRendererHost, type HostKeyInventoryEntry, type HostSaveProfile, type RockerBridge } from "../../electron/ipc/bridge-contract"
 import type { HostProfile } from "./types"
 
 export default function App() {
@@ -127,7 +127,7 @@ function Workspace() {
   const forwarding = useForwarding(bridge, workspaceHydrated, activeNav === "port-forwarding" ? "overview" : pfVisible ? "detail" : "hidden")
   const {
     actions: sessionActions, recentSessionState, activateExistingSession, closeTerminalSession, openSftpSession,
-    openHostForwardingFromHost, openNewHostSession, connectHost, patchWorkspaceSession
+    openHostForwardingFromHost, openNewHostSession, connectHost, patchWorkspaceSession, firstLogin, cancelFirstLogin
   } = useSessionActions({ bridge, navigation, hosts, sshAvailable: capabilities.sshAvailable, workspaceHydrated, opens, forget, directoryFor, hasForwarding: forwarding.hasForwarding })
   const pfHost = forwardingTarget ? hosts.find(host => host.id === forwardingTarget.hostId) : undefined
   const discovery = usePortDiscovery(bridge, pfHost && capabilities.sshAvailable ? forwardingTarget : undefined)
@@ -214,16 +214,17 @@ function Workspace() {
 
   const saveHost = async (profile: HostSaveProfile, credentials: { password?: string; passphrase?: string }, themeOverride?: import("./types").ThemeId | ""): Promise<void> => {
     if (!capabilities.hostMutationsAvailable) throw new Error("Host mutations are unavailable")
-    await bridge.hosts.save({ profile, credentials })
+    if (editor.connectOnSave) await firstLogin({ profile, credentials })
+    else await bridge.hosts.save({ profile, credentials })
     if (themeOverride !== undefined && settingsMutationsAvailable) {
       const overrides = { ...(settingsRef.current.hostThemeOverrides ?? {}) }
       if (themeOverride) overrides[profile.id] = themeOverride
       else delete overrides[profile.id]
       updateSettings({ hostThemeOverrides: overrides })
     }
-    setHosts((current) => upsertHost(current, profile))
+    const visibleHost = toRendererHost(profile)
+    setHosts((current) => upsertHost(current, visibleHost))
     setEditor({ open: false })
-    if (editor.connectOnSave) connectHost(profile)
   }
 
   const duplicateHost = async (host: HostProfile): Promise<HostProfile> => {
@@ -389,7 +390,7 @@ function Workspace() {
         <SettingsContent bridge={bridge} bootstrap={bootstrap} showTrust={settingsWindow.showTrust} onTrustChange={settingsWindow.setShowTrust} />,
         settings.globalThemeId ?? "forest"
       )}
-      <HostEditor open={editor.open} profile={editor.profile} connectOnSave={editor.connectOnSave} hosts={hosts} themeOverride={editor.profile ? settings.hostThemeOverrides?.[editor.profile.id] ?? "" : ""} themeDisabled={!settingsMutationsAvailable} onClose={() => setEditor({ open: false })} onSave={saveHost} onChooseIdentityFile={bridge.hosts.chooseIdentityFile} />
+      <HostEditor open={editor.open} profile={editor.profile} connectOnSave={editor.connectOnSave} hosts={hosts} themeOverride={editor.profile ? settings.hostThemeOverrides?.[editor.profile.id] ?? "" : ""} themeDisabled={!settingsMutationsAvailable} onClose={() => { cancelFirstLogin(); setEditor({ open: false }) }} onSave={saveHost} onChooseIdentityFile={bridge.hosts.chooseIdentityFile} />
       <CommandPalette open={paletteOpen} context={commandContext} onClose={() => setPaletteOpen(false)} onRestoreFocus={restorePaletteFocus} />
       {!paletteOpen && terminalContextMenu && terminalMenuSession && <TerminalContextMenu open x={terminalContextMenu.x} y={terminalContextMenu.y} context={terminalMenuContext} onClose={closeTerminalContextMenu} onRestoreFocus={(request) => {
         if (request === "terminal.focus") return

@@ -2,6 +2,8 @@
 
 Date: 2026-09-07
 
+> Historical snapshot. See the [architecture guide](architecture.md) for the current source map and ownership rules.
+
 ## Current Runtime Shape
 
 ```text
@@ -45,7 +47,7 @@ state and xterm controllers; it does not accumulate terminal output.
 - `src/components/SessionTabs.tsx`: unused tab UI left over from the earlier
   tab-based design; Rocker now models independent sessions.
 
-Historical design documents remain under `docs/superpowers/` as project
+Historical design documents remain under `docs/design/` as project
 history. They are not runtime dependencies.
 
 ## Verification

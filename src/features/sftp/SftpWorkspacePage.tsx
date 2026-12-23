@@ -177,6 +177,7 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
   const [actionError, setActionError] = useState<string>()
   const [dropActivePane, setDropActivePane] = useState<"local" | "remote">()
   const [transfers, setTransfers] = useState<SftpTransferTask[]>([])
+  const dismissedDuringSnapshot = useRef<Set<string> | undefined>(undefined)
   useSessionActivity(selectedSession?.id, transfers, onPatch)
   const [propertiesEntry, setPropertiesEntry] = useState<SftpDirectoryEntry>()
   const closeProperties = useCallback((): void => setPropertiesEntry(undefined), [])
@@ -224,6 +225,17 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
     setTransfers(current => mergeTransfers(current, [task]))
   }
 
+  const dismissTransfer = (task: SftpTransferTask): void => {
+    const matches = (item: SftpTransferTask): boolean => item.id === task.id && item.attempt === task.attempt
+    void bridge.sftp.dismissTransfer(task.id, task.attempt).then(() => {
+      dismissedDuringSnapshot.current?.add(task.id)
+      setTransfers(current => current.filter(item => !matches(item)))
+    }).catch((reason: unknown) => {
+      const message = reason instanceof Error ? reason.message : String(reason)
+      setTransfers(current => current.map(item => matches(item) ? { ...item, error: message } : item))
+    })
+  }
+
   useEffect(() => {
     if (!selectedSession) return
     // Publishing a resolved absolute path for "." must not start a second read.
@@ -266,13 +278,22 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
       setTransfers([])
       return () => { active = false }
     }
+    // Only retain exclusions while a pre-dismissal snapshot can still arrive.
+    const dismissed = new Set<string>()
+    dismissedDuringSnapshot.current = dismissed
     void bridge.sftp.listTransfers(selectedSession.id).then((tasks) => {
       if (!active) return
-      setTransfers(current => mergeTransfers(current, tasks.filter(task => task.workspaceId === selectedSession.id)))
+      const visible = tasks.filter(task => task.workspaceId === selectedSession.id && !dismissed.has(task.id))
+      setTransfers(current => mergeTransfers(current, visible))
     }).catch(() => {
       // Keep live events when the initial snapshot is temporarily unavailable.
+    }).finally(() => {
+      if (active) dismissedDuringSnapshot.current = undefined
     })
-    return () => { active = false }
+    return () => {
+      active = false
+      dismissedDuringSnapshot.current = undefined
+    }
   }, [bridge, selectedSession?.id])
 
   useEffect(() => {
@@ -778,7 +799,7 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
           remoteTitle={remoteTitle}
           onUpdate={rememberTransfer}
           onTaskError={(taskId, message) => setTransfers((current) => current.map((task) => task.id === taskId ? { ...task, error: message } : task))}
-          onDismiss={(taskId) => setTransfers((current) => current.filter((task) => task.id !== taskId))}
+          onDismiss={dismissTransfer}
         />}
       </div>
       {active && propertiesEntry ? <SftpPropertiesDialog entry={propertiesEntry} onClose={closeProperties} /> : null}
@@ -1232,7 +1253,7 @@ function SftpTransferFooter({ transfers, bridge, remoteTitle, onUpdate, onTaskEr
   remoteTitle: string
   onUpdate(task: SftpTransferTask): void
   onTaskError(taskId: string, message: string): void
-  onDismiss(taskId: string): void
+  onDismiss(task: SftpTransferTask): void
 }): ReactElement | null {
   const { t } = useI18n()
   const orderedTransfers = [...transfers].sort((left, right) => right.createdAt.localeCompare(left.createdAt))
@@ -1263,6 +1284,10 @@ function SftpTransferFooter({ transfers, bridge, remoteTitle, onUpdate, onTaskEr
 
   useEffect(() => {
     if (!taskListOpen) return
+    if (orderedTransfers.length < 2) {
+      setTaskListOpen(false)
+      return
+    }
     positionTaskList()
     const dismissOutside = (event: PointerEvent): void => {
       if (event.target instanceof Node && (taskListRef.current?.contains(event.target) || taskListTriggerRef.current?.contains(event.target))) return
@@ -1284,7 +1309,7 @@ function SftpTransferFooter({ transfers, bridge, remoteTitle, onUpdate, onTaskEr
       window.removeEventListener("resize", positionTaskList)
       window.removeEventListener("scroll", positionTaskList, true)
     }
-  }, [positionTaskList, taskListOpen])
+  }, [positionTaskList, taskListOpen, orderedTransfers.length])
 
   if (!primaryTask) return null
   const statusLabel = getTransferStatusLabel(primaryTask, t)
@@ -1292,6 +1317,7 @@ function SftpTransferFooter({ transfers, bridge, remoteTitle, onUpdate, onTaskEr
   const progress = getTransferProgress(primaryTask)
   const terminal = primaryTask.status === "completed" || primaryTask.status === "failed" || primaryTask.status === "cancelled"
   const description = getTransferRoute(primaryTask, remoteTitle)
+  const dismissLabel = (task: SftpTransferTask): string => t(task.status === "completed" ? "session.sftp.dismissTransfer" : "session.sftp.dismissRetry")
   const retry = (task: SftpTransferTask): void => {
     void bridge.sftp.retryTransfer(task.id).then((result) => {
       if (result.kind === "started") onUpdate(result.task)
@@ -1332,7 +1358,7 @@ function SftpTransferFooter({ transfers, bridge, remoteTitle, onUpdate, onTaskEr
         ) : null}
         {(primaryTask.status === "failed" || primaryTask.status === "cancelled") ? <button aria-label={t("session.sftp.retryTransfer")} className="sftp-transfer-task-action" title={t("session.sftp.retryTransfer")} type="button" onClick={() => retry(primaryTask)}><RotateCcw aria-hidden="true" size={15} /></button> : null}
         {primaryTask.status === "queued" || primaryTask.status === "running" ? <button aria-label={t("session.sftp.cancelTransfer")} className="sftp-transfer-task-action" title={t("session.sftp.cancelTransfer")} type="button" onClick={() => cancel(primaryTask)}><Square aria-hidden="true" size={13} /></button> : null}
-        {terminal ? <button aria-label={t("session.sftp.dismissTransfer")} className="sftp-transfer-task-action" title={t("session.sftp.dismissTransfer")} type="button" onClick={() => onDismiss(primaryTask.id)}><X aria-hidden="true" size={15} /></button> : null}
+        {terminal ? <button aria-label={dismissLabel(primaryTask)} className="sftp-transfer-task-action" title={dismissLabel(primaryTask)} type="button" onClick={() => onDismiss(primaryTask)}><X aria-hidden="true" size={15} /></button> : null}
       </div>
       {taskListOpen && taskListPosition ? createPortal(
         <div aria-label={t("session.sftp.transferTaskList")} className="sftp-transfer-task-popover" ref={taskListRef} role="region" style={{ left: taskListPosition.left, top: taskListPosition.top }}>
@@ -1354,7 +1380,7 @@ function SftpTransferFooter({ transfers, bridge, remoteTitle, onUpdate, onTaskEr
               <div className="sftp-transfer-list-actions">
                 {task.status === "queued" || task.status === "running" ? <button className="sftp-transfer-task-action" aria-label={`${t("session.sftp.cancelTransfer")}: ${task.name}`} title={t("session.sftp.cancelTransfer")} type="button" onClick={() => cancel(task)}><Square aria-hidden="true" size={13} /></button> : null}
                 {task.status === "failed" || task.status === "cancelled" ? <button className="sftp-transfer-task-action" aria-label={`${t("session.sftp.retryTransfer")}: ${task.name}`} title={t("session.sftp.retryTransfer")} type="button" onClick={() => retry(task)}><RotateCcw aria-hidden="true" size={15} /></button> : null}
-                {taskIsTerminal ? <button className="sftp-transfer-task-action" aria-label={`${t("session.sftp.dismissTransfer")}: ${task.name}`} title={t("session.sftp.dismissTransfer")} type="button" onClick={() => onDismiss(task.id)}><X aria-hidden="true" size={15} /></button> : null}
+                {taskIsTerminal ? <button className="sftp-transfer-task-action" aria-label={`${dismissLabel(task)}: ${task.name}`} title={dismissLabel(task)} type="button" onClick={() => onDismiss(task)}><X aria-hidden="true" size={15} /></button> : null}
               </div>
             </article>
           })}

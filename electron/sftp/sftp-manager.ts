@@ -69,11 +69,13 @@ interface SftpTransferRecord {
   task: SftpTransferTask
   owner: RuntimeOwner
   localPath?: string
-  controller: AbortController
+  controller?: AbortController
   lease?: ConnectionLease
   channel?: SFTPWrapper
   runPromise?: Promise<void>
 }
+
+type TransferAttempt = SftpTransferRecord & { controller: AbortController }
 
 interface TransferManifestFile {
   modified: number
@@ -93,6 +95,7 @@ const MAX_LOCAL_PATH_BYTES = 4_096
 
 export class SftpManager {
   private readonly transferQueue = new TransferQueue(3)
+  private readonly remoteDestinations = new Set<string>()
   private readonly workspaces = new Map<string, SftpWorkspaceRecord>()
   private readonly opening = new Map<string, { hostId: string; owner: RuntimeOwner; controller: AbortController; promise: Promise<SftpWorkspaceInfo> }>()
   private readonly closing = new Set<string>()
@@ -123,7 +126,13 @@ export class SftpManager {
   }
 
   public activeTransferCount(): number {
-    return [...this.transfers.values()].filter((record) => record.task.status === "queued" || record.task.status === "running").length
+    return this.activeTransfers().length
+  }
+
+  public activeTransfers(): Pick<SftpTransferTask, "hostId" | "direction" | "status">[] {
+    return [...this.transfers.values()]
+      .filter(({ task }) => task.status === "queued" || task.status === "running")
+      .map(({ task: { hostId, direction, status } }) => ({ hostId, direction, status }))
   }
 
   public async open(workspaceId: string, hostId: string, owner: RuntimeOwner): Promise<SftpWorkspaceInfo> {
@@ -225,12 +234,8 @@ export class SftpManager {
     const normalizedNextPath = normalizeRemotePath(nextPath)
     if (normalizedPath === "/" || normalizedNextPath === "/") throw new Error("Cannot rename the root directory")
     if (normalizedPath === normalizedNextPath) throw new Error("The new name must be different")
-    const destinationExists = await this.remotePathExists(record, normalizedNextPath)
-    this.assertWorkspaceCurrent(record)
-    if (destinationExists) throw new Error("Remote destination already exists")
-    await this.withSftp(record, (sftp) => new Promise<void>((resolve, reject) => {
-      sftp.rename(normalizedPath, normalizedNextPath, (error) => error ? reject(error) : resolve())
-    }))
+    await this.withSftp(record, sftp => this.withRemoteDestination(record.info.hostId, normalizedNextPath, () =>
+      moveRemoteEntry(sftp, normalizedPath, normalizedNextPath, record.controller.signal)))
   }
 
   public async move(
@@ -385,10 +390,26 @@ export class SftpManager {
       await record.runPromise
       return
     }
-    record.controller.abort()
+    record.controller?.abort()
     record.channel?.destroy()
     this.updateTask(record, { status: "cancelled", error: undefined })
     if (record.runPromise) await record.runPromise
+  }
+
+  public async dismissTransfer(taskId: string, attempt: number, owner: RuntimeOwner): Promise<void> {
+    // A completed task may already have expired while the footer was visible.
+    if (!this.transfers.has(taskId)) return
+    const record = this.requireTransfer(taskId, owner)
+    if (record.task.attempt !== attempt) throw new Error("SFTP transfer attempt changed")
+    if (record.task.status === "queued" || record.task.status === "running") {
+      throw new Error("Cannot dismiss an active SFTP transfer")
+    }
+    // Cancellation is visible before channel and lease cleanup finish. A retry may win this race.
+    await record.runPromise
+    if (record.releasing || this.transfers.get(taskId) !== record) return
+    if (record.task.attempt !== attempt) throw new Error("SFTP transfer attempt changed")
+    clearTimeout(record.expiry)
+    this.transfers.delete(taskId)
   }
 
   public async retryTransfer(taskId: string, owner: RuntimeOwner): Promise<SftpTransferStartResult> {
@@ -401,16 +422,15 @@ export class SftpManager {
     if (record.task.status !== "failed" && record.task.status !== "cancelled") throw new Error("SFTP transfer is already retrying")
     record.overwrite = false
     record.confirmedTarget = undefined
-    record.controller = new AbortController()
-    this.updateTask(record, {
+    record.task = {
+      ...record.task,
       status: "queued",
       bytesTransferred: 0,
       error: undefined,
-      attempt: record.task.attempt + 1
-    })
-    record.runPromise = this.runTransfer(record)
-    void record.runPromise.catch(() => undefined)
-    return { kind: "started", task: { ...record.task } }
+      attempt: record.task.attempt + 1,
+      updatedAt: new Date().toISOString()
+    }
+    return this.startAttempt(record)
   }
 
   private async openWorkspace(workspaceId: string, hostId: string, owner: RuntimeOwner, signal: AbortSignal): Promise<SftpWorkspaceInfo> {
@@ -448,7 +468,7 @@ export class SftpManager {
       record.releasing = true
       clearTimeout(record.expiry)
       if (record.task.status === "queued" || record.task.status === "running") {
-        record.controller.abort()
+        record.controller?.abort()
         try {
           record.channel?.end()
         } catch (error) {
@@ -463,8 +483,8 @@ export class SftpManager {
     }
     const transferResults = await Promise.allSettled(transferRuns.map((run) => run ?? Promise.resolve()))
     for (const result of transferResults) if (result.status === "rejected") failures.push(result.reason)
-    for (const [index, record] of transfers.entries()) {
-      if (record.runPromise === transferRuns[index]) this.transfers.delete(record.task.id)
+    for (const record of transfers) {
+      if (this.transfers.get(record.task.id) === record) this.transfers.delete(record.task.id)
     }
     for (const result of await workspaceResults) if (result.status === "rejected") failures.push(result.reason)
     await Promise.all(pendingClosures)
@@ -558,19 +578,13 @@ export class SftpManager {
       createdAt: now,
       updatedAt: now
     }
-    const record: SftpTransferRecord = {
+    return this.startAttempt({
       overwrite,
       confirmedTarget: overwrite ? selection.confirmedTarget : undefined,
       task,
       owner,
-      localPath: selection.localPath,
-      controller: new AbortController()
-    }
-    this.transfers.set(task.id, record)
-    this.emit(owner, { kind: "transfer", task: { ...task } })
-    record.runPromise = this.runTransfer(record)
-    void record.runPromise.catch(() => undefined)
-    return { kind: "started", task: { ...task } }
+      localPath: selection.localPath
+    })
   }
 
   private enqueueMove(
@@ -598,20 +612,26 @@ export class SftpManager {
       createdAt: now,
       updatedAt: now
     }
-    const record: SftpTransferRecord = {
-      overwrite: false,
-      task,
-      owner,
-      controller: new AbortController()
-    }
+    return this.startAttempt({ overwrite: false, task, owner })
+  }
+
+  private startAttempt(record: SftpTransferRecord): SftpTransferStartResult {
+    const { task, owner } = record
+    const attempt = Object.assign(record, { controller: new AbortController() })
     this.transfers.set(task.id, record)
-    this.emit(owner, { kind: "transfer", task: { ...task } })
-    record.runPromise = this.runTransfer(record)
+    // Publish the cleanup barrier before listeners can cancel, retry or dismiss this attempt.
+    record.runPromise = Promise.resolve().then(() => this.runTransfer(attempt)).then(() => {
+      record.controller = undefined
+      record.runPromise = undefined
+      record.confirmedTarget = undefined
+      record.overwrite = false
+    })
     void record.runPromise.catch(() => undefined)
+    this.emit(owner, { kind: "transfer", task: { ...task } })
     return { kind: "started", task: { ...task } }
   }
 
-  private async runTransfer(record: SftpTransferRecord): Promise<void> {
+  private async runTransfer(record: TransferAttempt): Promise<void> {
     await this.transferQueue.run(record.controller.signal, () => this.performTransfer(record))
     if (record.task.status === "completed" && !record.releasing) {
       // The footer keeps successful tasks visible for one minute. Failed tasks retain retry state.
@@ -620,7 +640,7 @@ export class SftpManager {
     }
   }
 
-  private async performTransfer(record: SftpTransferRecord): Promise<void> {
+  private async performTransfer(record: TransferAttempt): Promise<void> {
     if (record.controller.signal.aborted || record.task.status === "cancelled") return
     this.updateTask(record, { status: "running", error: undefined })
     try {
@@ -634,7 +654,8 @@ export class SftpManager {
           return
         }
         if (record.task.direction === "move") {
-          await moveRemoteEntry(sftp, record.task.sourcePath, record.task.remotePath, record.controller.signal)
+          await this.withRemoteDestination(record.task.hostId, record.task.remotePath, () =>
+            moveRemoteEntry(sftp, record.task.sourcePath, record.task.remotePath, record.controller.signal))
           return
         }
         if (!record.localPath) throw new Error("The local transfer path is missing")
@@ -678,7 +699,7 @@ export class SftpManager {
     return stats.size
   }
 
-  private async uploadDirectory(sftp: SFTPWrapper, record: SftpTransferRecord): Promise<void> {
+  private async uploadDirectory(sftp: SFTPWrapper, record: TransferAttempt): Promise<void> {
     const sourcePath = record.localPath
     if (!sourcePath) throw new Error("The local upload source is missing")
     const manifest = await collectLocalDirectory(sourcePath, record.controller.signal)
@@ -697,7 +718,7 @@ export class SftpManager {
     }
   }
 
-  private async downloadDirectory(sftp: SFTPWrapper, record: SftpTransferRecord): Promise<void> {
+  private async downloadDirectory(sftp: SFTPWrapper, record: TransferAttempt): Promise<void> {
     const destinationPath = record.localPath
     if (!destinationPath) throw new Error("The local download destination is missing")
     const manifest = await collectRemoteDirectory(sftp, record.task.remotePath, record.controller.signal)
@@ -719,7 +740,7 @@ export class SftpManager {
 
   private async transferFile(
     sftp: SFTPWrapper,
-    record: SftpTransferRecord,
+    record: TransferAttempt,
     direction: "upload" | "download",
     localPath: string,
     remotePath: string,
@@ -747,14 +768,14 @@ export class SftpManager {
     } else if (direction === "upload") {
       if (!record.lease) throw new Error("SFTP transfer lease was released")
       const client = this.connections.getClientForConnection(record.lease.connectionId)
-      const written = await commitUpload(sftp, remotePath, {
+      const written = await this.withRemoteDestination(record.task.hostId, remotePath, () => commitUpload(sftp, remotePath, {
         ...options,
         write: async path => {
           await runFastTransfer(sftp, direction, localPath, path, signal, progress)
           await verify(localPath, path)
         },
-        cleanupCancelled: path => cleanupCancelledUpload(client, path)
-      })
+        cleanupOnFreshChannel: path => cleanupInterruptedUpload(client, path)
+      }))
       committed?.set(remotePath, written)
     } else {
       const written = await commitDownload(localPath, {
@@ -806,20 +827,24 @@ export class SftpManager {
     }
   }
 
-  private async remotePathExists(record: SftpWorkspaceRecord, path: string): Promise<boolean> {
+  // A pending upload is not visible at its final name yet. Coordinate writers across windows.
+  private async withRemoteDestination<T>(hostId: string, path: string, write: () => Promise<T>): Promise<T> {
+    const key = JSON.stringify([hostId, path])
+    if (this.remoteDestinations.has(key)) throw new Error("Remote destination is busy")
+    this.remoteDestinations.add(key)
     try {
-      await this.withSftp(record, (sftp) => new Promise<void>((resolve, reject) => {
-        sftp.stat(path, (error) => error ? reject(error) : resolve())
-      }))
-      return true
-    } catch (error) {
-      if (isMissingRemote(error)) return false
-      throw error
+      return await write()
+    } finally {
+      this.remoteDestinations.delete(key)
     }
   }
 
+  private async remotePathExists(record: SftpWorkspaceRecord, path: string): Promise<boolean> {
+    return Boolean(await this.withSftp(record, sftp => remoteVersion(sftp, path, record.controller.signal)))
+  }
+
   private updateTask(record: SftpTransferRecord, patch: Partial<SftpTransferTask>): void {
-    if (record.controller.signal.aborted && patch.status !== "cancelled") return
+    if (!record.controller || (record.controller.signal.aborted && patch.status !== "cancelled")) return
     record.task = {
       ...record.task,
       ...patch,
@@ -848,8 +873,8 @@ export class SftpManager {
   }
 }
 
-// Cancellation destroys the data channel. Use the same transport only, never reconnect for cleanup.
-function cleanupCancelledUpload(client: Client, path: string): Promise<void> {
+// Cancellation or channel failure can strand a part file. Never reconnect for cleanup.
+function cleanupInterruptedUpload(client: Client, path: string): Promise<void> {
   return new Promise<void>(resolve => {
     let expired = false
     let channel: SFTPWrapper | undefined
@@ -1066,8 +1091,10 @@ function assertTransferActive(signal: AbortSignal): void {
   if (signal.aborted) throw new Error("SFTP transfer was cancelled")
 }
 
-function moveRemoteEntry(sftp: SFTPWrapper, sourcePath: string | undefined, destinationPath: string, signal: AbortSignal): Promise<void> {
-  if (!sourcePath) return Promise.reject(new Error("The remote move source is missing"))
+async function moveRemoteEntry(sftp: SFTPWrapper, sourcePath: string | undefined, destinationPath: string, signal: AbortSignal): Promise<void> {
+  if (!sourcePath) throw new Error("The remote move source is missing")
+  // Queue admission and retries can happen long after the workspace's initial check.
+  if (await remoteVersion(sftp, destinationPath, signal)) throw new Error("Remote destination already exists")
   return sftpOperation<void>(sftp, signal, (done) => sftp.rename(sourcePath, destinationPath, (error) => done(error, undefined)))
 }
 

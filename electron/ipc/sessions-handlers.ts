@@ -1,13 +1,25 @@
-import { sameRuntimeOwner } from "../runtime/owner"
-import { ipcChannels, type SessionLaunchRequest, type SessionOpenRequest } from "./bridge-contract"
+import { sameRuntimeOwner, type RuntimeOwner } from "../runtime/owner"
+import { ipcChannels, type HostSaveRequest, type SessionLaunchRequest, type SessionOpenRequest } from "./bridge-contract"
+import { assertHostProfile, saveHost } from "./hosts-handlers"
+import { hostNameKey, normalizeHostProfile } from "../storage/host-store"
 import { isValidSessionId, validateTerminalData } from "./validation"
 import type { IpcDependencies, RegisterRequest } from "./dependencies"
-import { normalizeDimensions, currentOwnerForWebContents, assertOwnedSession, isNonBlankBoundedString, assertId, isRecord, isPlainRecord, isBoundedString } from "./guards"
+import { normalizeDimensions, currentOwnerForWebContents, assertCurrentOwner, assertOwnedSession, isNonBlankBoundedString, assertId, isRecord, isPlainRecord, isBoundedString } from "./guards"
 
 export function registerSessionsHandlers(dependencies: IpcDependencies, handle: RegisterRequest): void {
   handle(ipcChannels.sessionOpen, async (event, value: unknown) => {
     const request = normalizeSessionOpenRequest(value)
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
+    dependencies.diagnostics.record({
+      category: "session", action: "open-requested",
+      details: {
+        webContentsId: event.sender.id,
+        source: request.restorePriority ? "restore" : isRecord(value) && value.firstLogin !== undefined ? "direct" : "saved"
+      }
+    })
+    if (isRecord(value) && value.firstLogin !== undefined) {
+      return openFirstLogin(dependencies, owner, request, value.firstLogin)
+    }
     const host = (await dependencies.hosts.list()).find((candidate) => candidate.id === request.hostId)
     if (!host) throw new Error("Host profile not found")
     if (!sameRuntimeOwner(currentOwnerForWebContents(dependencies, event.sender.id), owner)) {
@@ -58,6 +70,43 @@ export function registerSessionsHandlers(dependencies: IpcDependencies, handle: 
     if (!dependencies.createDuplicateWindow) throw new Error("Window duplication is unavailable")
     return dependencies.createDuplicateWindow(normalizeSessionLaunchRequest(request))
   })
+}
+
+async function openFirstLogin(deps: IpcDependencies, owner: RuntimeOwner, request: SessionOpenRequest, input: unknown) {
+  if (request.restorePriority || !isPlainRecord(input)) throw new Error("Invalid first login request")
+  const profile = normalizeHostProfile(input.profile)
+  assertHostProfile(profile)
+  if (profile.id !== request.hostId || !isValidSessionId(profile.id)) throw new Error("Invalid first login target")
+  const login: HostSaveRequest = { profile }
+  const key = profile.authMethod === "password" ? "password" : "passphrase"
+  if (input.credentials !== undefined) {
+    if (!isPlainRecord(input.credentials)) throw new Error("Invalid credentials")
+    const secret = input.credentials[key]
+    if (secret !== undefined && !isBoundedString(secret, 65_536)) throw new Error("Invalid credentials")
+    if (secret && profile.authMethod !== "agent" && profile.ssh?.interactive !== "only") login.credentials = { [key]: secret }
+  }
+  const ownsLogin = () => {
+    const current = deps.sessions.ownerForSession(request.sessionId)
+    return current && sameRuntimeOwner(current, owner) && deps.sessions.hostIdForSession(request.sessionId) === profile.id
+  }
+  // The initial PTY uses the in-memory draft. Never hold the mutation queue over SSH prompts.
+  const result = await deps.sessions.open({ ...request, owner, forceNewConnection: true }, login)
+  try {
+    await deps.mutations.run(async () => {
+      const hosts = await deps.hosts.list()
+      assertCurrentOwner(deps, owner)
+      if (hosts.some(h => h.id === profile.id || hostNameKey(h.name) === hostNameKey(profile.name))) throw new Error("Host name already exists")
+      if (result.state !== "connected" || !ownsLogin()) throw new Error("First login was cancelled")
+      await saveHost(deps, login, () => {
+        assertCurrentOwner(deps, owner)
+        if (!ownsLogin()) throw new Error("First login was cancelled")
+      })
+    })
+    return result
+  } catch (error) {
+    if (ownsLogin()) await deps.sessions.close(request.sessionId)
+    throw error
+  }
 }
 
 function normalizeSessionOpenRequest(value: unknown): SessionOpenRequest {

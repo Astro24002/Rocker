@@ -42,7 +42,9 @@ describe("PF workspace connections", () => {
     await ports.releaseWebContents(1)
     expect(connections.release.mock.calls).toEqual([["lease-1"], ["lease-3"]])
     await expect(ports.scanWorkspace("pf", other)).resolves.toHaveLength(1)
-    await ports.releaseHost("host")
+    await ports.releaseHost("host", owner)
+    expect(connections.release).not.toHaveBeenCalledWith("lease-2")
+    await ports.releaseHost("host", other)
     expect(connections.release).toHaveBeenCalledWith("lease-2")
   })
 

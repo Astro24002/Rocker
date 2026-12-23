@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import type { RockerBridge, SessionLaunchRequest } from "../../../electron/ipc/bridge-contract"
+import type { HostSaveRequest, RockerBridge, SessionLaunchRequest } from "../../../electron/ipc/bridge-contract"
 import type { CommandActions } from "../../features/commands/command-registry"
 import { insertHorizontalSplit } from "../../features/terminal/layout"
 import {
@@ -31,6 +31,40 @@ export function useSessionActions({ bridge, navigation, hosts, sshAvailable, wor
   const [sessionLaunches, setSessionLaunches] = useState<SessionLaunchRequest[]>([])
   const [recentSessionState, setRecentSessionState] = useState<RecentSessionState>({})
   const checkingClose = useRef(new Set<string>())
+  const firstLoginId = useRef<string | undefined>(undefined)
+
+  const cancelFirstLogin = () => {
+    const id = firstLoginId.current
+    if (!id) return
+    firstLoginId.current = undefined
+    discard(id)
+    forget(id)
+    void bridge.sessions.close(id).catch(() => undefined)
+    navigate({ type: "close", id })
+  }
+
+  const firstLogin = async (request: HostSaveRequest) => {
+    if (!sshAvailable || firstLoginId.current) throw new Error("SSH unavailable")
+    const id = crypto.randomUUID()
+    firstLoginId.current = id
+    const { profile } = request
+    try {
+      await new Promise<void>((resolve, reject) => {
+        enqueue(id, { hostId: profile.id, firstLogin: { request, resolve, reject } })
+        showSession(current => openSession(current, { id, hostId: profile.id, label: profile.name, kind: "ssh" }))
+      })
+      if (firstLoginId.current === id) firstLoginId.current = undefined
+    } catch (reason) {
+      if (firstLoginId.current === id) {
+        firstLoginId.current = undefined
+        discard(id)
+        forget(id)
+        navigate({ type: "close", id })
+        navigate({ type: "navigate", destination: "hosts" })
+      }
+      throw reason
+    }
+  }
 
   const activateExistingSession = useCallback((sessionOrId: WorkspaceSession | string): void => {
     const sessionId = typeof sessionOrId === "string" ? sessionOrId : sessionOrId.id
@@ -239,6 +273,6 @@ export function useSessionActions({ bridge, navigation, hosts, sshAvailable, wor
   }
   return {
     actions, recentSessionState, activateExistingSession, closeTerminalSession, openSftpSession,
-    openHostForwardingFromHost, openNewHostSession, connectHost, patchWorkspaceSession
+    openHostForwardingFromHost, openNewHostSession, connectHost, patchWorkspaceSession, firstLogin, cancelFirstLogin
   }
 }

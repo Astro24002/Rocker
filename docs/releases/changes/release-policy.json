@@ -1,0 +1,8 @@
+{
+  "summary": "更新依赖和历史兼容验证；发布前核验冻结引用、验收证据、依赖风险和制品来源。",
+  "code": [".github/workflows/build.yml", "package.json", "package-lock.json", "scripts/check-release.mjs", "scripts/audit-release.mjs", "scripts/release-candidate.mjs", "scripts/verify-storage-compatibility.mjs"],
+  "docs": ["docs/maintenance/release-process.md", "docs/maintenance/2026-12-22-legacy-audit.md"],
+  "tests": ["tests/packaging.test.ts", "tests/release-policy.test.ts", "electron/ssh/agent-mfa.integration.test.ts", "electron/sftp/sftp-manager.integration.test.ts"],
+  "verification": "见维护台账第 6 节，首轮失败和复测分别保留。第 8 节记录 GitHub 分支和版本标签保护、旧补救流程停用及生产基线 PR 合并后的源码一致性复核。",
+  "risk": "构建依赖仍有风险；远端工作流与双平台安装待验。"
+}

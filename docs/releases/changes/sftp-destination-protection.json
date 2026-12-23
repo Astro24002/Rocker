@@ -1,0 +1,8 @@
+{
+  "summary": "远端移动执行及重试前复查目标。同一主机同名上传、移动与改名冲突时拒绝并行写入。覆盖上传回读权限，数据通道中断后限时清理临时文件。",
+  "code": ["electron/sftp/sftp-manager.ts", "electron/sftp/file-commit.ts", "scripts/verify-openssh-local.mjs"],
+  "docs": ["docs/architecture.md", "docs/product-roadmap.md", "docs/maintenance/2026-12-22-legacy-audit.md"],
+  "tests": ["electron/sftp/sftp-manager.integration.test.ts", "electron/sftp/sftp-manager.test.ts", "electron/sftp/file-commit.test.ts"],
+  "verification": "本机 SSH 夹具复现覆盖后验证源和目标均保留；OpenSSH 本机回环 ROCKER_SFTP_CONFLICT=PASS。故障注入及回归证据见 docs/maintenance/2026-12-22-legacy-audit.md 第 13 节。",
+  "risk": "不能锁定外部写入或不同主机别名。回执丢失应先核实目标，断网或权限拒绝可能残留临时文件。外部服务端与原生平台待验。无数据迁移。"
+}

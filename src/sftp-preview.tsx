@@ -233,6 +233,10 @@ function createSampleBridge(): RockerBridge {
         transfers.set(taskId, cancelled)
         emit(cancelled)
       },
+      async dismissTransfer(taskId: string, attempt: number) {
+        const task = transfers.get(taskId)
+        if (task?.attempt === attempt && task.status !== "queued" && task.status !== "running") transfers.delete(taskId)
+      },
       async retryTransfer(taskId: string) {
         const task = transfers.get(taskId)
         if (!task) return undefined

@@ -1,0 +1,55 @@
+# Rocker 架构与源码导航
+
+[文档中心](README.md) · [开发规范](../CONTRIBUTING.md) · [问题台账](maintenance/2026-12-22-legacy-audit.md)
+
+范围：v0.8.1 及其维护分支的核心结构。链接指向当前检出的源码，发行版差异以相应标签为准。
+
+## 从一次操作追到主进程
+
+以同一主机打开第二个终端为例。侧栏需要新的会话项，远端需要新的 PTY，但不一定需要第二条 SSH 传输连接。
+
+1. [React 应用](../src/app/App.tsx)与[会话操作](../src/app/sessions/use-session-actions.ts)处理选择和内容切换。右键菜单与快捷键复用[命令注册表](../src/features/commands/command-registry.ts)。
+2. 渲染进程经 [RockerBridge](../electron/ipc/bridge-contract.ts) 调用 [preload](../electron/preload.ts) 暴露的能力。[IPC 注册入口](../electron/ipc/register.ts)分派请求，并把事件送回所属窗口。
+3. [连接管理器](../electron/ssh/connection-manager.ts)判断能否复用连接。[终端管理器](../electron/ssh/terminal-session-manager.ts)管理 PTY，[xterm 工作区](../src/features/terminal/TerminalWorkspace.tsx)负责展示。即使共享连接，两个终端的输入、输出和目录也必须独立。
+4. 正常关闭一个使用方时只释放它自己的[连接租约](../electron/ssh/connection-leases.ts)。最后一个租约释放后才因无人使用而关闭底层连接。关闭窗口、连接故障和应用退出另有清理路径。
+
+## 哪一层负责什么
+
+| 对象 | 代码入口 | 修改时必须验证 |
+| --- | --- | --- |
+| SSH 身份与认证 | [目标解析](../electron/ssh/connection-resolver.ts)、[主机密钥验证](../electron/ssh/host-key-verifier.ts) | 不能只按主机名复用连接；身份变化或未获信任时不得静默放行 |
+| SFTP | [双栏界面](../src/features/sftp/SftpWorkspacePage.tsx)、[任务管理器](../electron/sftp/sftp-manager.ts) | 切页保留目录及活动任务；取消、重试或关闭一项不影响其他传输 |
+| 本地转发 | [转发页面](../src/features/ports/PortsView.tsx)、[监听管理器](../electron/ports/forwarding-manager.ts) | 离开页面不停止监听；区分远端服务拒绝请求、SSH 断开和主动停止 |
+| 窗口与退出 | [窗口管理器](../electron/windows/workspace-window-manager.ts)、[关闭流程](../electron/application/shutdown.ts) | 仅清理所属窗口的资源；切换可见内容不能触发窗口清理 |
+| 冷启动与历史 | [启动快照](../electron/application/startup-workspace.ts)、[历史记录器](../electron/ssh/session-history-recorder.ts) | 历史记录不是活动会话，重启不能按旧记录自动建连 |
+
+## 数据边界
+
+v0.8.2 维护工作树（未发布）：[SFTP 管理器](../electron/sftp/sftp-manager.ts)在同一进程内按主机 ID 和远端目标路径协调上传、移动、改名。同名写入冲突直接报忙，成功、失败和取消都释放占用；不同路径可以并发。移动在执行时（包括重试）和改名共用同一通道内的 `lstat` 与 `rename`，只把 SFTP 的文件不存在状态视为空位，失效符号链接也占用名称。这不是服务器端锁，不覆盖其他进程、不同主机别名或父目录变化。
+
+[上传提交](../electron/sftp/file-commit.ts)修改临时文件权限后重读类型、大小和普通权限位，未生效则不替换原件。取消或清理通道失效时，只在原 SSH 连接上另开限时通道尝试删除本任务创建的 `.part`，不主动重连，不删除目标。未收到重命名回执不代表服务端未执行；先刷新并核实两端内容，再决定是否重试。
+
+v0.8.2 维护工作树（未发布）：SFTP 主进程将任务记录与单次传输的运行资源分开。清理成功就释放控制器、执行 Promise 和该次覆盖授权。成功记录仍在一分钟后过期；失败或取消保留重试所需信息（含路径、目录进度），直到用户点 × 或所属窗口的运行上下文被释放，不写入磁盘。切页不是清除操作。
+
+底栏和任务列表的 × 通过 [SFTP IPC](../electron/ipc/sftp-handlers.ts) 发送任务 ID 和尝试序号；窗口及渲染代次取自调用方。主进程拒绝清除活动任务，等待清理完成后再次核对记录和序号，只移除匹配项，不操作文件。界面等确认后移除该次记录，并忽略尚未返回的列表快照中的旧项。清理异常时保留错误，不把异常当作已清除。
+
+[主进程启动入口](../electron/main.ts)按[用户数据目录](../electron/storage/user-data-directory.ts)装配主机、设置、信任、历史、转发和凭据存储。保存的密码与私钥口令由[凭据保护层](../electron/storage/credentials.ts)管理。主机配置、路径和日志也可能包含敏感信息，不能把整个数据目录用作公开测试夹具。
+
+v0.8.2 维护工作树（未发布）：启动、重试、列表刷新、收藏、复制和 OpenSSH 导入统一经 [toRendererHost](../electron/ipc/bridge-contract.ts) 返回主机资料。关于私钥文件只返回 `hasIdentityFile`，不回传 `identityFile`。显式选择或输入新路径时，编辑器把路径交给主进程，保存后的列表不保留该路径。未换钥时由 [HostStore](../electron/storage/host-store.ts) 在写入时读取当前路径，路径已清除则拒绝过期的保留请求。主机副本不继承私钥。诊断导出不包含私钥字段；用户主动导出的配置模板仍包含路径，不能当作脱敏日志分享。
+
+[JSON 存储](../electron/storage/json-store.ts)的单文件写入保护不等于跨存储事务。v0.8.2 维护工作树的[主机保存或删除](../electron/ipc/hosts-handlers.ts)使用[恢复日志](../electron/storage/host-mutation-journal.ts)。以下行为尚未发布：
+
+1. 在主进程变更队列内检查凭据保护状态、引用、窗口和转发归属。离线建卡不提供凭据时不要求解锁。首次直连在 PTY 建立后才进入保存流程。SSH 目标与凭据在同一队列解析，网络握手、Host Key 提示不占用队列。
+2. 在数据目录 `.host-change/` 暂存受影响的主机、凭据或 Vault、转发文件以及各自 `.bak` 的原始字节。仅保存已有的加密凭据文件，不导出明文密码或私钥。`pending.json` 只包含格式版本、固定文件编号、摘要或原文件不存在标记。快照含主机资料，按敏感数据保护，不上传。
+3. 删除先完成存储写入，再停止发起窗口所属的转发和探测。已有其他窗口持有的活动规则或启动请求时拒绝删除。移除 `pending.json` 表示提交；其后清理临时副本。异常时恢复原文件及 Vault 内存，不能把第二种凭据的清理失败当作成功。
+4. 冷启动在加载各存储前恢复未提交事务，先校验全部快照。校验或恢复失败时阻断后续队列操作；保留整个数据目录和标记，检查磁盘及权限后用同一版本重试。不要手工删除标记或用不识别标记的旧版打开半提交数据。
+
+边界：依赖单实例、单主进程写入。不要在恢复前用外部程序改写这些文件。磁盘恢复不能复活已经停止的监听；若停止流程中途出错，检查规则并手动重启。该机制不保证断电或介质损坏时可恢复，不改变配置导入原有日志、各 JSON 格式或运行会话恢复策略。
+
+## 回归入口
+
+- 选择、切换与关闭：[应用测试](../src/app/App.test.tsx)、[IPC 测试](../electron/ipc/register.test.ts)。
+- 传输与监听：[SFTP 回环](../electron/sftp/sftp-manager.integration.test.ts)、[转发测试](../electron/ports/forwarding-manager.test.ts)。
+- 冷启动与兼容性：[启动集成测试](../electron/application/startup.integration.test.ts)、[历史存储往返](../scripts/verify-storage-compatibility.mjs)。
+- 主机跨存储提交：[中断与损坏恢复测试](../electron/storage/host-mutation-journal.test.ts)、[主进程故障注入](../electron/application/startup.integration.test.ts)。
+- 平台与外部网络：[原生验收清单](releases/v0.8.1-native-acceptance-checklist.md)。浏览器预览不能作为 SSH 或 SFTP 实测证据。

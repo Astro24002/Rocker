@@ -1,0 +1,8 @@
+{
+  "summary": "区分冷启动丢弃的会话、读取受阻和实际连接请求，补充脱敏启动诊断。",
+  "code": ["electron/application/startup-workspace.ts", "electron/ipc/bootstrap-handlers.ts", "electron/main.ts", "electron/ipc/sessions-handlers.ts"],
+  "docs": ["docs/maintenance/2026-12-22-legacy-audit.md"],
+  "tests": ["electron/application/startup.integration.test.ts", "electron/ipc/register.test.ts"],
+  "verification": "Linux 空配置与旧快照场景见维护台账 S01。",
+  "risk": "未复现 Windows 首启历史报告，不视为根因已修复。"
+}

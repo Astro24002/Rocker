@@ -1,0 +1,1 @@
+Read [AGENTS.md](../AGENTS.md) before work. Code, documentation, tests and release records must evolve together in the same change. Follow [the change policy](../docs/maintenance/change-policy.md) and run `npm run verify` before handoff.

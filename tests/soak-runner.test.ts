@@ -13,6 +13,12 @@ it("uses only minutes 5–10 and the final five minutes, never substituting miss
   expect(computeRssMedians(samples.slice(0, 3), 1_800_000)).toEqual({ baseline: 110, final: null })
 })
 
+it("does not let an overrun replace a missing final window or change its median", () => {
+  const overrun = { elapsedMs: 1_800_001, rss: 900 }
+  expect(computeRssMedians([overrun], 1_800_000).final).toBeNull()
+  expect(computeRssMedians([{ elapsedMs: 1_800_000, rss: 125 }, overrun], 1_800_000).final).toBe(125)
+})
+
 describe("terminal soak runner arguments", () => {
   it("defaults to the planned thirty-minute duration", () => {
     expect(parseSoakArgs([])).toEqual({ durationMs: 1_800_000 })
@@ -21,6 +27,12 @@ describe("terminal soak runner arguments", () => {
   it("accepts an explicit duration in either CLI form", () => {
     expect(parseSoakArgs(["--duration-ms=3000"])).toEqual({ durationMs: 3_000 })
     expect(parseSoakArgs(["--duration-ms", "3000"])).toEqual({ durationMs: 3_000 })
+  })
+
+  it("keeps isolated fixture diagnostics separate from release runs", () => {
+    expect(parseSoakArgs(["--isolate-fixture", "--duration-ms=3000"])).toEqual({ durationMs: 3000, isolateFixture: true })
+    expect(() => parseSoakArgs(["--isolate-fixture", "--release-gate"])).toThrow("Unknown soak option")
+    expect(() => parseSoakArgs(["--release-gate", "--isolate-fixture"])).toThrow("Unknown soak option")
   })
 
   it.each([

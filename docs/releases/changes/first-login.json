@@ -1,0 +1,15 @@
+{
+  "summary": "首次直连在认证并打开终端后才保存主机；失败保留历史、不恢复临时会话。手动配置仍可离线保存。",
+  "code": [
+    "electron/ipc/bridge-contract.ts", "electron/ipc/hosts-handlers.ts", "electron/ipc/sessions-handlers.ts",
+    "electron/ssh/connection-contract.ts", "electron/ssh/connection-resolver.ts", "electron/ssh/session-history-recorder.ts",
+    "electron/ssh/terminal-session-manager.ts", "electron/storage/history-store.ts", "electron/storage/types.ts",
+    "src/app/App.tsx", "src/app/bootstrap/use-app-bootstrap.ts", "src/app/bootstrap/use-session-opens.ts",
+    "src/app/bootstrap/workspace-snapshot.ts", "src/app/sessions/use-session-actions.ts", "src/features/history/HistoryView.tsx",
+    "src/features/hosts/HostEditor.tsx", "src/i18n/en.ts", "src/i18n/zh-CN.ts", "scripts/verify-electron-local.mjs"
+  ],
+  "docs": ["docs/product-roadmap.md"],
+  "tests": ["electron/ipc/register.test.ts", "src/app/App.test.tsx", "src/features/history/HistoryView.test.tsx"],
+  "verification": "Linux 本机回环与应用测试见维护台账第 4 节；外部主机未验。",
+  "risk": "手动保存与删除的跨存储部分提交 H01、H02 仍阻断候选。"
+}

@@ -1,0 +1,12 @@
+{
+  "version": "0.8.2-rc.1",
+  "blockers": [
+    "B02: 发布说明核对已通过本机模拟，待确认集成候选包含修复及回归测试",
+    "H01/H02/F02: 尚无集成候选提交的主机恢复与 SFTP 冲突回归证据",
+    "D01/R01: 待复核候选打包链风险和同负载 SSH 长测",
+    "N01: 原生平台和授权外部主机未验收，未授权例外"
+  ],
+  "windows": { "status": "NOT RUN", "evidence": "" },
+  "macos": { "status": "NOT RUN", "evidence": "" },
+  "externalHosts": { "status": "NOT RUN", "evidence": "" }
+}

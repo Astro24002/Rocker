@@ -1,0 +1,16 @@
+{
+  "summary": "H01/H02：主机保存、首次直连落盘与删除失败时恢复原始配置、凭据和相关规则；拒绝跨窗口停止活动规则。",
+  "code": [
+    "electron/main.ts", "electron/ipc/dependencies.ts", "electron/ipc/bootstrap-handlers.ts",
+    "electron/ipc/hosts-handlers.ts", "electron/ipc/sessions-handlers.ts", "electron/ipc/forwarding-handlers.ts",
+    "electron/storage/credentials.ts", "electron/storage/operation-queue.ts", "electron/storage/host-mutation-journal.ts",
+    "electron/ports/forwarding-manager.ts", "electron/ports/port-service.ts"
+  ],
+  "docs": ["docs/architecture.md", "docs/maintenance/2026-12-22-legacy-audit.md", "docs/product-roadmap.md"],
+  "tests": [
+    "electron/application/startup.integration.test.ts", "electron/storage/host-mutation-journal.test.ts",
+    "electron/ipc/register.test.ts", "electron/ports/port-service.test.ts"
+  ],
+  "verification": "两项原始故障在修复前均复现。修复后五文件定向 174 项通过，追加子进程中断用例后全量 1352 通过、独立长测 1 跳过；12 版存储、Linux OpenSSH 与 Electron 回环通过。见维护台账第 7 节。",
+  "risk": "原生平台权限与系统凭据待验；中断恢复前不可降级，已停止的监听不自动重启。"
+}

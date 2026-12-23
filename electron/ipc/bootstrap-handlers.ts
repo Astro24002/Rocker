@@ -2,7 +2,7 @@ import { sameRuntimeOwner, type RuntimeOwner } from "../runtime/owner"
 import type { StorageHealth, StorageKind } from "../storage/storage-result"
 import type { AppSettings, HostProfile, StoredTerminalLayout, StoredWorkspaceSession } from "../storage/types"
 import { RendererReadinessError } from "../windows/workspace-window-manager"
-import { type AppBootstrapSnapshot, type BootstrapResource, type BootstrapHostProfile, type BootstrapResourceName, ipcChannels, type WorkspaceSaveRequest } from "./bridge-contract"
+import { type AppBootstrapSnapshot, type BootstrapResource, type BootstrapHostProfile, type BootstrapResourceName, ipcChannels, toRendererHost, type WorkspaceSaveRequest } from "./bridge-contract"
 import { isValidSessionId } from "./validation"
 import type { IpcDependencies, RegisterRequest } from "./dependencies"
 import { normalizeDimensions, assertCurrentOwner, currentOwnerForWebContents, isRecord, isBoundedString } from "./guards"
@@ -26,6 +26,19 @@ export function registerBootstrapHandlers(dependencies: IpcDependencies, handle:
     const owner = dependencies.windows.currentOwnerForWebContents(event.sender.id) ?? await waitForBootstrapOwner(dependencies, event)
     const snapshot = await loadBootstrapSnapshot(dependencies, owner)
     assertCurrentOwner(dependencies, owner)
+    // An unreadable store is not evidence of an empty installation.
+    dependencies.diagnostics.record({
+      category: "window", action: "bootstrap-ready",
+      details: {
+        webContentsId: event.sender.id,
+        hosts: snapshot.hosts.health.status,
+        workspace: snapshot.workspace.health.status,
+        credentials: snapshot.credentials.health.status,
+        hostKeys: snapshot.hostKeys.health.status,
+        ...(snapshot.hosts.value && { hostCount: snapshot.hosts.value.length }),
+        ...(snapshot.workspace.health.status !== "blocked" && { sessionCount: snapshot.workspace.value?.sessions.length ?? 0 })
+      }
+    })
     return snapshot
   })
   handle(ipcChannels.bootstrapRetry, async (event, value: unknown): Promise<Partial<AppBootstrapSnapshot>> => {
@@ -140,11 +153,11 @@ function loadBootstrapResource(
     case "hosts":
       return loadValueResource<HostProfile[], BootstrapHostProfile[]>(
         "hosts",
-        () => dependencies.hosts.loadWithStatus({ consumeHealth: true }),
-        (profiles) => profiles.map(toBootstrapHostProfile)
+        () => dependencies.mutations.run(() => dependencies.hosts.loadWithStatus({ consumeHealth: true })),
+        (profiles) => profiles.map(toRendererHost)
       )
     case "credentials":
-      return loadHealthResource("credentials", () => dependencies.credentials.health({ consumeHealth: true }))
+      return loadHealthResource("credentials", () => dependencies.mutations.run(() => dependencies.credentials.health({ consumeHealth: true })))
     case "hostKeys":
       return loadHealthResource("hostKeys", () => dependencies.hostKeys.health({ consumeHealth: true }))
   }
@@ -162,11 +175,6 @@ async function loadWorkspaceResource(
   } catch (error) {
     return blockedResource("workspace", error)
   }
-}
-
-function toBootstrapHostProfile(profile: HostProfile): BootstrapHostProfile {
-  const { identityFile: _identityFile, ...safeProfile } = profile
-  return { ...safeProfile, hasIdentityFile: Boolean(profile.identityFile) }
 }
 
 async function loadHealthResource(
