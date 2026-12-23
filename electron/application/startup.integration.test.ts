@@ -26,7 +26,11 @@ const native = vi.hoisted(() => ({
   },
   dialog: { showMessageBox: vi.fn(), showSaveDialog: vi.fn(), showErrorBox: vi.fn() },
   BrowserWindow: vi.fn(),
-  safeStorage: { isEncryptionAvailable: vi.fn(() => false) },
+  safeStorage: {
+    isEncryptionAvailable: vi.fn(() => false),
+    encryptString: (value: string) => Buffer.from(value),
+    decryptString: (value: Buffer) => value.toString()
+  },
   ipcMain: { handle: vi.fn(), on: vi.fn() },
   powerMonitor: { on: vi.fn() },
   screen: { on: vi.fn() },
@@ -41,6 +45,7 @@ let userData: string
 beforeEach(async () => {
   vi.resetModules()
   vi.clearAllMocks()
+  native.safeStorage.isEncryptionAvailable.mockReturnValue(false)
   native.BrowserWindow.mockReset()
   directory = await mkdtemp(join(tmpdir(), "rocker-startup-main-"))
   userData = join(directory, "Rocker")
@@ -96,7 +101,156 @@ async function quitMain(): Promise<void> {
   await vi.waitFor(() => expect(native.app.quit).toHaveBeenCalledOnce())
 }
 
+describe("host writes across stores", () => {
+  const profile: HostProfile = { id: 'host-a', name: 'A', host: '127.0.0.1', port: 22, username: 'test', authMethod: 'password', favorite: false, notes: '' }
+  async function start() {
+    vi.stubGlobal('__dirname', directory)
+    const window = createWindowHarness()
+    native.BrowserWindow.mockImplementation(function () { return window })
+    await import('../main')
+    await vi.waitFor(() => expect(window.loadFile).toHaveBeenCalledOnce())
+    return (name: string, ...args: unknown[]) => native.ipcMain.handle.mock.calls.find(([channel]) => channel === name)![1]({ sender: window.webContents }, ...args)
+  }
+
+  it('keeps offline saves available, but rejects new and edited profiles when credential protection is unavailable', async () => {
+    const invoke = await start()
+    try {
+      const credentials = { password: 'fixture' }
+      await expect(invoke(ipcChannels.hostsSave, { profile, credentials })).rejects.toThrow()
+      expect(await createHostStore(userData).list()).toEqual([])
+      await invoke(ipcChannels.hostsSave, { profile })
+      await expect(invoke(ipcChannels.hostsSave, { profile: { ...profile, port: 2222 }, credentials })).rejects.toThrow()
+      expect(await createHostStore(userData).list()).toMatchObject([{ port: 22 }])
+    } finally { await quitMain() }
+  })
+
+  it('rolls back a rejected first-login save and closes only that PTY', async () => {
+    native.safeStorage.isEncryptionAvailable.mockReturnValue(true)
+    const fixture = await createSshTestServer()
+    const { HostStore } = await import('../storage/host-store')
+    const { JsonCredentialValueStore } = await import('../storage/credential-store')
+    const invoke = await start()
+    const hostId = '11111111-1111-4111-8111-111111111111'
+    const login = { profile: { ...profile, id: hostId, port: fixture.port, username: TEST_USERNAME }, credentials: { password: TEST_PASSWORD } }
+    try {
+      vi.spyOn(HostStore.prototype, 'save').mockRejectedValueOnce(new Error('host write failed'))
+      await expect(invoke(ipcChannels.sessionOpen, {
+        sessionId: '22222222-2222-4222-8222-222222222222', hostId, cols: 80, rows: 24, firstLogin: login
+      })).rejects.toThrow('host write failed')
+      await vi.waitFor(() => expect(fixture.resourceSnapshot().shells).toBe(0))
+      expect(await createHostStore(userData).list()).toEqual([])
+      expect(await new JsonCredentialValueStore(join(userData, 'credentials.json')).entries()).toEqual({})
+    } finally {
+      try { await quitMain() } finally { await fixture.close() }
+    }
+  }, 10000)
+
+  it('rolls back an unlocked Vault in memory and on disk and refuses deletion while locked', async () => {
+    const { HostStore } = await import('../storage/host-store')
+    const { CredentialVault } = await import('../storage/credentials')
+    const get = vi.spyOn(CredentialVault.prototype, 'prepareHostChange')
+    const invoke = await start()
+    try {
+      await invoke(ipcChannels.credentialVaultEnable, 'fixture-vault')
+      await invoke(ipcChannels.hostsSave, { profile, credentials: { password: 'before' } })
+      const vault = get.mock.instances[0]
+      if (!(vault instanceof CredentialVault)) throw new Error('Missing active credential vault')
+      const save = HostStore.prototype.save
+      vi.spyOn(HostStore.prototype, 'save').mockImplementationOnce(async function (this: InstanceType<typeof HostStore>, value) {
+        await save.call(this, value)
+        throw new Error('after host write')
+      })
+      const failed = invoke(ipcChannels.hostsSave, { profile: { ...profile, port: 2222 }, credentials: { password: 'after' } })
+      const concurrent = invoke(ipcChannels.hostsList)
+      await expect(failed).rejects.toThrow('after host write')
+      await expect(concurrent).resolves.toMatchObject([{ port: 22 }])
+      expect(await vault.get(profile.id, 'password')).toBe('before')
+      await invoke(ipcChannels.credentialVaultLock)
+      await expect(invoke(ipcChannels.hostsRemove, profile.id)).rejects.toThrow('locked')
+      expect(await createHostStore(userData).list()).toMatchObject([{ port: 22 }])
+      await invoke(ipcChannels.credentialVaultUnlock, 'fixture-vault')
+      expect(await vault.get(profile.id, 'password')).toBe('before')
+    } finally { await quitMain() }
+  })
+
+  it('restores the original host, both credentials and forwarding profiles after partial writes', async () => {
+    native.safeStorage.isEncryptionAvailable.mockReturnValue(true)
+    const { CredentialVault } = await import('../storage/credentials')
+    const { JsonCredentialValueStore } = await import('../storage/credential-store')
+    const { ForwardingProfileStore } = await import('../storage/forwarding-profile-store')
+    const invoke = await start()
+    const rules = () => new ForwardingProfileStore(join(userData, 'forwarding.json'))
+    const secrets = () => new JsonCredentialValueStore(join(userData, 'credentials.json')).entries()
+    try {
+      await invoke(ipcChannels.hostsSave, { profile, credentials: { password: 'one', passphrase: 'two' } })
+      const now = new Date().toISOString()
+      await rules().save({ id: 'p', hostId: profile.id, name: 'Fixture', description: '', localAddress: '127.0.0.1', localPort: 19001, remoteAddress: '127.0.0.1', remotePort: 9001, autoStart: false, createdAt: now, updatedAt: now })
+      const previous = await secrets()
+      const original = CredentialVault.prototype.clear
+      vi.spyOn(CredentialVault.prototype, 'clear').mockImplementationOnce(original).mockRejectedValueOnce(new Error('second clear failed'))
+      await expect(invoke(ipcChannels.hostsRemove, profile.id)).rejects.toThrow('second clear failed')
+      expect(await createHostStore(userData).list()).toMatchObject([{ id: profile.id }])
+      expect(await rules().list()).toMatchObject([{ id: 'p' }])
+      expect(await secrets()).toEqual(previous)
+      const { HostStore } = await import('../storage/host-store')
+      vi.spyOn(HostStore.prototype, 'remove').mockRejectedValueOnce(new Error('host remove failed'))
+      await expect(invoke(ipcChannels.hostsRemove, profile.id)).rejects.toThrow('host remove failed')
+      expect(await rules().list()).toMatchObject([{ id: 'p' }])
+      expect(await secrets()).toEqual(previous)
+      await invoke(ipcChannels.hostsRemove, profile.id)
+      expect(await createHostStore(userData).list()).toEqual([])
+      expect(await rules().list()).toEqual([])
+      expect(await secrets()).toEqual({})
+    } finally { await quitMain() }
+  })
+})
+
 describe("main startup failure", () => {
+  it("persists a direct login only after a real PTY opens, and keeps unsuccessful attempts in history only", async () => {
+    native.safeStorage.isEncryptionAvailable.mockReturnValue(true)
+    vi.stubGlobal("__dirname", directory)
+    const fixture = await createSshTestServer()
+    const { CredentialVault } = await import("../storage/credentials")
+    const saved = vi.spyOn(CredentialVault.prototype, "set").mockResolvedValue(undefined)
+    const window = createWindowHarness()
+    native.BrowserWindow.mockImplementation(function () { return window })
+    await import("../main")
+    await vi.waitFor(() => expect(window.loadFile).toHaveBeenCalledOnce())
+    const invoke = (name: string, ...args: unknown[]) => native.ipcMain.handle.mock.calls.find(([channel]) => channel === name)?.[1]({ sender: window.webContents }, ...args)
+    const hostId = "11111111-1111-4111-8111-111111111111"
+    const sessionId = "22222222-2222-4222-8222-222222222222"
+    const profile = { id: hostId, name: "Direct", host: "127.0.0.1", port: fixture.port, username: TEST_USERNAME, authMethod: "password", favorite: false, notes: "private notes" }
+    const open = (password: string) => invoke(ipcChannels.sessionOpen, { sessionId, hostId, cols: 80, rows: 24, firstLogin: { profile, credentials: { password } } })
+    try {
+      await expect(open("wrong-password")).rejects.toThrow()
+      expect(await invoke(ipcChannels.hostsList)).toEqual([])
+      expect(saved).not.toHaveBeenCalled()
+      const history = await invoke(ipcChannels.historyList)
+      expect(history).toEqual([expect.objectContaining({ hostId, attemptName: "Direct", outcome: "failed", kind: "ssh" })])
+      expect(JSON.stringify(history)).not.toMatch(/wrong-password|private notes/)
+      fixture.holdNextShell()
+      const cancelled = open(TEST_PASSWORD).catch(() => "cancelled")
+      await vi.waitFor(() => expect(fixture.pendingShellCount).toBe(1), { timeout: 4000 })
+      await invoke(ipcChannels.sessionClose, sessionId)
+      fixture.releaseNextShell()
+      expect(await cancelled).toBe("cancelled")
+      expect(saved).not.toHaveBeenCalled()
+      expect(await invoke(ipcChannels.hostsList)).toEqual([])
+      fixture.holdNextShell()
+      const login = open(TEST_PASSWORD)
+      await vi.waitFor(() => expect(fixture.pendingShellCount).toBe(1), { timeout: 4000 })
+      expect(saved).not.toHaveBeenCalled()
+      expect(await invoke(ipcChannels.hostsList)).toEqual([])
+      fixture.releaseNextShell()
+      expect(await login).toMatchObject({ state: "connected" })
+      expect(saved).toHaveBeenCalledExactlyOnceWith(hostId, "password", TEST_PASSWORD)
+      expect(await invoke(ipcChannels.hostsList)).toMatchObject([{ id: hostId, name: "Direct" }])
+      expect(fixture.connectionCount).toBe(3)
+      expect(fixture.resourceSnapshot().shells).toBe(1)
+    } finally {
+      try { await quitMain() } finally { await fixture.close() }
+    }
+  }, 15000)
   it("waits for a reloaded renderer's own generation before retrying bootstrap", async () => {
     vi.stubGlobal("__dirname", directory)
     const window = createWindowHarness()
@@ -326,6 +480,10 @@ describe("main startup failure", () => {
     await vi.waitFor(() => expect(native.app.quit).toHaveBeenCalledOnce())
     const log = await readFile(join(userData, "diagnostics.jsonl"), "utf8")
     expect(log).not.toContain('"action":"startup-failed"')
+    expect(log).toContain('"action":"bootstrap-ready"')
+    expect(log).toContain('"hostCount":0')
+    expect(log).toContain('"sessionCount":0')
+    expect(log).not.toContain('"action":"open-requested"')
     expect(log).not.toContain('"category":"connection"')
   })
 

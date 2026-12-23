@@ -31,7 +31,7 @@ function groupHistory(items: ConnectionHistoryItem[]) {
       siblings.push(record)
       return false
     })
-    return { hostId, roots, children }
+    return { hostId, roots, children, attemptName: records.find(record => record.attemptName)?.attemptName }
   })
 }
 
@@ -77,8 +77,8 @@ export function HistoryView({ items, hosts, disabled = false, reconnectDisabled 
   const filters = detail && selected ? selected.filters : overview
   const labels = { ssh: "SSH", sftp: "SFTP", pf: t("nav.portForwarding") }
   const search = query.trim().toLowerCase()
-  const scoped = detail ? [detail] : groups.filter(({ host }) =>
-    `${host?.name ?? t("history.removedHost")} ${host?.host ?? ""}`.toLowerCase().includes(search))
+  const scoped = detail ? [detail] : groups.filter(({ host, attemptName }) =>
+    `${host?.name ?? attemptName ?? t("history.removedHost")} ${host?.host ?? ""}`.toLowerCase().includes(search))
   const { visible, counts } = filterHistory(scoped, filters)
 
   function update(next: Filters) {
@@ -111,7 +111,7 @@ export function HistoryView({ items, hosts, disabled = false, reconnectDisabled 
   return (
     <section className="history-view">
       <header className="feature-heading history-heading-bar">
-        <h1>{t("history.title")}{detail && ` / ${detail.host?.name ?? t("history.removedHost")}`}</h1>
+        <h1>{t("history.title")}{detail && ` / ${detail.host?.name ?? detail.attemptName ?? t("history.removedHost")}`}</h1>
         {detail?.host && <small>{detail.host.host}</small>}
         {!detail && <label className="search-field"><Search size={15} /><input aria-label={t("history.host")} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("common.search")} /></label>}
         {detail ? <IconButton label={t("history.title")} onClick={() => setSelected(undefined)}><ArrowLeft size={16} /></IconButton>
@@ -138,9 +138,9 @@ export function HistoryView({ items, hosts, disabled = false, reconnectDisabled 
       </div>
       <div className={detail ? "history-content" : "history-content host-overview"} data-cards={!detail}>
         {!visible.length && <p className="history-none">{t("history.empty")}</p>}
-        {visible.map(({ hostId, host, roots, children }) => <section className="history-table" key={hostId}>
+        {visible.map(({ hostId, host, roots, children, attemptName }) => <section className="history-table" key={hostId}>
           {!detail && <button className="history-host" type="button" onClick={() => setSelected({ hostId, filters })}>
-            <HostIcon host={host} /><strong title={host?.name}>{host?.name ?? t("history.removedHost")}</strong><small title={host?.host}>{host?.host}</small>
+            <HostIcon host={host} /><strong title={host?.name ?? attemptName}>{host?.name ?? attemptName ?? t("history.removedHost")}</strong><small title={host?.host}>{host?.host}</small>
             <span>{t("history.viewAll")}<ChevronRight size={15} /></span>
           </button>}
           <div className="history-heading"><span>{t("history.type")}</span><span>{t("history.start")}</span><span>{t("history.end")}</span><span>{t("history.duration")}</span><span>{t("history.outcome")}</span></div>

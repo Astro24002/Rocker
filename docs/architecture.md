@@ -27,9 +27,21 @@
 
 [主进程启动入口](../electron/main.ts)按[用户数据目录](../electron/storage/user-data-directory.ts)装配主机、设置、信任、历史、转发和凭据存储。保存的密码与私钥口令由[凭据保护层](../electron/storage/credentials.ts)管理。主机配置、路径和日志也可能包含敏感信息，不能把整个数据目录用作公开测试夹具。
 
+v0.8.2 维护工作树（未发布）：启动、重试、列表刷新、收藏、复制和 OpenSSH 导入统一经 [toRendererHost](../electron/ipc/bridge-contract.ts) 返回主机资料。关于私钥文件只返回 `hasIdentityFile`，不回传 `identityFile`。显式选择或输入新路径时，编辑器把路径交给主进程，保存后的列表不保留该路径。未换钥时由 [HostStore](../electron/storage/host-store.ts) 在写入时读取当前路径，路径已清除则拒绝过期的保留请求。主机副本不继承私钥。诊断导出不包含私钥字段；用户主动导出的配置模板仍包含路径，不能当作脱敏日志分享。
+
+[JSON 存储](../electron/storage/json-store.ts)的单文件写入保护不等于跨存储事务。v0.8.2 维护工作树的[主机保存或删除](../electron/ipc/hosts-handlers.ts)使用[恢复日志](../electron/storage/host-mutation-journal.ts)。以下行为尚未发布：
+
+1. 在主进程变更队列内检查凭据保护状态、引用、窗口和转发归属。离线建卡不提供凭据时不要求解锁。首次直连在 PTY 建立后才进入保存流程。SSH 目标与凭据在同一队列解析，网络握手、Host Key 提示不占用队列。
+2. 在数据目录 `.host-change/` 暂存受影响的主机、凭据或 Vault、转发文件以及各自 `.bak` 的原始字节。仅保存已有的加密凭据文件，不导出明文密码或私钥。`pending.json` 只包含格式版本、固定文件编号、摘要或原文件不存在标记。快照含主机资料，按敏感数据保护，不上传。
+3. 删除先完成存储写入，再停止发起窗口所属的转发和探测。已有其他窗口持有的活动规则或启动请求时拒绝删除。移除 `pending.json` 表示提交；其后清理临时副本。异常时恢复原文件及 Vault 内存，不能把第二种凭据的清理失败当作成功。
+4. 冷启动在加载各存储前恢复未提交事务，先校验全部快照。校验或恢复失败时阻断后续队列操作；保留整个数据目录和标记，检查磁盘及权限后用同一版本重试。不要手工删除标记或用不识别标记的旧版打开半提交数据。
+
+边界：依赖单实例、单主进程写入。不要在恢复前用外部程序改写这些文件。磁盘恢复不能复活已经停止的监听；若停止流程中途出错，检查规则并手动重启。该机制不保证断电或介质损坏时可恢复，不改变配置导入原有日志、各 JSON 格式或运行会话恢复策略。
+
 ## 回归入口
 
 - 选择、切换与关闭：[应用测试](../src/app/App.test.tsx)、[IPC 测试](../electron/ipc/register.test.ts)。
 - 传输与监听：[SFTP 回环](../electron/sftp/sftp-manager.integration.test.ts)、[转发测试](../electron/ports/forwarding-manager.test.ts)。
 - 冷启动与兼容性：[启动集成测试](../electron/application/startup.integration.test.ts)、[历史存储往返](../scripts/verify-storage-compatibility.mjs)。
+- 主机跨存储提交：[中断与损坏恢复测试](../electron/storage/host-mutation-journal.test.ts)、[主进程故障注入](../electron/application/startup.integration.test.ts)。
 - 平台与外部网络：[原生验收清单](releases/v0.8.1-native-acceptance-checklist.md)。浏览器预览不能作为 SSH 或 SFTP 实测证据。

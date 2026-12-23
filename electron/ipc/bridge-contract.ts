@@ -65,6 +65,12 @@ export type BootstrapHostProfile = Omit<HostProfile, "identityFile"> & {
 
 export type HostSaveProfile = HostProfile | BootstrapHostProfile
 
+// Only explicit key selection needs a path in the renderer. Preserve the flag on edits.
+export function toRendererHost(profile: HostSaveProfile): BootstrapHostProfile {
+  const { identityFile, ...visible }: HostProfile = profile
+  return { ...visible, hasIdentityFile: Boolean(identityFile) || ("hasIdentityFile" in profile && profile.hasIdentityFile === true) }
+}
+
 export interface HostSaveRequest {
   profile: HostSaveProfile
   credentials?: {
@@ -74,6 +80,7 @@ export interface HostSaveRequest {
 }
 
 export interface SessionOpenRequest {
+  firstLogin?: HostSaveRequest
   sessionId: string
   hostId: string
   cols: number
@@ -148,13 +155,13 @@ export interface RockerBridge {
     close(): Promise<void>
   }
   hosts: {
-    list(): Promise<HostProfile[]>
+    list(): Promise<BootstrapHostProfile[]>
     chooseIdentityFile(): Promise<string | undefined>
     save(request: HostSaveRequest): Promise<void>
-    duplicate(id: string): Promise<HostProfile>
-    setFavorite(id: string, favorite: boolean): Promise<HostProfile>
+    duplicate(id: string): Promise<BootstrapHostProfile>
+    setFavorite(id: string, favorite: boolean): Promise<BootstrapHostProfile>
     remove(id: string): Promise<void>
-    importSshConfig(): Promise<HostProfile[]>
+    importSshConfig(): Promise<BootstrapHostProfile[]>
     testConnection(id: string): Promise<ConnectionTestResult>
   }
   sessions: {

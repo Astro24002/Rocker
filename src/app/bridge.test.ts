@@ -91,8 +91,10 @@ describe("browser preview bridge", () => {
 
       expect(roundTripped).toMatchObject({ id: profile.id, favorite: true, hasIdentityFile: true })
       expect(roundTripped).not.toHaveProperty("identityFile")
-      expect(stored).toMatchObject({ id: profile.id, favorite: true, identityFile: profile.identityFile })
-      expect(stored).not.toHaveProperty("hasIdentityFile")
+      expect(stored).toEqual(roundTripped)
+      const updated = await bridge.hosts.setFavorite(profile.id, false)
+      expect(updated).toMatchObject({ hasIdentityFile: true, favorite: false })
+      expect(updated).not.toHaveProperty("identityFile")
     } finally {
       await bridge.hosts.remove(profile.id)
     }
@@ -122,6 +124,7 @@ describe("browser preview bridge", () => {
 
       expect(duplicate).toMatchObject({
         name: "Preview duplicate copy",
+        hasIdentityFile: false,
         authMethod: "password",
         favorite: false,
         environment: "production",

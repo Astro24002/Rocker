@@ -1,5 +1,5 @@
 import { useCallback, useRef } from "react"
-import type { RockerBridge } from "../../../electron/ipc/bridge-contract"
+import type { HostSaveRequest, RockerBridge } from "../../../electron/ipc/bridge-contract"
 import { applyTerminalState, attachChannel, isSshSession, type TerminalWorkspaceState } from "../../features/terminal/session-state"
 import type { HostProfile, StoredWorkspaceWindow, TerminalDimensions, TerminalFailureReason, TerminalStateEvent } from "../types"
 import type { WorkspaceNavigation } from "../navigation/workspace-navigation"
@@ -7,6 +7,7 @@ import { failureReasonFor } from "../failure-reason"
 import { restoreWorkspace } from "./workspace-snapshot"
 
 interface PendingTerminalOpen {
+  firstLogin?: { request: HostSaveRequest; resolve(): void; reject(reason: unknown): void }
   hostId: string
   forceNewConnection?: boolean
   restorePriority?: "active" | "background"
@@ -29,9 +30,11 @@ export function useSessionOpens(bridge: RockerBridge, navigation: WorkspaceNavig
   const initialWorkspace = useRef(workspaceRef.current)
   const pendingOpens = useRef(new Map<string, PendingTerminalOpen>())
   const openingSessionIds = useRef(new Set<string>())
+  const unsavedSessions = useRef(new Set<string>())
   const restoreAdmission = useRef<RestoreAdmission | undefined>(undefined)
 
   const enqueue = useCallback((sessionId: string, pending: PendingTerminalOpen) => {
+    if (pending.firstLogin) unsavedSessions.current.add(sessionId)
     pendingOpens.current.set(sessionId, pending)
   }, [])
 
@@ -67,6 +70,7 @@ export function useSessionOpens(bridge: RockerBridge, navigation: WorkspaceNavig
 
     try {
       const request = bridge.sessions.open({
+        ...(pending.firstLogin ? { firstLogin: pending.firstLogin.request } : {}),
         sessionId,
         hostId: pending.hostId,
         cols: dimensions.cols,
@@ -76,11 +80,14 @@ export function useSessionOpens(bridge: RockerBridge, navigation: WorkspaceNavig
       })
       releaseRestoreAdmission(sessionId)
       const info = await request
+      unsavedSessions.current.delete(sessionId)
+      pending.firstLogin?.resolve()
       setWorkspace((current) => attachChannel(current, info))
       onConnected()
     } catch (error) {
       releaseRestoreAdmission(sessionId)
-      markSessionState(sessionId, "error", failureReasonFor(error))
+      if (pending.firstLogin) pending.firstLogin.reject(error)
+      else markSessionState(sessionId, "error", failureReasonFor(error))
     } finally {
       openingSessionIds.current.delete(sessionId)
     }
@@ -106,6 +113,8 @@ export function useSessionOpens(bridge: RockerBridge, navigation: WorkspaceNavig
   }, [bridge, openPendingSession, setWorkspace])
 
   const discard = useCallback((sessionId: string) => {
+    unsavedSessions.current.delete(sessionId)
+    pendingOpens.current.get(sessionId)?.firstLogin?.reject(new Error("Cancelled"))
     pendingOpens.current.delete(sessionId)
     releaseRestoreAdmission(sessionId)
   }, [releaseRestoreAdmission])
@@ -164,7 +173,7 @@ export function useSessionOpens(bridge: RockerBridge, navigation: WorkspaceNavig
     }
   }, [beginAdmission, bridge, discard, markSessionState, navigate, openPendingSession, workspaceRef])
 
-  return { enqueue, discard, hydrate, resume, handleTerminalResize }
+  return { enqueue, discard, hydrate, resume, handleTerminalResize, unsavedSessions }
 }
 
 function sameDimensions(left: TerminalDimensions | undefined, right: TerminalDimensions): boolean {

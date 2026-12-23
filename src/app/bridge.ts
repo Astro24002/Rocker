@@ -1,4 +1,4 @@
-import type { RockerBridge } from "../../electron/ipc/bridge-contract"
+import { toRendererHost, type RockerBridge } from "../../electron/ipc/bridge-contract"
 import type {
   AppBootstrapSnapshot,
   BootstrapHostProfile,
@@ -109,7 +109,7 @@ function createBrowserPreviewBridge(): RockerBridge {
       close: async () => undefined
     },
     hosts: {
-      list: async () => mockHosts,
+      list: async () => mockHosts.map(toRendererHost),
       chooseIdentityFile: async () => undefined,
       save: async ({ profile }) => {
         const existing = mockHosts.find((host) => host.id === profile.id)
@@ -139,14 +139,14 @@ function createBrowserPreviewBridge(): RockerBridge {
           notes: source.notes
         }
         mockHosts = [...mockHosts, duplicate]
-        return duplicate
+        return toRendererHost(duplicate)
       },
       setFavorite: async (id, favorite) => {
         const source = mockHosts.find((host) => host.id === id)
         if (!source) throw new Error("Host profile was not found")
         const updated = { ...source, favorite }
         mockHosts = mockHosts.map((host) => host.id === id ? updated : host)
-        return updated
+        return toRendererHost(updated)
       },
       remove: async (id) => { mockHosts = mockHosts.filter((host) => host.id !== id) },
       importSshConfig: async () => [],
@@ -401,15 +401,10 @@ async function createPreviewBootstrapSnapshot(): Promise<AppBootstrapSnapshot> {
       ]
     },
     workspace: { health: previewHealth("workspace"), value: mockWorkspace },
-    hosts: { health: previewHealth("hosts"), value: mockHosts.map(toPreviewBootstrapHostProfile) },
+    hosts: { health: previewHealth("hosts"), value: mockHosts.map(toRendererHost) },
     credentials: { health: previewHealth("credentials") },
     hostKeys: { health: previewHealth("hostKeys") }
   }
-}
-
-function toPreviewBootstrapHostProfile(profile: HostProfile): BootstrapHostProfile {
-  const { identityFile: _identityFile, ...safeProfile } = profile
-  return { ...safeProfile, hasIdentityFile: Boolean(profile.identityFile) }
 }
 
 function normalizePreviewHostProfile(profile: HostSaveProfile, existing: HostProfile | undefined): HostProfile {

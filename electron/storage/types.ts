@@ -46,6 +46,7 @@ export interface StoredHostDocument {
 }
 
 export interface ConnectionHistoryItem {
+  attemptName?: string
   id: string
   hostId: string
   kind?: "connection" | "ssh" | "sftp" | "pf"

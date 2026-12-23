@@ -41,6 +41,8 @@ macOS 包未使用 Developer ID 签名。该版本的双平台实机安装、升
 - Windows：`%APPDATA%\Rocker`
 - macOS：`~/Library/Application Support/Rocker`
 
+导出的配置模板是明文文件，可能包含主机地址、用户名、备注和本地私钥路径，不包含私钥文件本身。分享模板前请检查这些字段。
+
 升级前先退出应用并备份数据目录，妥善保管备份。旧版本可能丢弃新字段，回退时请使用升级前的备份。报告问题前可查阅[已知问题](docs/maintenance/2026-12-22-legacy-audit.md)，按[缺陷模板](.github/ISSUE_TEMPLATE/bug.md)提供脱敏信息。
 
 ## 参与开发

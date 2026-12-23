@@ -36,6 +36,8 @@ Rocker starts in English. Select Simplified Chinese in **Settings**. Quitting en
 
 Rocker stores profiles, settings, trust records and history in `%APPDATA%\Rocker` on Windows or `~/Library/Application Support/Rocker` on macOS. Saved credentials use the configured protection mode. Rocker references private key files by path; keep the original files secure.
 
+Exported configuration templates are plain text. They can include host addresses, usernames, notes and local private key paths, but not the key files themselves. Review these fields before sharing a template.
+
 Before upgrading, quit Rocker and back up the data directory. Keep the backup private. Older versions may discard newer fields, so use the pre-upgrade backup for a rollback. See [known issues](docs/maintenance/2026-12-22-legacy-audit.md) and the [bug report template](.github/ISSUE_TEMPLATE/bug.md) before sharing diagnostics.
 
 ## Develop

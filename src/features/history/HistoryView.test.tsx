@@ -15,6 +15,15 @@ const item = {
 describe("HistoryView", () => {
   afterEach(() => localStorage.clear())
 
+  it("can find an unsuccessful direct login without a saved host or reconnect action", () => {
+    const failed = { ...item, attemptName: "deploy@new.example", kind: "ssh" as const, outcome: "failed" as const }
+    render(<I18nProvider><HistoryView items={[failed]} hosts={[]} onReconnect={vi.fn()} onClear={vi.fn()} /></I18nProvider>)
+    fireEvent.change(screen.getByLabelText("Host"), { target: { value: "new.example" } })
+    fireEvent.click(screen.getByRole("button", { name: /deploy@new.example/ }))
+    expect(screen.getByRole("heading", { name: "History / deploy@new.example" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Reconnect" })).toBeDisabled()
+  })
+
   it("keeps history navigable but blocks clear and reconnect commands independently", () => {
     const onReconnect = vi.fn()
     const onClear = vi.fn()

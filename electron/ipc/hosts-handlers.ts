@@ -5,25 +5,19 @@ import { join } from "node:path"
 import { app, BrowserWindow, dialog } from "electron"
 import type { OpenDialogOptions } from "electron"
 import type { HostProfile } from "../storage/types"
-import { type BootstrapHostProfile, ipcChannels, type HostSaveProfile, type HostKeyInventorySnapshot, type HostKeyRemovalRequest, type HostSaveRequest } from "./bridge-contract"
+import { sameRuntimeOwner } from "../runtime/owner"
+import { type BootstrapHostProfile, ipcChannels, toRendererHost, type HostSaveProfile, type HostKeyInventorySnapshot, type HostKeyRemovalRequest, type HostSaveRequest } from "./bridge-contract"
 import type { IpcDependencies, RegisterRequest } from "./dependencies"
 import { assertCurrentOwner, currentOwnerForWebContents, isNonBlankBoundedString, assertId, isValidRemotePort, isRecord, isPlainRecord, isBoundedString } from "./guards"
 
 export function registerHostsHandlers(dependencies: IpcDependencies, handle: RegisterRequest): void {
-  let hostSaveQueue = Promise.resolve()
   handle(ipcChannels.authAnswer, (event, id: unknown, answers: unknown) =>
     dependencies.authPrompts?.answer(currentOwnerForWebContents(dependencies, event.sender.id), id, answers) ?? false)
-  handle(ipcChannels.hostsList, () => dependencies.hosts.list())
-  handle(ipcChannels.hostsSave, async (_event, request: HostSaveRequest) => {
+  handle(ipcChannels.hostsList, () => dependencies.mutations.run(async () => (await dependencies.hosts.list()).map(toRendererHost)))
+  handle(ipcChannels.hostsSave, async (event, request: HostSaveRequest) => {
     assertHostProfile(request?.profile)
-    const save = hostSaveQueue.then(() => dependencies.mutations.run(async () => {
-      if (isRedactedHostProfile(request.profile)) await dependencies.hosts.saveRedacted(request.profile)
-      else await dependencies.hosts.save(request.profile)
-      if (request.credentials?.password) await dependencies.credentials.set(request.profile.id, "password", request.credentials.password)
-      if (request.credentials?.passphrase) await dependencies.credentials.set(request.profile.id, "passphrase", request.credentials.passphrase)
-    }))
-    hostSaveQueue = save.then(() => undefined, () => undefined)
-    await save
+    const owner = currentOwnerForWebContents(dependencies, event.sender.id)
+    await dependencies.mutations.run(() => saveHost(dependencies, request, () => assertCurrentOwner(dependencies, owner)))
   })
   handle(ipcChannels.hostsChooseIdentityFile, async (event): Promise<string | undefined> => {
     const home = app.getPath("home")
@@ -43,31 +37,47 @@ export function registerHostsHandlers(dependencies: IpcDependencies, handle: Reg
   })
   handle(ipcChannels.hostsDuplicate, async (_event, id: unknown) => {
     assertId(id, "host")
-    return dependencies.mutations.run(() => dependencies.hosts.duplicate(id))
+    return dependencies.mutations.run(async () => toRendererHost(await dependencies.hosts.duplicate(id)))
   })
   handle(ipcChannels.hostsSetFavorite, async (_event, id: unknown, favorite: unknown) => {
     assertId(id, "host")
     if (typeof favorite !== "boolean") throw new Error("Invalid favorite setting")
-    return dependencies.mutations.run(() => dependencies.hosts.setFavorite(id, favorite))
+    return dependencies.mutations.run(async () => toRendererHost(await dependencies.hosts.setFavorite(id, favorite)))
   })
-  handle(ipcChannels.hostsRemove, async (_event, id: unknown) => {
+  handle(ipcChannels.hostsRemove, async (event, id: unknown) => {
     assertId(id, "host")
+    const owner = currentOwnerForWebContents(dependencies, event.sender.id)
     await dependencies.mutations.run(async () => {
-      assertNotReferenced(await dependencies.hosts.list(), id)
-      await dependencies.ports.releaseHost(id)
-      const profiles = dependencies.forwardingProfiles ? await dependencies.forwardingProfiles.list(id) : []
-      await Promise.all(profiles.map((profile) => dependencies.forwarding.stopProfile(profile.id)))
-      const runtimes = dependencies.forwarding.list().filter((runtime) => runtime.hostId === id || profiles.some((profile) => profile.id === runtime.profileId))
-      await Promise.all(runtimes.map((runtime) => dependencies.forwarding.stop(runtime.id)))
-      if (dependencies.forwardingProfiles) {
-        await Promise.all(profiles.map((profile) => dependencies.forwardingProfiles!.remove(profile.id)))
+      const hosts = await dependencies.hosts.list()
+      if (!hosts.some(host => host.id === id)) return
+      assertNotReferenced(hosts, id)
+      const store = dependencies.forwardingProfiles
+      const profiles = await store?.list(id) ?? []
+      for (const profile of profiles) dependencies.forwarding.assertProfileOwner(profile.id, owner)
+      const direct = dependencies.forwarding.list().filter(runtime => runtime.hostId === id && !runtime.profileId)
+      for (const runtime of direct) {
+        const actual = dependencies.forwarding.ownerForForwarding(runtime.id)
+        if (!actual || !sameRuntimeOwner(actual, owner)) throw new Error("Port forwarding is owned by another window")
+      }
+      const credentials = await dependencies.credentials.prepareHostChange(id, false)
+      try {
+        await dependencies.hostChanges.run([credentials.file, ...(profiles.length ? ["forwarding.json" as const] : [])], async () => {
+          assertCurrentOwner(dependencies, owner)
+          await dependencies.credentials.clear(id, "password")
+          await dependencies.credentials.clear(id, "passphrase")
+          for (const profile of profiles) await store?.remove(profile.id)
+          await dependencies.hosts.remove(id)
+          // Do not interrupt live listeners on any storage failure. Stop only this renderer's resources.
+          assertCurrentOwner(dependencies, owner)
+          for (const profile of profiles) await dependencies.forwarding.stopProfile(profile.id, owner)
+          for (const runtime of direct) await dependencies.forwarding.stop(runtime.id)
+          await dependencies.ports.releaseHost(id, owner)
+        })
+      } catch (error) {
+        credentials.rollback()
+        throw error
       }
       for (const profile of profiles) dependencies.forwarding.forgetProfileResult(profile.id)
-      await dependencies.hosts.remove(id)
-      await Promise.all([
-        dependencies.credentials.clear(id, "password"),
-        dependencies.credentials.clear(id, "passphrase")
-      ])
     })
   })
   handle(ipcChannels.hostsImport, async (event) => {
@@ -83,7 +93,8 @@ export function registerHostsHandlers(dependencies: IpcDependencies, handle: Reg
       : await dialog.showOpenDialog(options)
     if (result.canceled || !result.filePaths[0]) return []
     assertCurrentOwner(dependencies, owner)
-    return confirmSshImport(dependencies, owner, target, result.filePaths[0])
+    const imported = await confirmSshImport(dependencies, owner, target, result.filePaths[0])
+    return imported.map(toRendererHost)
   })
   handle(ipcChannels.hostsTestConnection, async (event, id: unknown) => {
     assertId(id, "host")
@@ -120,6 +131,29 @@ export function registerHostsHandlers(dependencies: IpcDependencies, handle: Reg
   })
 }
 
+// Caller owns the mutation queue. Only the initial SSH handshake happens outside it.
+export async function saveHost(deps: IpcDependencies, request: HostSaveRequest, assertActive: () => void): Promise<void> {
+  const { profile, credentials } = request
+  if (credentials !== undefined && (!isPlainRecord(credentials) || [credentials.password, credentials.passphrase]
+    .some(secret => secret !== undefined && !isBoundedString(secret, 65_536)))) throw new Error("Invalid credentials")
+  const protection = credentials?.password || credentials?.passphrase
+    ? await deps.credentials.prepareHostChange(profile.id, true) : undefined
+  try {
+    await deps.hostChanges.run(protection ? [protection.file] : [], async () => {
+      assertActive()
+      if (credentials?.password) await deps.credentials.set(profile.id, "password", credentials.password)
+      if (credentials?.passphrase) await deps.credentials.set(profile.id, "passphrase", credentials.passphrase)
+      assertActive()
+      if (isRedactedHostProfile(profile)) await deps.hosts.saveRedacted(profile)
+      else await deps.hosts.save(profile)
+      assertActive()
+    })
+  } catch (error) {
+    protection?.rollback()
+    throw error
+  }
+}
+
 function normalizeHostKeyRemovalRequest(value: unknown): HostKeyRemovalRequest {
   if (!isPlainRecord(value) || !isBoundedString(value.host, 512) || !isValidRemotePort(value.port) || !isBoundedString(value.fingerprint, 512)) {
     throw new Error("Invalid Host Key removal request")
@@ -132,7 +166,7 @@ function isRedactedHostProfile(profile: HostSaveProfile): profile is BootstrapHo
     && (profile as HostProfile).identityFile === undefined
 }
 
-function assertHostProfile(profile: HostSaveProfile | undefined): asserts profile is HostSaveProfile {
+export function assertHostProfile(profile: HostSaveProfile | undefined): asserts profile is HostSaveProfile {
   if (!profile || !isRecord(profile) || !isNonBlankBoundedString(profile.id, 128) || !isNonBlankBoundedString(profile.name, 256) || !isNonBlankBoundedString(profile.host, 512) || !isNonBlankBoundedString(profile.username, 256)) {
     throw new Error("Host name, address, and username are required")
   }

@@ -70,7 +70,6 @@ export function registerForwardingHandlers(dependencies: IpcDependencies, handle
   handle(ipcChannels.portsCreateProfile, async (event, hostId: unknown, value: unknown) => {
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
     assertId(hostId, "host")
-    await requireHost(dependencies, hostId)
     const request = normalizeForwardingProfileRequest(value)
     const store = requireForwardingProfileStore(dependencies)
     const now = new Date().toISOString()
@@ -82,8 +81,11 @@ export function registerForwardingHandlers(dependencies: IpcDependencies, handle
       createdAt: now,
       updatedAt: now
     }
-    assertCurrentOwner(dependencies, owner)
-    await dependencies.mutations.run(() => store.save(profile))
+    await dependencies.mutations.run(async () => {
+      await requireHost(dependencies, hostId)
+      assertCurrentOwner(dependencies, owner)
+      await store.save(profile)
+    })
     return profile
   })
   handle(ipcChannels.portsUpdateProfile, async (event, profileId: unknown, value: unknown) => {

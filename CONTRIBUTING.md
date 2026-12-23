@@ -45,6 +45,8 @@
 
 存储测试使用历史标签中的源码和临时数据。如缺少历史，先检查 `git rev-parse --is-shallow-repository`；浅克隆执行 `git fetch --unshallow --tags origin`，完整仓库只需 `git fetch --tags origin`。若标签冲突，停下核对来源，不强制覆盖。
 
+Electron 回环验收把 DOM 条件与异步 IPC 分开。`waitForFunction` 只检查同步条件；等待历史、主机或传输状态时，用 `scripts/verify-electron-local.mjs` 的 `waitForBridge` 串行读取实际结果。条件要明确返回 `true`；IPC 异常立即报告，未满足或请求悬挂默认 10 秒失败。不要用固定休眠代替结果检查。
+
 ## 每个 PR 的完成条件
 
 1. 写明复现、影响、优先级、验收标准及不做的事。故障修复先保留失败证据，再加回归用例；不把偶发失败靠重跑改写成首轮通过。

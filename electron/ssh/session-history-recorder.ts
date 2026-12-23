@@ -6,6 +6,7 @@ import type { HistoryStore } from "../storage/history-store"
 import type { OwnedTerminalSessionEvent } from "./types"
 
 interface HistoryCycle {
+  attemptName?: string
   key: string
   kind: NonNullable<ConnectionHistoryItem["kind"]>
   parentId?: string
@@ -84,7 +85,7 @@ export class SessionHistoryRecorder {
     return parent && !parent.suppressed && !parent.evicted ? parent.id : undefined
   }
 
-  public recordSessionEvent(owned: OwnedTerminalSessionEvent, hostId: string | undefined): void {
+  public recordSessionEvent(owned: OwnedTerminalSessionEvent, hostId: string | undefined, attemptName?: string): void {
     const event = owned.event
     if (event.kind !== "state" || !hostId) return
     const key = `${runtimeOwnerKey(owned.owner)}\u0000${event.sessionId}`
@@ -95,6 +96,7 @@ export class SessionHistoryRecorder {
       (event.state === "connected" && cycle !== undefined && event.channelGeneration > cycle.lastChannelGeneration)
     if ((!cycle || cycle.endedAt) && beginsCycle) {
       cycle = this.createCycle(key, "ssh", hostId, event.channelGeneration)
+      cycle.attemptName = attemptName
       this.cycles.set(key, cycle)
     }
     if (!cycle) return
@@ -109,6 +111,7 @@ export class SessionHistoryRecorder {
       case "restoring":
         break
       case "connected":
+        delete cycle.attemptName
         if (event.connectionId) cycle.parentId = this.parentId(event.connectionId)
         this.markConnected(cycle)
         break
@@ -244,6 +247,7 @@ export class SessionHistoryRecorder {
       kind: cycle.kind,
       ...(cycle.parentId ? { parentId: cycle.parentId } : {}),
       hostId: cycle.hostId,
+      ...(cycle.attemptName ? { attemptName: cycle.attemptName } : {}),
       connectedAt: cycle.connectedAt ?? cycle.startedAt,
       durationMs: this.durationMs(cycle),
       outcome: cycle.outcome,

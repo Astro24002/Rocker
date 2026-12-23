@@ -2,6 +2,8 @@
 
 2026-12-22 UTC · 维护基线 `v0.8.1` / `f4fe79f85d47ddb4cf0be3efd935e250cfe585cc`。检查对象为该提交与本机 `fix/v0.8.2-pf-lifecycle` 未提交工作树，以下本地验证不代表已发布。下一次复核保留本记录，新增日期、提交、证据和状态变化。
 
+**当前进度：H01/H02 已完成本机修复，待平台复核，见第 7 节。** 以下原始复现和优先级按审计时状态保留。暂不将首启旧报告认定为现版连接故障。手动建卡不要求在线。
+
 **2026-12-22 后续更新（B01 部分完成）：** 已从 `v0.8.1` 创建远端 `develop`，启用 16 条分支的防强推、防删除保护。`main` 已对齐生产源码，版本标签已保护，新 CI 尚未合入。详见第 8 节。下文保留治理前的检查记录与建议，当前执行规则见[发布手册](release-process.md)。
 
 ## 1. 基线与证据
@@ -72,6 +74,25 @@ Linux，Node 24.15.0。以下为当日工作树的结果。
 - 本机 Linux，Node 24.15.0，`f4fe79f` 加工作树变更。`npm run verify` 首轮 1,326 通过、2 失败、1 跳过；SFTP 双向目录传输和保留双份测试超出默认 5 秒。两项各有两个独立 3 秒等待及连接开销，仅将这两项整体限时改为 10 秒。复测 1,328 通过、1 项独立长测跳过；类型、构建、12 版存储兼容均通过。
 - `actionlint` 1.7.7 通过；`npm ci --dry-run --ignore-scripts` 通过。生产审计 0 项，`npm run audit:release` 仍为 D01 的 10 项。`npm run release:check` 按预期拒绝在当前修复分支发布。未执行新远端工作流、双平台打包、原生验收、外部主机或发布长测。
 
+## 7. 2026-12-22 H01/H02 复核（工作树，未发布）
+
+基线 `f4fe79f`，Linux、Node 24.15.0。原始复现与优先级保留在第 2–3 节。当前状态：本机修复，待平台验收；[机制和回退边界](../architecture.md)、[待发布记录](../releases/changes/host-storage-consistency.json)。
+
+- 修复前：`npm test -- electron/application/startup.integration.test.ts -t 'host writes across stores'` 两项失败。凭据不可用时新主机已落盘；第二种凭据清理失败时主机已消失。
+- 修复后：主进程启动、恢复日志、IPC、PF 管理器及工作区服务 5 个测试文件共 174 项通过。覆盖离线保存、编辑失败、真实 PTY 成功后保存失败、主机文件写入后异常、并发读取、Vault 锁定及内存回滚、清除凭据或删除主机失败、规则恢复、重试、窗口归属和渲染代际。初次类型检查暴露旧签名与测试类型问题，更正后通过。
+- 中断用例使用挂起操作和全新恢复对象，核对主文件及备份字节、缺失文件、重复恢复、损坏快照阻断及修复后重试。非物理断电测试。系统凭据使用替身；Windows/macOS 实机与外部主机未验。
+- 追加子进程中断：首轮 Node 默认类型剥离不支持 TypeScript 参数属性，未执行到存储逻辑。启用 `--experimental-transform-types` 后日志测试 3 项通过。子进程写入主机、转发与凭据夹具后以指定状态码退出，父进程验证三处均为未提交内容，再用新的日志实例恢复并逐项比较。
+- `node scripts/verify-openssh-local.mjs --agent --electron` 通过，包含真实 OpenSSH 本机回环、无头 Electron、首次直连、Vault 重新解锁、双 PTY、SFTP 双向目录、PF 服务恢复及窗口隔离。原生退出确认框仍为替身。
+- `npm run verify` 通过：四项同步检查覆盖工作树 41 个实现文件、7 份变更记录；TypeScript 通过，109 个测试文件 1,352 项通过、1 项独立长测跳过，生产构建及 12 版历史存储往返通过。本轮未执行正式发布长测。
+
+### 原生复核清单
+
+仅用独立测试账户、合成凭据和隔离数据副本。记录被测 SHA、系统版本、凭据模式、文件权限、退出阶段与恢复结论，不上传 `.host-change/`、备份、用户路径或原始日志。
+
+1. Windows 与 macOS 各测系统凭据和 Vault。验证离线新增、不换钥的编辑、修改目标并保存新凭据；拒绝凭据访问后确认目标和原凭据未错配。
+2. 两个窗口分别打开同主机转发；从非所有者窗口删除应被拒绝。对测试副本注入规则写入失败，核对主机、规则和凭据完整，原监听仍能使用。解除故障并从所有者窗口重试。
+3. 在隔离副本的 `pending.json` 已写入、尚未提交时中断，使用同一版本重新启动，核对恢复后主文件和 `.bak`，再次启动不重复回滚。权限受阻时禁止绕过保护或直接降级。
+
 ## 8. 2026-12-22 GitHub 治理复核（B01，生产源码已对齐）
 
 - 仓库简介已更正为桌面 SSH 客户端并补充 8 个主题。保留 `main` 为默认分支，未删除分支、标签、运行记录或发布资产。
@@ -79,6 +100,14 @@ Linux，Node 24.15.0。以下为当日工作树的结果。
 - `build.yml` 保持 active；`retry-rc6.yml`、`publish-rc7.yml` 均为 disabled_manually，历史运行 [RC6](https://github.com/Astro24002/Rocker/actions/runs/50300192069) 和 [RC7](https://github.com/Astro24002/Rocker/actions/runs/50624146953) 仍可读。默认工作流令牌只读，不允许 Actions 审批 PR；具体作业还要核对 YAML 的权限声明。
 - [PR #1](https://github.com/Astro24002/Rocker/pull/1) 从 `release/v0.8.1` 到 `main`，未启用自动合并。GitHub 记录 `Astro24002` 于 14:27:11 UTC 合并。预合并提交 `5687e75` 和实际合并提交 `dd060af` 的父提交均为 `38da01f` 和 `f4fe79f`，树 `cf85cf6f1a99511c83108a5174c84ea3d4b7f552` 与正式标签一致。合并后获取 `origin/main`，祖先检查和零文件差异复核通过。
 - 合并时 [PR 工作流](https://github.com/Astro24002/Rocker/actions/runs/51081266626) 的 verify 已通过，打包未完成。另查 [main 工作流](https://github.com/Astro24002/Rocker/actions/runs/51082149524)，两者不代表本地 v0.8.2 工作树或实机验收通过。
+
+## 9. 2026-12-23 维护复核（v0.8.1 `f4fe79f` 加 v0.8.2 工作树，Linux）
+
+- B01：第 8 节两次运行最终均为 `failure`。verify 和 Windows 打包均成功，macOS 作业 `157727838890`、`157731119563` 均取消，步骤列表为空。GitHub 检查注解指出托管 macOS arm64 容量不足，未分配运行器；没有 macOS 构建或安装结论。未重跑、未发布。这是旧流程验证，不是本地新 CI 的验证结果。
+- D01：官方 registry 的 `npm audit --omit=dev --audit-level=moderate` 报 0 项；`npm run audit:release` 仍报 5 高、5 中、0 严重，集中于打包依赖链。没有调整审计范围或准入标准，仍待复核。
+- R01：`npm run test:soak -- --duration-ms=60000` 运行 36 轮，重连 36 次，零失败，最终资源回基线，PF 运行实例、监听和启动任务均为 0，临时结果 36 条。`finalRssGrowthRatio` 为 `null`，短测不作内存增长结论；未执行本轮冻结源码的 CI 长测。
+- I01：首次 `npm test -- electron/ipc/register.test.ts src/app/bridge.test.ts` 99 项通过，6 项失败。列表、收藏和 OpenSSH 导入可返回私钥路径；复制没有继承密钥，但缺少统一状态字段。修复后两文件 105 项通过，再加 HostEditor、host-store、config-bundle、诊断 sanitize 用例，6 文件共 170 项通过。真实临时存储验证保留路径、显式换钥、旧编辑不覆盖新密钥、清除后拒绝过期请求。主动导出的模板按原约定保留路径，与诊断导出不同。
+- I01 本机回环：构建后运行 `node scripts/verify-openssh-local.mjs --agent --electron`，`ROCKER_HOST_VIEW=PASS`。无头 Electron 通过真实 IPC 读取列表、切换收藏、保存不含路径的资料，再用原加密私钥通过 OpenSSH 认证。独立 PTY、SFTP 双向目录、PF 服务恢复、多窗口及冷启动也通过。未验证 Windows/macOS 原生安装、系统凭据和授权外部主机。回退此变更不需要迁移数据；旧版读取接口会重新返回本地路径。
 
 ## 10. 2026-12-23 D01 打包链复核（Linux 工作树，未发布）
 
@@ -102,6 +131,13 @@ Linux，Node 24.15.0。以下为当日工作树的结果。
 - 首测缺少核验模块、工作流未调用；补充日志留存测试时原流程未保存标准错误。按[发布手册](release-process.md)改为分别检查退出状态与日志内容，按 SHA、运行编号和尝试次数留存日志与摘要。未改 SSH 实现、采样逻辑、时限、阈值或存储。回退时同步还原工作流、核验脚本和测试；回退后需人工检查日志完整性。
 - `npm test -- tests/soak-evidence.test.ts tests/soak-runner.test.ts tests/packaging.test.ts` 62 项通过。首次同进程运行仅有 7 个分钟样本、250 次重连，进程退出 143，无汇总；按中断处理，不归因为 RSS 超限，不与重跑拼接。
 - [本机对照及原始结构化记录](../releases/2026-12-23-v0.8.2-soak-comparison.md)：同进程重跑 30 分钟 1,071 轮，RSS +1.79%；隔离诊断 30 分钟 1,018 轮，客户端 +6.43%、测试服务 +1.59%。均零失败、资源回基线。RC 模拟 3 分钟 107 轮，仅按 RC 条件通过。R01 保持开放，本机负载低于历史 CI，冻结提交、同负载 CI 和平台长测未验。
+
+## 15. 2026-12-23 Electron 回环异步等待（Linux，工作树，未发布）
+
+- 首次 `node scripts/verify-openssh-local.mjs --agent --electron` 在 SFTP 清除后断言失败：IPC 仍返回第 2 次尝试、状态 `running`。在空配置的无头 Electron 上以真实 `hosts.list()` 验证，要求第 3 次读取才满足条件；本机 `playwright-core` 1.63.0 的 `waitForFunction(async …)` 只调用一次，返回 `false`，未继续轮询。不能把这个失败认定为客户端删除了正在传输的任务。
+- 六处异步检查改为在 Node 中逐次等待 IPC 返回明确的 `true`，异常直接失败，总时限 10 秒。清除时定位实际工作区底栏，确认移除后再核对 IPC 空列表和源文件。相同空配置实测调用 3 次。`npm test -- tests/electron-verification.test.ts` 首次缺少辅助函数，修正后 4 项通过，含挂起、持续不满足、IPC 拒绝和任务状态变化。
+- 回环复测通过 `ROCKER_SFTP_DISMISS`、`ROCKER_FIRST_LOGIN`、`ROCKER_ELECTRON_LOCAL` 等检查，包含 SSH 与 PF 历史、跨窗口退出取消和冷启动。未改产品功能或存储；回退验收工具会重新产生提前继续的风险。退出对话框仍是替身，原生平台及外部主机未验。
+- 第 14–15 节联合验证：`npm run check:sync` 覆盖 53 个实现文件、15 份记录。`npm run verify` 类型检查、1,404 项测试、生产构建和 12 版存储通过，1 项独立长测默认跳过，单跑结果见第 14 节。重新构建后再跑一次回环亦通过。`git diff --check` 通过。
 
 ## 16. 2026-12-23 D01 审计覆盖和候选准入（Linux，`f4fe79f` 加工作树，未发布）
 

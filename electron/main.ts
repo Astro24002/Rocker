@@ -13,6 +13,7 @@ import { AuthPrompts } from "./ssh/auth-prompts"
 import { ForwardingManager, type ForwardingEvent } from "./ports/forwarding-manager"
 import { PortService } from "./ports/port-service"
 import { CredentialVault } from "./storage/credentials"
+import { HostMutationJournal } from "./storage/host-mutation-journal"
 import { JsonCredentialValueStore, JsonVaultStore } from "./storage/credential-store"
 import { ConfigBundleService, credentialsForHosts, hostKeysForHosts } from "./storage/config-bundle"
 import { ConfigImportJournalStore } from "./storage/config-import-journal"
@@ -129,7 +130,9 @@ async function startApplication(): Promise<void> {
   const diagnostics = new DiagnosticLogger(resolvedUserDataPath)
   startupFailureContext.diagnostics = diagnostics
   const onStorageDiagnostic: StorageDiagnosticSink = (event) => recordStorageDiagnostic(diagnostics, event)
-  const mutations = new SerializedOperationQueue()
+  const hostChanges = new HostMutationJournal(resolvedUserDataPath)
+  await hostChanges.recover()
+  const mutations = new SerializedOperationQueue(() => hostChanges.assertReady())
   const hosts = createHostStore(resolvedUserDataPath, onStorageDiagnostic)
   const forwardingProfiles = new ForwardingProfileStore(join(resolvedUserDataPath, "forwarding.json"), onStorageDiagnostic)
   const historyStore = new HistoryStore(join(resolvedUserDataPath, "history.json"), onStorageDiagnostic)
@@ -163,16 +166,20 @@ async function startApplication(): Promise<void> {
   const snapshots = new WorkspaceSnapshotStore(join(resolvedUserDataPath, "workspace.json"), undefined, onStorageDiagnostic)
   const initialWorkspaceResult = await prepareStartupWorkspace(snapshots, (phase, error) => {
     recordUnexpectedStorageFailure(diagnostics, "workspace", phase, error)
+  }, (count) => {
+    diagnostics.record({ category: "system", action: "startup-sessions-discarded", details: { count } })
   })
   let windows: WorkspaceWindowManager
   const authPrompts = new AuthPrompts((owner, event) => windows.sendToOwner(owner, ipcChannels.authPrompt, event))
   const history = new SessionHistoryRecorder(historyStore, {
     onError: (error) => recordUnexpectedStorageFailure(diagnostics, "history", "session-recorder", error)
   })
+  const resolveConnection = createConnectionResolver({ hosts, credentials, settings, hostKeys })
   const connections = new SshConnectionManager({
     onLifecycle: (id, hostId, state) => history.recordConnection(id, hostId, state),
     promptForAuth: authPrompts.ask,
-    resolve: createConnectionResolver({ hosts, credentials, settings, hostKeys }),
+    // Resolve a consistent host/credential pair; never queue the SSH handshake or prompts.
+    resolve: request => mutations.run(() => resolveConnection(request)),
     hostKeys,
     maxRetryAttempts: retryLimit(initialSettings),
     promptForHostKey: async (request) => promptForHostKey(windows, request),
@@ -188,7 +195,7 @@ async function startApplication(): Promise<void> {
     recordUnexpectedStorageFailure(diagnostics, "history", "startup-recovery", error)
   }
   sessions.onEvent(({ owner, event }) => {
-    if (event.kind === "state") history.recordSessionEvent({ owner, event }, sessions.hostIdForSession(event.sessionId))
+    if (event.kind === "state") history.recordSessionEvent({ owner, event }, sessions.hostIdForSession(event.sessionId), sessions.firstLoginName(event.sessionId))
   })
   const forwarding = new ForwardingManager(connections, {
     onEvent: (event) => recordForwardingDiagnostic(diagnostics, event)
@@ -247,6 +254,7 @@ async function startApplication(): Promise<void> {
   })
   const dependencies: IpcDependencies = {
     authPrompts,
+    hostChanges,
     hosts,
     credentials,
     hostKeys,

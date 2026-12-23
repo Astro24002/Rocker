@@ -27,7 +27,11 @@ export function createConnectionResolver(
       throwIfCancelled(request.signal)
       const [hosts, settings] = await Promise.all([dependencies.hosts.list(), dependencies.settings.get()])
       throwIfCancelled(request.signal)
-      const route = connectionRoute(hosts, request.hostId)
+      const draft = request.firstLogin
+      if (draft && (request.kind !== "terminal" || draft.profile.id !== request.hostId || hosts.some(host => host.id === request.hostId))) {
+        throw new ConnectionResolutionError("Invalid first login target", "configuration")
+      }
+      const route = connectionRoute(draft ? [...hosts, draft.profile] : hosts, request.hostId)
       const segments: ResolvedConnectionRequest[] = []
       for (const [index, profile] of route.entries()) {
         const trustHost = trustAddress(profile, route.slice(0, index))
@@ -37,9 +41,11 @@ export function createConnectionResolver(
           throw new ConnectionResolutionError("Private key path is missing", "configuration")
         }
 
+        const credential = (key: "password" | "passphrase") => draft && profile.id === draft.profile.id
+          ? draft.credentials?.[key] : dependencies.credentials.get(profile.id, key)
         const [password, passphrase, storedHostKey] = await Promise.all([
-          primary && profile.authMethod === "password" ? dependencies.credentials.get(profile.id, "password") : undefined,
-          primary && profile.authMethod === "privateKey" ? dependencies.credentials.get(profile.id, "passphrase") : undefined,
+          primary && profile.authMethod === "password" ? credential("password") : undefined,
+          primary && profile.authMethod === "privateKey" ? credential("passphrase") : undefined,
           dependencies.hostKeys.get(trustHost, profile.port)
         ])
         throwIfCancelled(request.signal)

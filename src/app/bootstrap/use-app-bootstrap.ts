@@ -116,7 +116,7 @@ export function useAppBootstrap(bridge: RockerBridge, navigation: WorkspaceNavig
       return
     }
     // Runtime-only transfer progress and unread flags must not write the same JSON on every tick.
-    const snapshot = serializeWorkspace(workspace)
+    const snapshot = serializeWorkspace(workspace, opens.unsavedSessions.current)
     const key = JSON.stringify(snapshot)
     if (lastWorkspaceSnapshot.current === key) return
     lastWorkspaceSnapshot.current = key

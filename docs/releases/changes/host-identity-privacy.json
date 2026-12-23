@@ -1,0 +1,8 @@
+{
+  "summary": "主机列表、收藏、复制和 OpenSSH 导入与启动快照使用相同的私钥状态标记，保存后的界面列表不保留私钥路径。未改变主进程密钥读取和存储格式。",
+  "code": ["electron/ipc/bridge-contract.ts", "electron/ipc/bootstrap-handlers.ts", "electron/ipc/hosts-handlers.ts", "src/app/App.tsx", "src/app/bridge.ts", "scripts/verify-electron-local.mjs"],
+  "docs": ["docs/architecture.md", "docs/product-roadmap.md", "docs/maintenance/2026-12-22-legacy-audit.md", "README.md", "README.zh-CN.md"],
+  "tests": ["electron/ipc/register.test.ts", "src/app/bridge.test.ts"],
+  "verification": "台账第 9 节 I01：首轮 6 项失败，修复后 170 项专项测试及无头 Electron + OpenSSH 真实密钥认证通过。",
+  "risk": "显式选钥或输入路径时编辑器仍需处理路径；明文配置模板按原有迁移约定保留路径。未覆盖原生平台与外部主机。"
+}
