@@ -438,6 +438,16 @@ describe("registerIpcHandlers", () => {
     expect(harness.sftp.move).toHaveBeenCalledTimes(1)
   })
 
+  it("rejects empty and non-leaf automatic download names before choosing a target", async () => {
+    const harness = createHarness()
+    registerIpcHandlers(harness.dependencies)
+    for (const name of ["", ".", "..", "a/b", "a\\b", "a\u0000b"]) {
+      await expect(invokeFrom(21, ipcChannels.sftpChooseDownload, "workspace-1", "/item", name, "/target"))
+        .rejects.toThrow("Invalid local destination name")
+    }
+    expect(harness.sftp.selectDownload).not.toHaveBeenCalled()
+  })
+
   it("lists real local directory metadata through the owner-scoped SFTP bridge", async () => {
     const directory = await mkdtemp(join(tmpdir(), "rocker-local-browser-"))
     try {
@@ -458,6 +468,14 @@ describe("registerIpcHandlers", () => {
         ]
       })
       await expect(invokeFrom(21, ipcChannels.sftpListLocal, 42)).rejects.toThrow("Invalid local path")
+      if (process.platform !== "win32") {
+        const spaced = join(directory, "folder ")
+        await mkdir(spaced)
+        await writeFile(join(spaced, "exact.txt"), "exact")
+        await expect(invokeFrom(21, ipcChannels.sftpListLocal, spaced)).resolves.toMatchObject({
+          path: spaced, entries: [{ name: "exact.txt" }]
+        })
+      }
       expect(harness.windows.currentOwnerForWebContents).toHaveBeenCalledWith(21)
     } finally {
       await rm(directory, { recursive: true, force: true })

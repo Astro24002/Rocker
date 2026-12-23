@@ -2,7 +2,7 @@
 
 2026-12-22 UTC · 维护基线 `v0.8.1` / `f4fe79f85d47ddb4cf0be3efd935e250cfe585cc`。检查对象为该提交与本机 `fix/v0.8.2-pf-lifecycle` 未提交工作树，以下本地验证不代表已发布。下一次复核保留本记录，新增日期、提交、证据和状态变化。
 
-**当前进度：H01/H02 已完成本机修复，待平台复核，见第 7 节。** 以下原始复现和优先级按审计时状态保留。暂不将首启旧报告认定为现版连接故障。手动建卡不要求在线。
+**当前进度：PR #2 已合入 develop，新增 P0 F03 误删风险，本机修复待集成，见第 17 节。** 以下原始复现和优先级按审计时状态保留。暂不将首启旧报告认定为现版连接故障。手动建卡不要求在线。
 
 **2026-12-22 后续更新（B01 部分完成）：** 已从 `v0.8.1` 创建远端 `develop`，启用 16 条分支的防强推、防删除保护。`main` 已对齐生产源码，版本标签已保护，新 CI 尚未合入。详见第 8 节。下文保留治理前的检查记录与建议，当前执行规则见[发布手册](release-process.md)。
 
@@ -165,3 +165,24 @@ Linux，Node 24.15.0。以下为当日工作树的结果。
 - `npm run audit:release` 未触发现有自动阻断条件，仍有 9 个打包相关包（5 高、4 中）。全量报告 `via` 中按公告 URL 去重为 25 条：`tar` 22 条涉及解包、路径和资源消耗，`plist` 1 条涉及解析，`minimatch` 2 条涉及匹配；其余 6 个包为连带告警。`npm view` 复核 `app-builder-lib` 26.18.0 / 26.18.1 仍使用 `tar@^7.5.7`、`plist@3.1.0`、`minimatch@^10.2.5`，不能直接取得第 10 节所列全部修复。未强行覆盖主版本或降级打包器。D01 仍开放，冻结时重审，不等于批准例外。
 - `npm run release:check` 在分支检查处返回 1：当前 `fix/v0.8.2-pf-lifecycle` 有未提交变更，包版本仍是 `0.8.1`。本地未见 v0.8.2 候选说明及准入文件；未进入远端分支或标签核验。尚需冻结候选、同负载 CI、Windows/macOS 原生和授权外部主机验证。未发布。
 - `npm run check:sync` 覆盖 54 个实现文件、16 份记录。`npm run verify` 通过：类型、1,408 项测试、生产构建、12 版存储；独立长测跳过 1 项。`git diff --check` 通过。第 14 节的 10 个文件摘要仍匹配；本次仅改审计工具和配套材料，未重跑长测或实机测试。
+
+## 17. 2026-12-23 集成复查与 P0 F03（Linux，Node 24.15.0，未发布）
+
+- `develop` 基线 `3f18f588c7b44c1196138d22a4a3579fc6611ef3`，与 PR #2 尖端文件树相同。[集成 CI](https://github.com/Astro24002/Rocker/actions/runs/51322828984) 仅执行基础检查。`npm run check:sync -- v0.8.1` 核对 55 个实现路径、17 份记录。修改前 `npm test -- electron/storage/host-mutation-journal.test.ts electron/application/startup.integration.test.ts electron/ipc/register.test.ts electron/ports/port-service.test.ts electron/sftp tests/release-assets.test.ts` 10 文件、215 项通过，含 H01/H02、F02、B02。发布脚本使用命令替身。
+- F03：同一目录创建 `report`（4 字节）和 `report `（6 字节），选后者的列表路径删除。修复前剩下的是 6 字节文件，误删了前者。主进程 `trim()` 改写了有效路径；本地目录浏览、改名确认及远端路径测试也失败。真实 OpenSSH 回环增加两项同目录复制后，首次传输失败，退出 1。另测 IPC 空下载名原本会把目录本身当作目标。
+- [精确名称修复](../releases/changes/sftp-exact-names.json)：本机 4 项原始场景复测通过；IPC、Windows 名称参数及工作区回归 126 项通过。`node scripts/verify-openssh-local.mjs --agent` 复测通过 `ROCKER_SFTP_EXACT_NAMES`、原有冲突、双 PTY、PF 服务恢复、窗口隔离及资源回收。无存储变更。此修复未合入；退回旧版时避免对仅尾部空格不同的名称执行操作。原生 Windows 和 macOS、授权外部主机未验。
+- D01：官方源 `npm audit --omit=dev --audit-level=moderate` 为 0；`npm run audit:release` 仍有 5 高、4 中，未改依赖和门槛。S01 仍缺 Windows 空配置首启证据。
+- R01：`npm run test:soak -- --duration-ms=180000` 同进程短测 108 轮、108 次重连、零失败、资源回基线。临时转发结果 36 → 64 → 64，`finalRssGrowthRatio=null`。不代替同负载 30 分钟长测。
+- F03 工作树 `npm run check:sync` 检查 6 个实现路径和 1 份新记录，相对 v0.8.1 共 56 个路径和 18 份记录。`npm run verify` 类型、1,422 项测试、生产构建和 12 版历史存储通过，独立长测跳过 1 项。`git diff --check` 通过。
+- 构建后 `node scripts/verify-openssh-local.mjs --agent --electron --mixed-smoke` 退出 0。SSH、SFTP、PF 混合短测 6 轮（65.76 秒），精确名称、双 PTY 目录、PF 服务恢复、首次直连、跨窗口取消退出和冷启动通过。Linux 无头 Electron 在空配置和残留会话两种启动下均无连接请求或终端报错层；退出原生对话框使用替身。不能据此关闭 Windows 首启问题或代替两小时负载验收。
+
+### R01：复核旧 CI 基准差异（被测提交 `f4fe79f`，不是本轮代码）
+
+只读获取运行 `50961887831` 两次尝试的 SSH 日志压缩包，逐件核对 GitHub 返回的 SHA-256 和作业起止时间。两份日志各有连续 30 条分钟记录，重连数等于轮数，操作零失败。下表窗口轮数取相邻分钟记录累计数之差，仅用于比较负载，并非精确的 RSS 样本数。
+
+| 尝试 / 制品 ID | 总轮数 | 5–10 / 25–30 分钟轮数 | 基准 → 末段 RSS 中位数（MiB） | 增长 | 作业 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| [首次](https://github.com/Astro24002/Rocker/actions/runs/50961887831/attempts/1) / `17508382255` | 6,159 | 1,034 / 1,011 | 163.50 → 237.60 | 45.32% | 失败 |
+| [重跑](https://github.com/Astro24002/Rocker/actions/runs/50961887831/attempts/2) / `17510207622` | 6,151 | 1,032 / 1,013 | 209.13 → 232.61 | 11.23% | 通过 |
+
+重跑的基准高 45.63 MiB，末段仅低 4.98 MiB。按原始字节计算，基准差占两次**绝对增量之差**约 90%。负载相近，增长比例不同主要反映起点差异；旧分钟记录没有堆、外部内存或持有对象数据，不能据此认定泄漏、排除泄漏或放宽 1.25 门槛。下一次同负载运行重点对照前 10 分钟及末 5 分钟的内存组成、临时 PF 记录、PTY 计数与清理结果。保留首轮结果，不以重跑覆盖。

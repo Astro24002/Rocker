@@ -269,7 +269,7 @@ function createBrowserPreviewBridge(): RockerBridge {
     // Browser preview only: this in-memory route never represents a real SSH/SFTP connection.
     sftp: {
       listLocal: async (path): Promise<SftpDirectory> => ({
-        path: path?.trim() || "/Users/rock/Desktop",
+        path: path || "/Users/rock/Desktop",
         entries: [
           { name: "Documents", path: "/Users/rock/Desktop/Documents", type: "directory", modifiedAt: new Date(0).toISOString() },
           { name: "Downloads", path: "/Users/rock/Desktop/Downloads", type: "directory", modifiedAt: new Date(0).toISOString() },
@@ -284,7 +284,7 @@ function createBrowserPreviewBridge(): RockerBridge {
       list: async (workspaceId, path): Promise<SftpDirectory> => {
         const workspace = mockSftpWorkspaces.get(workspaceId)
         if (!workspace) throw new Error("SFTP workspace was not opened")
-        const normalized = path === "." ? "/home/rock" : path.trim() || "/"
+        const normalized = path === "." ? "/home/rock" : path || "/"
         return {
           path: normalized.startsWith("/") ? normalized : `/${normalized}`,
           entries: normalized === "/home/rock" ? [

@@ -758,6 +758,27 @@ describe("SftpWorkspaceView", () => {
     }
   })
 
+  it("keeps the exact remote name when confirming or editing a spaced filename", async () => {
+    const bridge = createBridge()
+    const file = { name: "report ", path: "/report ", type: "file" as const }
+    const prompt = vi.spyOn(window, "prompt").mockReturnValueOnce(file.name).mockReturnValueOnce(" new name ").mockReturnValueOnce(" folder ")
+    try {
+      render(<I18nProvider><SftpWorkspaceView hosts={[host]} selectedSession={{ ...session, browser: { ...session.browser, entries: [file] } }} bridge={bridge} onOpen={vi.fn()} onPatch={vi.fn()} /></I18nProvider>)
+      const row = await screen.findByRole("row", { name: /report/ })
+      fireEvent.contextMenu(row)
+      fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }))
+      expect(bridge.sftp.rename).not.toHaveBeenCalled()
+      fireEvent.contextMenu(row)
+      fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }))
+      await waitFor(() => expect(bridge.sftp.rename).toHaveBeenCalledWith(session.id, file.path, "/ new name "))
+      fireEvent.contextMenu(row)
+      fireEvent.click(screen.getByRole("menuitem", { name: "New Folder" }))
+      await waitFor(() => expect(bridge.sftp.mkdir).toHaveBeenCalledWith(session.id, "/ folder "))
+    } finally {
+      prompt.mockRestore()
+    }
+  })
+
   it("requires two confirmations before deleting a remote item", async () => {
     const bridge = createBridge()
     const file = { name: "payload.txt", path: "/payload.txt", type: "file" as const, size: 7 }

@@ -147,6 +147,26 @@ describe("SftpManager", () => {
     expect(() => normalizeRemotePath("docs/../../etc")).toThrow("Remote path traversal is not allowed")
   })
 
+  it("keeps remote path whitespace distinct from separators and traversal", () => {
+    expect(normalizeRemotePath("/reports /item ")).toBe("/reports /item ")
+    expect(normalizeRemotePath("/reports/ \t")).toBe("/reports/ \t")
+    expect(normalizeRemotePath("/reports/. ")).toBe("/reports/. ")
+    expect(normalizeRemotePath("/reports/.. ")).toBe("/reports/.. ")
+    expect(normalizeRemotePath("")).toBe("/")
+  })
+
+  it.skipIf(process.platform === "win32")("deletes only the listed remote name with a trailing space", async () => {
+    const fixture = await createSshTestServer({ sftpFiles: { "/report": "keep", "/report ": "remove" } })
+    fixtures.push(fixture)
+    const { manager } = createManager(fixture.port)
+    await manager.open("exact", "fixture", owner)
+    const selected = (await manager.list("exact", "/", owner)).entries.find(entry => entry.name === "report ")
+    if (!selected) throw new Error("Missing spaced fixture entry")
+    await manager.remove("exact", selected.path, "file", owner)
+    const remaining = (await manager.list("exact", "/", owner)).entries.filter(entry => entry.name.startsWith("report"))
+    expect(remaining).toMatchObject([{ name: "report", size: 4 }])
+  })
+
   it("runs file and folder moves as non-blocking transfer tasks", async () => {
     const fixture = await createSshTestServer({ sftpFiles: { "/docs/guide.txt": "guide" } })
     fixtures.push(fixture)

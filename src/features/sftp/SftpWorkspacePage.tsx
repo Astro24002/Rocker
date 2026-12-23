@@ -374,8 +374,12 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
 
   const createDirectory = async (): Promise<void> => {
     if (!selectedSession) return
-    const name = window.prompt(t("session.sftp.newFolderPrompt"))?.trim()
-    if (!name) return
+    const name = window.prompt(t("session.sftp.newFolderPrompt"))
+    if (!name?.trim()) return
+    if (name.includes("/") || name.includes("\u0000")) {
+      setActionError(t("session.sftp.invalidName"))
+      return
+    }
     try {
       await bridge.sftp.mkdir(selectedSession.id, joinSftpPath(remotePath, name))
       setRefreshNonce((current) => current + 1)
@@ -403,8 +407,8 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
 
   const renameEntry = async (entry: SftpDirectoryEntry | undefined): Promise<void> => {
     if (!selectedSession || !entry) return
-    const nextName = window.prompt(t("session.sftp.renamePrompt"), entry.name)?.trim()
-    if (!nextName || nextName === entry.name) return
+    const nextName = window.prompt(t("session.sftp.renamePrompt"), entry.name)
+    if (!nextName?.trim() || nextName === entry.name) return
     if (nextName.includes("/") || nextName.includes("\u0000")) {
       setActionError(t("session.sftp.invalidName"))
       return
@@ -1562,8 +1566,7 @@ function parentLocalPath(path: string): string {
 }
 
 function normalizeSftpPath(value: string): string {
-  const trimmed = value.trim() || "/"
-  return trimmed.startsWith("/") ? trimmed : `/${trimmed}`
+  return value.startsWith("/") ? value : `/${value}`
 }
 
 function parentSftpPath(value: string): string {
