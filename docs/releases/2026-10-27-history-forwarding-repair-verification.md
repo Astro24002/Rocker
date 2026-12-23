@@ -2,7 +2,7 @@
 
 Date: 2026-10-27
 Baseline: `dev/v0.7-sftp` / `6ddceb5294f0b87e01c557a8f59f572b5dd7eff6` / `v0.7.3-rc.3`
-Scope: [修复设计的第 1、2 项](../superpowers/specs/2026-10-27-rocker-history-verification-forwarding-policy-repair-design.md)
+Scope: [修复设计的第 1、2 项](../design/specs/2026-10-27-rocker-history-verification-forwarding-policy-repair-design.md)
 Release: 仅工作树修改；未修改版本、创建 tag、发布安装包或推送分支。
 
 ## 代码结果

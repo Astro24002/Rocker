@@ -39,4 +39,4 @@ Local screenshots: `/tmp/rocker-workbench-evidence/workspaces.png`, `workspace-d
 
 Real model execution with an authenticated account, approval of a real command/file edit, native Windows/macOS installation/use, actual external SSH disconnection/reconnection, and OS-level close confirmations remain to be accepted before a stable release. No such acceptance is inferred from browser fixtures or the loopback SSH smoke. Packaging is verified separately by the prerelease workflow.
 
-Implementation and setup: [Workspace integration design](../superpowers/specs/2026-11-02-codex-workspaces-integration.md).
+Implementation and setup: [Workspace integration design](../design/specs/2026-11-02-codex-workspaces-integration.md).

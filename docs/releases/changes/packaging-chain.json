@@ -1,0 +1,8 @@
+{
+  "summary": "统一 npm 锁文件下载源，修复构建链两份 semver 风险，保持运行时依赖及打包器版本不变。",
+  "code": ["package.json", "package-lock.json"],
+  "docs": ["CONTRIBUTING.md", "docs/maintenance/release-process.md", "docs/maintenance/2026-12-22-legacy-audit.md", "docs/product-roadmap.md"],
+  "tests": ["tests/packaging.test.ts"],
+  "verification": "维护台账第 10 节：官方源隔离安装、渠道解析、类型检查及打包与发布策略 45 项通过；生产审计 0 项，全量 10 降至 9 项。",
+  "risk": "打包器临时覆盖需随上游升级复核。剩余 5 高、4 中；npm 12 阻止部分安装脚本，未执行 Windows/macOS 原生打包和验收。"
+}

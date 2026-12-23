@@ -13,13 +13,7 @@ type PackageMetadata = {
 
 type LockfileMetadata = {
   version: string
-  packages: {
-    "": {
-      version: string
-      dependencies?: DependencyMap
-      devDependencies?: DependencyMap
-    }
-  }
+  packages: Record<string, PackageMetadata & { resolved?: string; integrity?: string }>
 }
 
 type BuilderTarget = {
@@ -33,10 +27,13 @@ type BuilderConfig = {
 }
 
 type WorkflowConfig = {
+  on: { push: { branches: string[] } }
+  permissions: { contents: string }
   jobs?: {
     soak?: { if?: string }
-    release?: { if?: string }
+    release?: { if?: string; permissions: { contents: string } }
     package?: {
+      if?: string
       strategy?: {
         matrix?: {
           include?: Array<{
@@ -86,6 +83,28 @@ const APPROVED_DEV_DEPENDENCY_KEYS = [
 const sortedKeys = (dependencies: DependencyMap | undefined) => Object.keys(dependencies ?? {}).sort()
 
 describe("desktop packaging metadata", () => {
+  it("keeps registry tarballs portable across npm registries without allowing remote downloads", () => {
+    const invalid = Object.entries(lockfile.packages).filter(([path, entry]) => path && (
+      !entry.resolved?.startsWith("https://registry.npmjs.org/") || !entry.integrity
+    ))
+    expect(invalid.map(([path]) => path).slice(0, 5)).toEqual([])
+  })
+
+  it("keeps vulnerable semver 6 and 7 copies out of the build chain", () => {
+    const { satisfies } = require("semver") as { satisfies(version: string, range: string): boolean }
+    const affected = Object.entries(lockfile.packages).filter(([path, entry]) =>
+      path.endsWith("node_modules/semver") && satisfies(entry.version, ">=6.0.0 <6.3.2 || >=7.0.0 <7.8.6")
+    )
+    expect(affected.map(([path, entry]) => `${path}@${entry.version}`)).toEqual([])
+  })
+
+  it.each([["0.8.2-rc.1", "rc"], ["0.8.2", null]] as const)("resolves the builder channel for %s", (version, channel) => {
+    const { AppInfo } = require("app-builder-lib") as {
+      AppInfo: new (info: { metadata: { name: string; version: string }; config: object }) => { channel: string | null }
+    }
+    expect(new AppInfo({ metadata: { name: "rocker", version }, config: {} }).channel).toBe(channel)
+  })
+
   it("keeps package and lock metadata on the same release version", () => {
     expect(packageJson.version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/)
     expect(lockfile.version).toBe(packageJson.version)
@@ -144,6 +163,16 @@ describe("desktop packaging metadata", () => {
     const soakJob = workflow.slice(workflow.indexOf("\n  soak:"), workflow.indexOf("\n  package:"))
     const workflowConfig = parseYaml(workflow) as WorkflowConfig
 
+    expect(workflowConfig.on.push.branches).toEqual(["main", "develop", "release/*"])
+    expect(workflowConfig.permissions.contents).toBe("read")
+    expect(workflowConfig.jobs?.release?.permissions.contents).toBe("write")
+    expect(workflow.match(/contents: write/g)).toHaveLength(1)
+    expect(workflow).not.toContain("source_ref")
+    expect(workflow).toContain("npm run release:check -- --tag-push")
+    expect(workflow).toContain("npm run test:storage")
+    expect(workflow).toContain("npm run audit:release")
+    expect(workflow).toContain("fetch-depth: 0")
+
     expect(workflowConfig.jobs?.package?.strategy?.matrix).toEqual({
       include: [
         {
@@ -165,12 +194,14 @@ describe("desktop packaging metadata", () => {
     expect(workflow).toContain("workflow_dispatch:")
     expect(workflowConfig.jobs?.soak?.if).toBeDefined()
     expect(soakJob).toContain("timeout-minutes: 45")
-    expect(soakJob).toContain("npm run test:soak -- --release-gate | tee soak.log")
+    expect(soakJob).toContain("npm run test:soak -- --release-gate 2>&1 | tee soak.log")
     expect(soakJob).toContain("timeout-minutes: 36")
-    expect(soakJob).toContain("grep -q '^ROCKER_SOAK_SUMMARY=' soak.log")
+    expect(soakJob).toContain("node scripts/check-soak-log.mjs soak.log")
+    expect(soakJob).toContain("sha256sum soak.log >> soak-source.txt")
     expect(soakJob).toContain("set -o pipefail")
     expect(soakJob).toContain("git rev-parse HEAD > soak-source.txt")
-    expect(soakJob).toContain("name: ssh-soak-${{ github.sha }}")
+    expect(soakJob).toContain('"$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> soak-source.txt')
+    expect(soakJob).toContain("name: ssh-soak-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}")
     expect(releaseJob).toMatch(/needs\.package\.result == 'success' && needs\.soak\.result == 'success'/)
     expect(releaseJob).toMatch(/needs:\s*\[package, soak\]/)
     expect(workflow).toContain("npm audit --omit=dev --audit-level=moderate")
@@ -229,11 +260,14 @@ describe("desktop packaging metadata", () => {
     ["refs/tags/v1.0.0", "push", true],
     ["refs/tags/v0.7.2", "push", true],
     ["refs/heads/main", "push", false],
+    ["refs/heads/develop", "push", false],
+    ["refs/heads/release/v0.8.2", "push", false],
     ["refs/pull/5/merge", "pull_request", false],
     ["refs/heads/main", "workflow_dispatch", true]
   ])("selects SSH gate evidence for %s on %s", (ref, event, expected) => {
     const workflow = parseYaml(readFileSync(".github/workflows/build.yml", "utf8")) as WorkflowConfig
     expect(evaluateWorkflowCondition(workflow.jobs?.soak?.if, ref, event)).toBe(expected)
+    expect(evaluateWorkflowCondition(workflow.jobs?.package?.if, ref, event)).toBe(expected)
   })
 
   it.each([

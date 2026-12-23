@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  type Lockfile,
   collectProductionPackages,
   findOsvVulnerabilities,
   parseCurlResponse,
@@ -75,6 +76,28 @@ describe("production audit fallback", () => {
 
     await expect(runOsvAudit({ lockfile, fetchImpl: vulnerableFetch })).rejects.toThrow("GHSA-test")
     await expect(runOsvAudit({ lockfile, fetchImpl: unavailableFetch })).rejects.toThrow("503")
+  })
+
+  it('rejects partial or malformed responses even when the result count matches', async () => {
+    const lockfile = { packages: { 'node_modules/ssh2': { version: '1.17.0' } } }
+    for (const result of [null, [], 'bad', { error: 'offline' }, { vulns: null }, { vulns: [null] },
+      { vulns: [{ id: ' ' }] }, { next_page_token: 'unfinished' }, { vulnerabilities: [] }]) {
+      const fetchImpl = async () => Response.json({ results: [result] })
+      await expect(runOsvAudit({ lockfile, fetchImpl })).rejects.toThrow('OSV')
+    }
+    for (const report of [{ results: [] }, { results: [{}], error: 'partial' }]) {
+      await expect(runOsvAudit({ lockfile, fetchImpl: async () => Response.json(report) })).rejects.toThrow('OSV')
+    }
+  })
+
+  it('never treats an empty or incomplete production inventory as a clean audit', async () => {
+    const samples: Lockfile['packages'][] = [{}, { 'node_modules/ssh2': { version: '' } },
+      { 'node_modules/ssh2': { version: '1.17.0' }, 'node_modules/other': {} }]
+    for (const packages of samples) {
+      await expect(runOsvAudit({ lockfile: { packages }, fetchImpl: async () => {
+        throw new Error('Should not send incomplete data')
+      } })).rejects.toThrow(/production package/i)
+    }
   })
 
   it("parses curl JSON output and rejects non-success HTTP statuses", () => {

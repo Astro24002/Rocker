@@ -1,0 +1,8 @@
+{
+  "summary": "将设计、实施计划和早期报告按用途归档，去除计划中的工具执行提示，防止以设计稿和旧报告替代现行开发说明。不改变客户端行为或数据格式。",
+  "code": ["scripts/check-sync.mjs"],
+  "docs": ["CONTRIBUTING.md", "docs/README.md", "docs/maintenance/change-policy.md"],
+  "tests": ["tests/change-sync.test.ts", "tests/documentation.test.ts"],
+  "verification": "首轮同步检查用例暴露 3 个新目录可误作现行说明；文档检查检出 21 份旧模板。修正后 npm test -- tests/change-sync.test.ts tests/documentation.test.ts 通过 24 项，含本地链接检查。",
+  "risk": "旧目录的外部书签需更新；检查仅验证仓库内常用 Markdown 相对路径，不检查远程地址和页内锚点。归档不改变历史验收结论。"
+}

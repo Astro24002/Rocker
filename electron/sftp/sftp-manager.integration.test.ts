@@ -233,7 +233,7 @@ describe("SftpManager", () => {
     await expect(readFile(join(downloadPath, "nested", "build.txt"), "utf8")).resolves.toBe("nested output")
     expect((await readdir(downloadPath)).sort()).toEqual(["empty", "nested", "readme.txt"])
     expect((await stat(join(downloadPath, "empty"))).isDirectory()).toBe(true)
-  })
+  }, 10_000) // Two independent 3s transfers plus setup and directory reads.
 
   it("retries a failed download and releases its lease after completion", async () => {
     const fixture = await createSshTestServer({ sftpFiles: { "/retry.txt": "retry succeeds" } })
@@ -324,7 +324,7 @@ describe("SftpManager", () => {
     const skipped = await manager.selectUpload("copies", "/", path, owner)
     expect(await manager.upload(skipped.selectionId, "skip", owner)).toEqual({ kind: "skipped" })
     expect(manager.resourceSnapshot()).toMatchObject({ selections: 0, transfers: 2 })
-  })
+  }, 10_000) // Upload and download each retain their own 3s deadline.
 
   it("still allows keeping both when a regular file collides with a directory", async () => {
     const fixture = await createSshTestServer()
