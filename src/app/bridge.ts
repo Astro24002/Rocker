@@ -306,6 +306,7 @@ function createBrowserPreviewBridge(): RockerBridge {
       download: async (): Promise<SftpTransferStartResult> => { throw new Error("SFTP downloads are unavailable in browser preview") },
       listTransfers: async (): Promise<SftpTransferTask[]> => [],
       cancelTransfer: async () => undefined,
+      dismissTransfer: async () => undefined,
       retryTransfer: async (): Promise<SftpTransferStartResult> => { throw new Error("SFTP transfers are unavailable in browser preview") }
     },
     workspace: {

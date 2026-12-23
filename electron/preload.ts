@@ -85,6 +85,7 @@ const bridge: RockerBridge = {
     download: (selectionId, overwrite, verify) => ipcRenderer.invoke(ipcChannels.sftpDownload, selectionId, overwrite, verify),
     listTransfers: (workspaceId) => ipcRenderer.invoke(ipcChannels.sftpListTransfers, workspaceId),
     cancelTransfer: (taskId) => ipcRenderer.invoke(ipcChannels.sftpCancelTransfer, taskId),
+    dismissTransfer: (taskId, attempt) => ipcRenderer.invoke(ipcChannels.sftpDismissTransfer, taskId, attempt),
     retryTransfer: (taskId) => ipcRenderer.invoke(ipcChannels.sftpRetryTransfer, taskId)
   },
   workspace: {

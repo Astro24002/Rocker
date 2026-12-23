@@ -573,6 +573,32 @@ describe("SftpWorkspaceView", () => {
     }
   })
 
+  it("keeps a failed dismissal retryable and ignores the late snapshot after clearing", async () => {
+    const bridge = createBridge()
+    const task: SftpTransferTask = {
+      id: "failed", workspaceId: session.id, hostId: host.id, direction: "download", name: "report.csv",
+      remotePath: "/report.csv", status: "failed", bytesTransferred: 0, attempt: 2, error: "Permission denied",
+      createdAt: "2026-09-18T00:00:01.000Z", updatedAt: "2026-09-18T00:00:02.000Z"
+    }
+    let finishSnapshot!: (tasks: SftpTransferTask[]) => void
+    vi.mocked(bridge.sftp.listTransfers).mockReturnValue(new Promise(resolve => { finishSnapshot = resolve }))
+    vi.mocked(bridge.sftp.dismissTransfer).mockRejectedValueOnce(new Error("Cleanup failed"))
+    render(<I18nProvider><SftpWorkspaceView hosts={[host]} selectedSession={session} bridge={bridge} onOpen={vi.fn()} onPatch={vi.fn()} /></I18nProvider>)
+    const listener = vi.mocked(bridge.events.onSftpEvent).mock.calls[0][0]
+    act(() => listener({ kind: "transfer", task }))
+    const clear = screen.getByRole("button", { name: "Clear transfer record and retry data" })
+    fireEvent.click(clear)
+    expect(bridge.sftp.dismissTransfer).toHaveBeenCalledExactlyOnceWith(task.id, 2)
+    expect(await screen.findByText(/Cleanup failed/)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Retry transfer" })).toBeEnabled()
+    fireEvent.click(clear)
+    await waitFor(() => expect(screen.queryByRole("contentinfo")).not.toBeInTheDocument())
+    await act(async () => finishSnapshot([task]))
+    expect(screen.queryByRole("contentinfo")).not.toBeInTheDocument()
+    expect(bridge.sftp.remove).not.toHaveBeenCalled()
+    expect(bridge.sftp.cancelTransfer).not.toHaveBeenCalled()
+  })
+
   it("lists concurrent tasks and exposes independent cancel and retry actions", async () => {
     const bridge = createBridge()
     const failedTask = {
@@ -627,6 +653,11 @@ describe("SftpWorkspaceView", () => {
     fireEvent.click(within(reopenedTaskList).getByRole("button", { name: "Retry transfer: report.csv" }))
     await waitFor(() => expect(bridge.sftp.retryTransfer).toHaveBeenCalledWith(failedTask.id))
     await waitFor(() => expect(within(screen.getByRole("region", { name: "Transfer tasks" })).getByRole("button", { name: /Download · report\.csv/ })).toHaveTextContent("Queued"))
+    act(() => vi.mocked(bridge.events.onSftpEvent).mock.calls[0][0]({ kind: "transfer", task: { ...runningTask, status: "cancelled" } }))
+    fireEvent.click(within(reopenedTaskList).getByRole("button", { name: "Clear transfer record and retry data: payload.bin" }))
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Transfer tasks" })).not.toBeInTheDocument())
+    expect(bridge.sftp.dismissTransfer).toHaveBeenCalledExactlyOnceWith(runningTask.id, 1)
+    expect(screen.getByRole("progressbar", { name: /report.csv Queued/ })).toBeInTheDocument()
   })
 
   it("shows remote metadata without adding table columns or inventing missing values", async () => {
@@ -778,6 +809,7 @@ function createBridge(): RockerBridge {
       download: vi.fn(),
       listTransfers: vi.fn(async () => []),
       cancelTransfer: vi.fn(async () => undefined),
+      dismissTransfer: vi.fn(async () => undefined),
       retryTransfer: vi.fn()
     },
     events: { onSftpEvent: vi.fn(() => () => undefined) }

@@ -207,6 +207,7 @@ export interface RockerBridge {
     download(selectionId: string, overwrite?: boolean | "copy" | "skip", verify?: boolean): Promise<SftpTransferStartResult>
     listTransfers(workspaceId?: string): Promise<SftpTransferTask[]>
     cancelTransfer(taskId: string): Promise<void>
+    dismissTransfer(taskId: string, attempt: number): Promise<void>
     retryTransfer(taskId: string): Promise<SftpTransferStartResult>
   }
   workspace: {
@@ -306,6 +307,7 @@ export const ipcChannels = {
   sftpDownload: "rocker:sftp:download",
   sftpListTransfers: "rocker:sftp:list-transfers",
   sftpCancelTransfer: "rocker:sftp:cancel-transfer",
+  sftpDismissTransfer: "rocker:sftp:dismiss-transfer",
   sftpRetryTransfer: "rocker:sftp:retry-transfer",
   sftpEvent: "rocker:sftp:event",
   workspaceLoad: "rocker:workspace:load",

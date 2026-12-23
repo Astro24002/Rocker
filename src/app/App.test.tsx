@@ -2791,6 +2791,7 @@ function createBridge() {
       download: vi.fn(async () => ({ kind: "started" as const, task: undefined })),
       listTransfers: vi.fn(async (): Promise<SftpTransferTask[]> => []),
       cancelTransfer: vi.fn(async () => undefined),
+      dismissTransfer: vi.fn(async () => undefined),
       retryTransfer: vi.fn(async () => ({ kind: "started" as const, task: undefined }))
     },
     workspace: {

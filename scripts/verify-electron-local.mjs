@@ -255,6 +255,26 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await home.waitFor()
     const standalone = page.locator('.session-content-host:visible')
     const id = await standalone.getAttribute("data-session-id")
+    // Exercise the real bridge against a missing directory inside the isolated loopback fixture.
+    const source = join(desktop, 'retry.txt')
+    await writeFile(source, 'keep source')
+    await page.evaluate(async ({ id, source, destination }) => {
+      const selection = await window.rocker.sftp.chooseUpload(id, destination, source)
+      await window.rocker.sftp.upload(selection.selectionId, false)
+    }, { id, source, destination: join(desktop, 'absent') })
+    await button('Retry transfer').press('Enter')
+    await waitForBridge(() => page.evaluate(async id => {
+      const [task] = await window.rocker.sftp.listTransfers(id)
+      return task?.attempt === 2 && task.status === 'failed'
+    }, id), 'failed SFTP attempt 2')
+    await page.setViewportSize({ width: 900, height: 640 })
+    const footer = standalone.locator('.sftp-transfer-footer')
+    await footer.getByRole('button', { name: 'Clear transfer record and retry data' }).press('Enter')
+    await footer.waitFor({ state: 'detached' })
+    assert.deepEqual(await page.evaluate(id => window.rocker.sftp.listTransfers(id), id), [])
+    assert.equal(await readFile(source, 'utf8'), 'keep source')
+    await page.setViewportSize(viewport)
+    console.log('ROCKER_SFTP_DISMISS=PASS failed-upload,keyboard-retry,clear,source-preserved')
     const leftSource = page.getByRole('button', { name: /^Left pane source:/ })
     const rightSource = page.getByRole('button', { name: /^Right pane source:/ })
     await leftSource.click()

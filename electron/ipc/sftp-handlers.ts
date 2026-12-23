@@ -127,6 +127,12 @@ export function registerSftpHandlers(dependencies: IpcDependencies, handle: Regi
     assertId(taskId, "SFTP transfer")
     await dependencies.sftp.cancelTransfer(taskId, owner)
   })
+  handle(ipcChannels.sftpDismissTransfer, async (event, taskId: unknown, attempt: unknown) => {
+    const owner = currentOwnerForWebContents(dependencies, event.sender.id)
+    assertId(taskId, "SFTP transfer")
+    if (typeof attempt !== "number" || !Number.isSafeInteger(attempt) || attempt < 1) throw new Error("Invalid SFTP transfer attempt")
+    await dependencies.sftp.dismissTransfer(taskId, attempt, owner)
+  })
   handle(ipcChannels.sftpRetryTransfer, async (event, taskId: unknown) => {
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
     assertId(taskId, "SFTP transfer")

@@ -167,6 +167,33 @@ describe("SftpManager", () => {
     expect(archive.entries.map((entry) => entry.name)).toContain("moved.txt")
   })
 
+  it("preserves both files when a move destination appears before retry", async () => {
+    const fixture = await createSshTestServer({ sftpFiles: { "/source": "keep source", "/external": "keep destination" } })
+    fixtures.push(fixture)
+    const { manager } = createManager(fixture.port)
+    await manager.open("move-conflict", "fixture", owner)
+    const move = await manager.move("move-conflict", "/source", "/out/target", "file", owner)
+    if (move.kind !== "started") throw new Error("Expected move task")
+    await waitFor(() => manager.listTransfers(owner)[0].status === "failed")
+    await manager.mkdir("move-conflict", "/out", owner)
+    await manager.rename("move-conflict", "/external", "/out/target", owner)
+    await manager.retryTransfer(move.task.id, owner)
+    await waitFor(() => !manager.activeTransferCount())
+    const directory = await mkdtemp(join(tmpdir(), "rocker-move-conflict-"))
+    temporaryDirectories.push(directory)
+    for (const [remote, expected] of [["/out/target", "keep destination"], ["/source", "keep source"]]) {
+      const path = join(directory, remote.slice(1).replace("/", "-"))
+      const selection = await manager.selectDownload("move-conflict", remote, path, owner)
+      await manager.download(selection.selectionId, false, owner)
+      await waitFor(() => !manager.activeTransferCount())
+      expect(await readFile(path, "utf8")).toBe(expected)
+    }
+    expect(manager.listTransfers(owner)[0]).toMatchObject({ status: "failed", attempt: 2, error: "Remote destination already exists" })
+    await manager.rename("move-conflict", "/out/target", "/external", owner)
+    await manager.retryTransfer(move.task.id, owner)
+    await waitFor(() => manager.listTransfers(owner)[0].status === "completed")
+  }, 10000)
+
   it("uploads and downloads real files with overwrite confirmation", async () => {
     const fixture = await createSshTestServer()
     fixtures.push(fixture)
@@ -458,6 +485,10 @@ describe("SftpManager", () => {
     await waitFor(() => manager.listTransfers(owner)[0].status === "failed")
     expect(manager.listTransfers(owner)[0]).toMatchObject({ attempt: 2, error: expect.stringContaining("Destination changed") })
     expect(await readFile(target, "utf8")).toBe("external changes")
+    await manager.dismissTransfer(started.task.id, 2, owner)
+    expect(manager.listTransfers(owner)).toEqual([])
+    expect(await readFile(target, "utf8")).toBe("external changes")
+    expect((await manager.list("retry-conflict", "/", owner)).entries.some(entry => entry.name === "README.txt")).toBe(true)
   })
 
   it("runs concurrent Host transfers and cancellation only stops the selected task", async () => {
@@ -465,7 +496,7 @@ describe("SftpManager", () => {
     barriers.push(barrier)
     barrier.hold("/first.bin")
     barrier.hold("/second.bin")
-    const fixture = await createSshTestServer({ sftpWriteBarrier: barrier, sftpFiles: { "/first.bin": "old data" } })
+    const fixture = await createSshTestServer({ sftpWriteBarrier: barrier, sftpFiles: { "/first.bin": "old data", "/spare": "another file" } })
     fixtures.push(fixture)
     const { manager, connectionManager } = createManager(fixture.port)
     const workspace = await manager.open("00000000-0000-4000-8000-000000000107", "fixture", owner)
@@ -498,6 +529,16 @@ describe("SftpManager", () => {
     const heldResources = fixture.resourceSnapshot()
     expect(heldResources).toMatchObject({ sftpChannels: 2, sftpHandles: 2 })
     expect(heldResources.sftpWritesWaiting).toBeGreaterThanOrEqual(2)
+
+    const other = { webContentsId: 42, rendererGeneration: 1 }
+    try {
+      await manager.open("other-window", "fixture", other)
+      await expect(manager.rename("other-window", "/spare", "/second.bin", other)).rejects.toThrow("destination is busy")
+      await manager.rename("other-window", "/spare", "/other", other)
+    } finally {
+      await manager.releaseOwner(other)
+      await connectionManager.releaseOwner(other)
+    }
 
     const cancellation = manager.cancelTransfer(first.task.id, owner)
     let cancellationError: unknown

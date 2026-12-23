@@ -387,6 +387,18 @@ describe("registerIpcHandlers", () => {
     await expect(invokeFrom(21, ipcChannels.portsOpenWorkspace, sessionId, "")).rejects.toThrow()
   })
 
+  it("validates SFTP dismissals and binds them to the calling renderer", async () => {
+    const harness = createHarness()
+    registerIpcHandlers(harness.dependencies)
+    for (const attempt of [undefined, 0, -1, 1.2, "1", Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(invokeFrom(21, ipcChannels.sftpDismissTransfer, "task-1", attempt)).rejects.toThrow("attempt")
+    }
+    await expect(invokeFrom(21, ipcChannels.sftpDismissTransfer, "", 1)).rejects.toThrow()
+    expect(harness.sftp.dismissTransfer).not.toHaveBeenCalled()
+    await invokeFrom(22, ipcChannels.sftpDismissTransfer, "task-1", 2, owner21)
+    expect(harness.sftp.dismissTransfer).toHaveBeenCalledExactlyOnceWith("task-1", 2, owner22)
+  })
+
   it("keeps SFTP rename, move, and dropped-upload requests owner scoped", async () => {
     const harness = createHarness()
     electron.BrowserWindow.fromWebContents.mockReturnValue(harness.owner)
@@ -1629,6 +1641,7 @@ function createHarness() {
   }
   const forwarding = { assertProfileOwner: vi.fn(), start: vi.fn(), stop: vi.fn(), stopProfile: vi.fn(), forgetProfileResult: vi.fn(), list: vi.fn(() => [] as ForwardingInfo[]), get: vi.fn(), resume: vi.fn(), ownerForForwarding: vi.fn(), releaseOwner: vi.fn(), onEvent: vi.fn(() => vi.fn()), startProfile: vi.fn() }
   const sftp = {
+    dismissTransfer: vi.fn(),
     open: vi.fn(),
     rename: vi.fn(),
     move: vi.fn(),
