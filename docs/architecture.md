@@ -39,6 +39,11 @@ v0.8.2 维护工作树（未发布）：SFTP 主进程将任务记录与单次�
 
 v0.8.2 维护工作树（未发布）：启动、重试、列表刷新、收藏、复制和 OpenSSH 导入统一经 [toRendererHost](../electron/ipc/bridge-contract.ts) 返回主机资料。关于私钥文件只返回 `hasIdentityFile`，不回传 `identityFile`。显式选择或输入新路径时，编辑器把路径交给主进程，保存后的列表不保留该路径。未换钥时由 [HostStore](../electron/storage/host-store.ts) 在写入时读取当前路径，路径已清除则拒绝过期的保留请求。主机副本不继承私钥。诊断导出不包含私钥字段；用户主动导出的配置模板仍包含路径，不能当作脱敏日志分享。
 
+主干开发（未发布）中，[主机编辑器](../src/features/hosts/HostEditor.tsx)按一次编辑隔离草稿和文件选择结果。新增、编辑和首次直连共用名称、地址及 SSH 区域，默认端口 22。高级设置折叠时保留原值。普通登录同时展示密码和私钥路径，旧 Agent 和仅交互认证沿用原配置。
+
+- 未配置私钥时使用密码。选择或输入私钥后清空本次输入的密码，停用密码框，只提交私钥和可选口令。已保存的路径保持隐藏，留空保留，点 × 并保存才解除关联，磁盘上的密钥文件不变。私钥失败时沿用[主机验证后的交互询问](../electron/ssh/connection-config.ts)，不会静默发送密码。
+- 字符集仍是主机资料中的偏好，未增加 SSH 字节流转码。主机主题独立于旧配色字段，保存主机成功后再经[设置 IPC](../electron/ipc/settings-handlers.ts)校验并写入 `hostThemeOverrides`。恢复全局主题时移除对应项。沿用原存储格式。
+
 [JSON 存储](../electron/storage/json-store.ts)的单文件写入保护不等于跨存储事务。v0.8.2 维护工作树的[主机保存或删除](../electron/ipc/hosts-handlers.ts)使用[恢复日志](../electron/storage/host-mutation-journal.ts)。以下行为尚未发布：
 
 1. 在主进程变更队列内检查凭据保护状态、引用、窗口和转发归属。离线建卡不提供凭据时不要求解锁。首次直连在 PTY 建立后才进入保存流程。SSH 目标与凭据在同一队列解析，网络握手、Host Key 提示不占用队列。

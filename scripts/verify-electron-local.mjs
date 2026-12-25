@@ -558,6 +558,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
     lastForwardedAt = resumedAt
     await checkForward()
     await page.evaluate(id => window.rocker.ports.stop(id), resumed.id)
+    await page.evaluate(id => window.rocker.settings.update({ hostThemeOverrides: { [id]: "dracula" } }), profile.id)
     assert.deepEqual(errors, [])
   } finally {
     target.close()
@@ -568,6 +569,8 @@ export async function verifyElectron({ repository, directory, username, port, fi
   const reopened = await launch()
   try {
     await reopened.page.getByRole("button", { name: `Fixture, SSH, ${username}` }).waitFor()
+    assert.equal(await reopened.page.evaluate(async id => (await window.rocker.settings.get()).hostThemeOverrides?.[id], profile.id), "dracula")
+    console.log("ROCKER_HOST_THEME=PASS ipc,restart")
     assert.equal(await reopened.page.locator(".terminal-connection-overlay, [data-session-id]").count(), 0)
     assert.equal(await reopened.page.evaluate(async () => (await window.rocker.ports.list()).length), 0)
     const saved = await reopened.page.evaluate(id => window.rocker.ports.listForHost(id), profile.id)
@@ -583,8 +586,9 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await direct.getByRole("button", { name: "Connect", exact: true }).click()
     await direct.getByLabel("Label", { exact: true }).fill("First login")
     await direct.getByLabel("Address", { exact: true }).fill("127.0.0.1")
-    await direct.locator('.host-editor select:has(option[value="privateKey"])').selectOption("privateKey")
+    assert.equal(await direct.getByLabel("Password", { exact: true }).isEnabled(), true)
     await direct.getByLabel("Private key path").fill(plainIdentity)
+    assert.equal(await direct.getByLabel("Password", { exact: true }).isDisabled(), true)
     await direct.getByRole("button", { name: "Connect and save" }).click()
     await checkTerminal(direct, "FIRST_LOGIN")
     await waitForBridge(() => direct.evaluate(async () =>

@@ -1,3 +1,4 @@
+import { normalizeHostThemeOverrides } from "../storage/settings-store"
 import type { AppSettings } from "../storage/types"
 import { ipcChannels } from "./bridge-contract"
 import type { IpcDependencies, RegisterRequest } from "./dependencies"
@@ -83,6 +84,9 @@ function normalizeSettingsUpdate(value: unknown): Partial<AppSettings> {
   const update: Partial<AppSettings> = {}
   if (value.locale === "en" || value.locale === "zh-CN") update.locale = value.locale
   if (value.globalThemeId === "forest" || value.globalThemeId === "paper" || value.globalThemeId === "dracula") update.globalThemeId = value.globalThemeId
+  if (isRecord(value.hostThemeOverrides) && !Array.isArray(value.hostThemeOverrides)) {
+    update.hostThemeOverrides = normalizeHostThemeOverrides(value.hostThemeOverrides)
+  }
   if (typeof value.sidebarWidth === "number") update.sidebarWidth = value.sidebarWidth
   if (value.sidebarFontSize === 12 || value.sidebarFontSize === 14) update.sidebarFontSize = value.sidebarFontSize
   if (typeof value.terminalFont === "string") update.terminalFont = value.terminalFont

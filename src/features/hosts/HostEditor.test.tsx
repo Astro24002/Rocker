@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import type { BootstrapHostProfile, HostSaveProfile } from "../../../electron/ipc/bridge-contract"
 import type { HostProfile } from "../../app/types"
@@ -18,6 +18,24 @@ const baseProfile: HostProfile = {
 }
 
 describe("HostEditor", () => {
+  it("keeps identity above SSH and secondary settings collapsed without losing values", () => {
+    const onSave = vi.fn()
+    const profile = { ...baseProfile, platform: "ubuntu", port: 2222, notes: "Build", themeColor: "ocean" } as const
+    render(<I18nProvider><HostEditor open profile={profile} hosts={[profile]} themeOverride="paper" onClose={vi.fn()} onSave={onSave} onChooseIdentityFile={vi.fn()} /></I18nProvider>)
+    const ssh = screen.getByRole("region", { name: "SSH" })
+    expect(ssh).not.toContainElement(screen.getByLabelText("Label"))
+    expect(ssh).not.toContainElement(screen.getByLabelText("Address"))
+    expect(within(ssh).getByRole("spinbutton", { name: /Port/ })).toHaveValue(2222)
+    expect(within(ssh).getByLabelText("Username")).toHaveValue("root")
+    expect(within(ssh).getByLabelText("Host theme")).toHaveValue("paper")
+    fireEvent.change(within(ssh).getByLabelText("Charset"), { target: { value: "gb18030" } })
+    expect(screen.getByLabelText("Notes").closest("details")).not.toHaveAttribute("open")
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+      platform: "ubuntu", port: 2222, notes: "Build", themeColor: "ocean", charset: "gb18030"
+    }), {})
+  })
+
   it("preserves downstream jumps and does not submit an unused password in interactive-only mode", () => {
     const onSave = vi.fn()
     const hops = ["first", "second", "replacement"].map(id => ({ ...baseProfile, id, name: id }))
@@ -47,11 +65,11 @@ describe("HostEditor", () => {
     expect(screen.getByLabelText("Address")).toHaveValue("")
     expect(screen.getByLabelText("Charset")).toHaveValue("utf-8")
     expect(screen.getByLabelText("Theme color")).toHaveValue("rocker")
-    const auth = screen.getByRole("combobox", { name: "Authentication" })
-    expect(auth).toHaveValue("password")
-    expect(within(auth).getAllByRole("option").map(option => option.textContent)).toEqual(["Password", "Private key file"])
+    expect(screen.getByRole("spinbutton", { name: "Port (default 22)" })).toHaveValue(22)
+    expect(screen.getByLabelText("Password")).toBeEnabled()
+    expect(screen.getByLabelText("Private key path")).not.toBeRequired()
+    expect(screen.queryByLabelText("Passphrase")).not.toBeInTheDocument()
     expect(screen.queryByRole("checkbox", { name: "Public key login" })).not.toBeInTheDocument()
-    expect(screen.queryByLabelText("Private key path")).not.toBeInTheDocument()
     expect(screen.queryByLabelText("Agent source")).not.toBeInTheDocument()
     expect(screen.queryByText("MOSH")).not.toBeInTheDocument()
     expect(screen.queryByText("Telnet")).not.toBeInTheDocument()
@@ -61,10 +79,9 @@ describe("HostEditor", () => {
     localStorage.setItem("rocker.locale", "zh-CN")
     onTestFinished(() => localStorage.removeItem("rocker.locale"))
     renderEditor()
-    const auth = screen.getByRole("combobox", { name: "认证方式" })
-    expect(within(auth).getAllByRole("option").map(option => option.textContent)).toEqual(["密码", "私钥文件"])
-    fireEvent.change(auth, { target: { value: "privateKey" } })
-    expect(screen.getByLabelText("私钥路径")).toBeRequired()
+    expect(screen.getByLabelText("密码")).toBeEnabled()
+    expect(screen.queryByLabelText("SSH Agent")).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText("私钥路径"), { target: { value: "/keys/deploy" } })
     expect(screen.getByRole("button", { name: "选择文件" })).toBeEnabled()
     expect(screen.getByLabelText("私钥口令")).not.toBeRequired()
   })
@@ -130,17 +147,18 @@ describe("HostEditor", () => {
     expect(onSave.mock.calls[0]?.[0]).not.toHaveProperty("tags")
   })
 
-  it("shows and validates the key path only for private-key authentication", () => {
+  it("prefers a supplied key and submits only its passphrase", () => {
     const onSave = vi.fn()
     renderEditor(undefined, onSave)
 
-    selectPrivateKey()
-    expect(screen.queryByLabelText("Password")).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "unused" } })
     const key = screen.getByLabelText("Private key path")
-    expect(key).toBeRequired()
+    expect(key).not.toBeRequired()
 
     fillRequiredIdentity()
     fireEvent.change(key, { target: { value: "/keys/id_ed25519" } })
+    expect(screen.getByLabelText("Password")).toBeDisabled()
+    fireEvent.change(screen.getByLabelText("Passphrase"), { target: { value: "fixture" } })
     fireEvent.click(screen.getByRole("button", { name: "Save Host" }))
 
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
@@ -149,7 +167,7 @@ describe("HostEditor", () => {
       identityFile: "/keys/id_ed25519",
       charset: "utf-8",
       themeColor: "rocker"
-    }), expect.anything())
+    }), { passphrase: "fixture" })
   })
 
   it("fills and saves the private-key path selected from the native file picker", async () => {
@@ -157,7 +175,6 @@ describe("HostEditor", () => {
     const onChooseIdentityFile = vi.fn().mockResolvedValue("/keys/id_ed25519")
     renderEditor(undefined, onSave, [], onChooseIdentityFile)
 
-    selectPrivateKey()
     fireEvent.click(screen.getByRole("button", { name: "Choose file" }))
 
     const keyPath = screen.getByLabelText("Private key path")
@@ -177,7 +194,6 @@ describe("HostEditor", () => {
     const onChooseIdentityFile = vi.fn().mockResolvedValue(undefined)
     renderEditor(undefined, vi.fn(), [], onChooseIdentityFile)
 
-    selectPrivateKey()
     const keyPath = screen.getByLabelText("Private key path")
     fireEvent.change(keyPath, { target: { value: "/keys/manual_ed25519" } })
     fireEvent.click(screen.getByRole("button", { name: "Choose file" }))
@@ -187,11 +203,25 @@ describe("HostEditor", () => {
     expect(onChooseIdentityFile).toHaveBeenCalledOnce()
   })
 
+  it("ignores a late file selection after switching hosts", async () => {
+    let finish!: (path: string) => void
+    const picker = new Promise<string>(resolve => { finish = resolve })
+    const editor = (id: string) => <I18nProvider>
+      <HostEditor open profile={{ ...baseProfile, id }} hosts={[]} onClose={vi.fn()} onSave={vi.fn()} onChooseIdentityFile={() => picker} />
+    </I18nProvider>
+    const { rerender } = render(editor("first"))
+    fireEvent.click(screen.getByRole("button", { name: "Choose file" }))
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled()
+    rerender(editor("second"))
+    await act(async () => { finish("/keys/first") })
+    expect(screen.getByLabelText("Private key path")).toHaveValue("")
+    expect(screen.getByLabelText("Password")).toBeEnabled()
+  })
+
   it("announces native picker errors and associates them with the picker button", async () => {
     const onChooseIdentityFile = vi.fn().mockRejectedValue(new Error("dialog unavailable"))
     renderEditor(undefined, vi.fn(), [], onChooseIdentityFile)
 
-    selectPrivateKey()
     fireEvent.click(screen.getByRole("button", { name: "Choose file" }))
 
     const error = await screen.findByText("Could not open the file picker. Try again.")
@@ -203,7 +233,6 @@ describe("HostEditor", () => {
     const onSave = vi.fn()
     renderEditor(undefined, onSave)
 
-    selectPrivateKey()
     fireEvent.change(screen.getByLabelText("Private key path"), { target: { value: "/keys/deploy" } })
     fillRequiredIdentity()
     fireEvent.click(screen.getByRole("button", { name: "Save Host" }))
@@ -223,10 +252,9 @@ describe("HostEditor", () => {
     fillRequiredIdentity()
 
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "stale-password" } })
-    selectPrivateKey()
     fireEvent.change(screen.getByLabelText("Private key path"), { target: { value: "/keys/deploy" } })
     fireEvent.change(screen.getByLabelText("Passphrase"), { target: { value: "stale-passphrase" } })
-    fireEvent.change(screen.getByLabelText("Authentication"), { target: { value: "password" } })
+    fireEvent.click(screen.getByRole("button", { name: "Remove key" }))
     fireEvent.click(screen.getByRole("button", { name: "Save Host" }))
 
     expect(onSave.mock.calls[0]?.[1]).toEqual({})
@@ -237,7 +265,7 @@ describe("HostEditor", () => {
     const onSave = vi.fn()
     const ssh = { version: 1, agent: "openssh" } as const
     renderEditor({ ...baseProfile, authMethod: "agent", ssh }, onSave)
-    expect(screen.getByLabelText("Authentication")).toHaveValue("agent")
+    expect(screen.getByRole("checkbox", { name: "SSH Agent" })).toBeChecked()
     fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Renamed" } })
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ name: "Renamed", authMethod: "agent", ssh }), {})
@@ -246,7 +274,7 @@ describe("HostEditor", () => {
   it("drops the agent source but keeps jumps when switching to password", () => {
     const onSave = vi.fn()
     renderEditor({ ...baseProfile, authMethod: "agent", ssh: { version: 1, agent: "pageant", jumpHostIds: ["jump"] } }, onSave)
-    fireEvent.change(screen.getByLabelText("Authentication"), { target: { value: "password" } })
+    fireEvent.click(screen.getByRole("checkbox", { name: "SSH Agent" }))
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
       authMethod: "password", ssh: { version: 1, jumpHostIds: ["jump"] }
@@ -263,6 +291,19 @@ describe("HostEditor", () => {
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Couldn't save this Host"))
     expect(screen.getByLabelText("Label")).toHaveValue("Build host")
     expect(screen.queryByText("internal storage detail")).not.toBeInTheDocument()
+  })
+
+  it("can explicitly remove a saved key without sending its path or passphrase", () => {
+    const onSave = vi.fn()
+    renderEditor({ ...baseProfile, authMethod: "privateKey", identityFile: "/keys/hidden" }, onSave)
+    expect(screen.getByLabelText("Private key path")).toHaveValue("")
+    fireEvent.change(screen.getByLabelText("Passphrase"), { target: { value: "unused" } })
+    fireEvent.click(screen.getByRole("button", { name: "Remove key" }))
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "fixture" } })
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ authMethod: "password", publicKeyEnabled: false }), { password: "fixture" })
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty("identityFile")
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty("hasIdentityFile")
   })
 
   it("preserves an existing redacted key when the editor key input is left empty", () => {
@@ -296,10 +337,6 @@ function renderEditor(
       <HostEditor open profile={profile} hosts={hosts} onClose={vi.fn()} onSave={onSave} onChooseIdentityFile={onChooseIdentityFile} />
     </I18nProvider>
   )
-}
-
-function selectPrivateKey(): void {
-  fireEvent.change(screen.getByLabelText("Authentication"), { target: { value: "privateKey" } })
 }
 
 function fillRequiredIdentity(): void {

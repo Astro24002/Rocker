@@ -2300,7 +2300,11 @@ textarea:focus-visible {
 }
 
 .host-editor-header {
-  align-items: flex-start;
+  align-items: center;
+}
+
+.host-editor-header h2 {
+  margin: 0;
 }
 
 .host-editor-header p {
@@ -2320,7 +2324,7 @@ textarea:focus-visible {
 
 .host-editor-footer {
   gap: 12px;
-  justify-content: space-between;
+  flex-wrap: wrap;
 }
 
 .host-editor-footer .inline-error {
@@ -2330,6 +2334,7 @@ textarea:focus-visible {
 .host-editor-actions {
   display: flex;
   flex: 0 0 auto;
+  margin-left: auto;
   gap: 8px;
 }
 
@@ -2351,8 +2356,6 @@ textarea:focus-visible {
 .field input,
 .field select,
 .field textarea,
-.input-with-icon,
-.input-with-leading-icon,
 .theme-select-wrap {
   width: 100%;
   min-height: 34px;
@@ -2386,23 +2389,8 @@ textarea:focus-visible {
 .field input:focus,
 .field select:focus,
 .field textarea:focus,
-.input-with-icon:focus-within,
-.input-with-leading-icon:focus-within,
 .theme-select-wrap:focus-within {
   border-color: var(--teal);
-}
-
-.input-with-icon {
-  display: flex;
-  align-items: center;
-  padding-left: 10px;
-  color: var(--text-muted);
-}
-
-.input-with-icon input {
-  min-width: 0;
-  flex: 1;
-  border: 0;
 }
 
 .identity-file-input {
@@ -2430,31 +2418,83 @@ textarea:focus-visible {
   border-top: 1px solid var(--line);
 }
 
-.host-editor-section:first-child {
-  padding-top: 0;
-  border-top: 0;
+.host-editor .field {
+  font-size: 12px;
 }
 
-.host-editor-section-title {
+.host-editor .field :is(input, select, textarea) {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-primary);
+}
+
+.host-editor .field :is(input, select, textarea):focus {
+  border-color: var(--focus);
+}
+
+.host-editor :is(.field-hint, .field-error, .host-editor-header p) {
+  font-size: 12px;
+}
+
+.host-editor-section :is(h3, summary) {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 13px;
-  color: var(--accent);
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
 }
 
-.host-editor-section-title h3 {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0;
+.host-editor-section h3 svg {
+  color: var(--focus);
+}
+
+.host-editor-section summary {
+  min-height: 32px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.host-editor-section[open] summary svg {
+  transform: rotate(90deg);
+}
+
+.host-editor-section .host-editor-section-grid {
+  margin-top: 12px;
 }
 
 .host-editor-section-grid {
   display: grid;
+  min-width: 0;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 14px 12px;
+}
+
+@media (max-width: 380px) {
+  .host-editor-section-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.host-agent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.host-editor .field input:disabled {
+  background: var(--management-bg);
+}
+
+.host-editor input:disabled::placeholder {
+  color: var(--text-secondary);
+}
+
+.host-editor :is(summary, button):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
 }
 
 .field-hint,
@@ -2543,19 +2583,6 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
-.input-with-leading-icon {
-  display: flex;
-  align-items: center;
-  padding-left: 10px;
-  color: var(--text-muted);
-}
-
-.input-with-leading-icon input {
-  min-width: 0;
-  flex: 1;
-  border: 0;
-}
-
 .theme-select-wrap {
   display: flex;
   align-items: center;
@@ -2580,23 +2607,6 @@ textarea:focus-visible {
 .theme-swatch-amber { background: var(--warning); }
 .theme-swatch-ocean { background: var(--info); }
 .theme-swatch-slate { background: var(--text-muted); }
-
-.host-editor-security {
-  display: flex;
-  grid-column: 1 / -1;
-  align-items: flex-start;
-  gap: 7px;
-  margin: 0;
-  padding-top: 2px;
-  color: var(--text-muted);
-  font-size: 10px;
-  line-height: 1.45;
-}
-
-.host-editor-security svg {
-  flex: 0 0 auto;
-  color: var(--accent);
-}
 
 .history-heading,
 .history-row {

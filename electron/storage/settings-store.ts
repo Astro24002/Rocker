@@ -120,7 +120,7 @@ function isHostSort(value: unknown): value is AppSettings["hostSort"] {
   return value === "name-asc" || value === "name-desc" || value === "recent" || value === "favorites"
 }
 
-function normalizeHostThemeOverrides(value: unknown): AppSettings["hostThemeOverrides"] {
+export function normalizeHostThemeOverrides(value: unknown): AppSettings["hostThemeOverrides"] {
   if (!isRecord(value)) return {}
   const result: AppSettings["hostThemeOverrides"] = {}
   for (const [hostId, themeId] of Object.entries(value)) {

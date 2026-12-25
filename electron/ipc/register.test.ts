@@ -679,6 +679,19 @@ describe("registerIpcHandlers", () => {
     expect(harness.other.webContents.send).not.toHaveBeenCalled()
   })
 
+  it("passes validated host themes and explicit resets to settings storage", async () => {
+    const harness = createHarness()
+    registerIpcHandlers(harness.dependencies)
+    await invokeFrom(21, ipcChannels.settingsUpdate, {
+      hostThemeOverrides: { a: "paper", b: "dracula", c: "forest", invalid: "missing", ["x".repeat(129)]: "paper" }
+    })
+    expect(harness.settings.update).toHaveBeenLastCalledWith({ hostThemeOverrides: { a: "paper", b: "dracula", c: "forest" } })
+    await invokeFrom(21, ipcChannels.settingsUpdate, { hostThemeOverrides: [] })
+    expect(harness.settings.update).toHaveBeenLastCalledWith({})
+    await invokeFrom(21, ipcChannels.settingsUpdate, { hostThemeOverrides: {} })
+    expect(harness.settings.update).toHaveBeenLastCalledWith({ hostThemeOverrides: {} })
+  })
+
   it("applies updated reconnect settings to the connection manager", async () => {
     const harness = createHarness()
     const nextSettings = {

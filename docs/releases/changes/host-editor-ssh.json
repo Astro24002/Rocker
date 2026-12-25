@@ -1,0 +1,21 @@
+{
+  "summary": "主机编辑器将名称和地址放在 SSH 配置上方，同时展示密码与私钥，优先使用已选私钥。保留高级设置，隔离跨主机的文件选择结果，修复主机主题更新被设置 IPC 丢弃。",
+  "code": [
+    "src/features/hosts/HostEditor.tsx",
+    "src/i18n/en.ts",
+    "src/i18n/zh-CN.ts",
+    "src/styles/components.css",
+    "src/styles/layout.css",
+    "electron/ipc/settings-handlers.ts",
+    "electron/storage/settings-store.ts",
+    "scripts/verify-electron-local.mjs"
+  ],
+  "docs": ["docs/architecture.md"],
+  "tests": [
+    "src/features/hosts/HostEditor.test.tsx",
+    "src/app/App.test.tsx",
+    "electron/ipc/register.test.ts"
+  ],
+  "verification": "Linux 首测复现缺少 SSH 分区、主题更新被丢弃、双输入和移除私钥缺失、迟到的选钥结果跨主机。npm test -- src/features/hosts/HostEditor.test.tsx electron/ipc/register.test.ts src/app/App.test.tsx 复测 252 项通过。Chromium 预览发现浅色抽屉背景异常，修正后复查英文深色、中文浅色、350px 宽度、键盘操作、主题重置和字符集回显。npm run verify 通过，1437 项通过，默认跳过独立 SSH 长测 1 项，12 个历史存储版本通过。node scripts/verify-openssh-local.mjs --agent --electron 通过，含私钥失败交互、主机主题重启回读及真实 PTY 首次直连。",
+  "risk": "选择私钥会清空本次输入的密码。字符集仅保存偏好，未新增转码。无需迁移。当前 Linux 未覆盖 Windows/macOS 安装、系统文件选择器和外部主机。"
+}
