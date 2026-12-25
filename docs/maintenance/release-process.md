@@ -31,6 +31,8 @@
 ### SSH 内存复核
 
 - `--release-gate` 独占参数，保持客户端与测试服务同进程。仅接受 `ROCKER_SOAK_SUMMARY`；RC 与正式版时长见上表。每轮清理前的 RSS 进入中位数计算，基准区间为 `[5, 10)` 分钟，正式版末段为 `[25, 30]` 分钟。跨过截止时间才完成的轮次仍检查操作与清理，不用其超时样本补齐末段。分钟日志与退出时的内存不是门槛读数。
+- v0.8.2 维护版的 `cycleMemory` 使用同一轮清理前的内存快照。`initial` 为前 5 分钟（不含第 5 分钟，短测只到截止时刻），`baseline`、`final` 与上面的 RSS 窗口完全一致；缺样为 `null`。每段的 `samples` 是实际轮数，`medians` 分别给出 `rss`、`heapTotal`、`heapUsed`、`external`、`arrayBuffers` 的中位数（字节）。分别比较各字段，不相加；初始段只用于了解预热，不参与增长率。隔离服务单列 `fixture.cycleMemory`。3 分钟短测没有基准和末段。
+- 复核时先比较两次的轮数、起始和基准读数，再核对末段绝对值、比值以及各分钟清理后的活跃资源。若出现差异，不可用某一轮的基准配另一轮末段。`check-soak-log.mjs` 继续识别此前没有 `cycleMemory` 的日志；提供该字段时会检查分段样本数、读数和与 `rssMedians` 的一致性。旧记录不能补推同轮堆内存，也不能代替新源码实测。
 - CI 用 `pipefail` 保留测试退出状态，再执行 `node scripts/check-soak-log.mjs soak.log`。两项都必须成功：汇总在 Vitest 完成断言前输出，单有汇总不能算通过。核对连续分钟记录、每轮一次重连、零失败、清理后转发计数、最终资源回基线和 RSS 比值。重复、截断、混入诊断记录、缺样或错用时长均拒绝。短测的两个中位数和比值必须为 `null`。
 - 从 `ssh-soak-<SHA>-<run_id>-<run_attempt>` 下载对应尝试，逐次核对 `soak-source.txt` 中的源码、运行编号、Node 版本以及锁文件、`soak.log` 的 SHA-256，保留首次失败的标准输出和错误。检查提前中断时可能只有部分材料，不得拼接补齐。在对应源码下本机重查默认要求 30 分钟；只有复核已确认的 RC 标签推送时才为检查命令提供原有的 `GITHUB_EVENT_NAME=push` 和 `GITHUB_REF=refs/tags/vX.Y.Z-rc.N`。另查原运行的退出状态，日志检查不证明来源或进程正常退出。
 - 排查波动时在同一源码和环境分别执行 `npm run test:soak` 与 `npm run test:soak -- --isolate-fixture`，默认各 30 分钟。保留首次和重跑日志，比较轮数、重连、清理后计数及分段读数。隔离模式只输出 `ROCKER_SOAK_DIAGNOSTIC` 汇总：`rssMedians` 是客户端测试进程，`fixture.rssMedians` 是测试服务子进程；分钟记录的 `memory` 和 `fixtureMemory` 分别含 RSS、堆和外部内存，单位字节。两个进程各自含 Node 运行时，客户端还含 Vitest，不能简单加减或当作已安装 Electron 的占用。

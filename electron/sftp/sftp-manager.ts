@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { lstat as lstatLocal, mkdir as mkdirLocal, readdir as readdirLocal } from "node:fs/promises"
 import { commitDownload, commitUpload, localVersion, remoteVersion, verifyCommittedFile, type FileVersion } from "./file-commit"
 import { TransferQueue } from "./transfer-queue"
+import { isDownloadName } from "./download-name"
 import { verifyCopy } from "./integrity"
 import { basename, dirname as dirnameLocal, join as joinLocal, posix } from "node:path"
 import type { Client, FileEntryWithStats, SFTPWrapper } from "ssh2"
@@ -256,7 +257,7 @@ export class SftpManager {
     const destinationExists = await this.remotePathExists(record, normalizedNextPath)
     this.assertWorkspaceCurrent(record)
     if (destinationExists) throw new Error("Remote destination already exists")
-    return this.enqueueMove(record.info.workspaceId, record.info.hostId, normalizedPath, normalizedNextPath, basename(normalizedPath), kind, owner)
+    return this.enqueueMove(record.info.workspaceId, record.info.hostId, normalizedPath, normalizedNextPath, posix.basename(normalizedPath), kind, owner)
   }
 
   public async remove(workspaceId: string, path: string, kind: "file" | "directory", owner: RuntimeOwner): Promise<void> {
@@ -325,7 +326,7 @@ export class SftpManager {
     }))
     this.assertWorkspaceCurrent(record)
     const selectionId = randomUUID()
-    const name = basename(normalizedRemotePath)
+    const name = posix.basename(normalizedRemotePath)
     this.selections.set(selectionId, {
       selectionId,
       workspaceId,
@@ -1023,7 +1024,7 @@ async function collectRemoteDirectory(sftp: SFTPWrapper, rootPath: string, signa
     for (const entry of entries) {
       assertTransferActive(signal)
       if (entry.filename === "." || entry.filename === "..") continue
-      assertSafeTransferName(entry.filename)
+      if (!isDownloadName(entry.filename)) throw new Error("Invalid local destination name in remote folder")
       const nextSegments = [...pathSegments, entry.filename]
       const sourcePath = joinRemotePath(directoryPath, [entry.filename])
       if (entry.attrs.isDirectory()) {
@@ -1115,7 +1116,8 @@ function toDirectoryEntry(parentPath: string, entry: FileEntryWithStats): SftpDi
 
 export function normalizeRemotePath(value: string): string {
   if (Buffer.byteLength(value, "utf8") > MAX_REMOTE_PATH_BYTES || value.includes("\u0000")) throw new Error("Invalid remote path")
-  const candidate = value.trim() || "/"
+  // Whitespace belongs to the remote name. Trimming can redirect remove/rename to a sibling.
+  const candidate = value || "/"
   if (candidate.split("/").some((segment) => segment === "..")) throw new Error("Remote path traversal is not allowed")
   return posix.resolve("/", candidate)
 }

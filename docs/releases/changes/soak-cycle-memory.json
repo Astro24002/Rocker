@@ -1,0 +1,8 @@
+{
+  "summary": "R01：SSH 压测在同一轮清理前记录初始、基准和末段的内存中位数与样本数；隔离测试服务单列，保留原 RSS 门槛。",
+  "code": ["electron/ssh/terminal-soak.ts", "scripts/check-soak-log.mjs"],
+  "docs": ["docs/maintenance/release-process.md", "docs/maintenance/2026-12-22-legacy-audit.md", "docs/product-roadmap.md"],
+  "tests": ["electron/ssh/soak-diagnostics.test.ts", "tests/soak-runner.test.ts", "tests/soak-evidence.test.ts"],
+  "verification": "定向 68 项通过。Linux 180 秒同进程短测 107 次重连，零失败，资源回基线；历史日志回读通过。见维护台账第 18 节。",
+  "risk": "只改压测及证据检查，无客户端存储迁移。采样保留对象会影响测试进程，不能用历史结果代替相同版本的 CI 30 分钟实测。未确认历史波动根因。"
+}

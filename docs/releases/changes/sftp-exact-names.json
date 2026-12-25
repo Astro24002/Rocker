@@ -1,0 +1,14 @@
+{
+  "summary": "F03：保留 SFTP 远端路径和本地目录名的有效空格，避免删除、改名和递归复制误操作近似名称；自动下载前拒绝无效名称。",
+  "code": [
+    "electron/sftp/sftp-manager.ts", "electron/sftp/download-name.ts", "electron/ipc/sftp-handlers.ts",
+    "src/features/sftp/SftpWorkspacePage.tsx", "src/app/bridge.ts", "scripts/verify-openssh-local.mjs"
+  ],
+  "docs": ["docs/architecture.md", "docs/product-roadmap.md", "docs/maintenance/2026-12-22-legacy-audit.md"],
+  "tests": [
+    "electron/sftp/sftp-manager.integration.test.ts", "electron/sftp/download-name.test.ts",
+    "electron/ipc/register.test.ts", "src/features/workspace/WorkspaceLandingViews.test.tsx"
+  ],
+  "verification": "Linux：误删、路径、浏览和改名四项先失败后通过；空下载名回归首测失败后通过。node scripts/verify-openssh-local.mjs --agent 复测 ROCKER_SFTP_EXACT_NAMES=PASS，见维护台账第 17 节。",
+  "risk": "无需迁移，不恢复历史误删。Windows 名称规则只做平台参数测试；原生安装、文件系统别名与授权外部主机未验。回退后避免操作仅末尾空格不同的远端项。"
+}

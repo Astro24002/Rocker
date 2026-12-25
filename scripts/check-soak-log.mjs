@@ -5,6 +5,32 @@ import { DEFAULT_SOAK_DURATION_MS, parseSoakArgs } from './run-soak.mjs'
 
 const positive = value => Number.isSafeInteger(value) && value > 0
 
+function checkCycleMemory({ cycleMemory, iterations, rssMedians }) {
+  if (cycleMemory === undefined) return // Archived summaries predate per-window diagnostics.
+  let count = 0
+  for (const name of ['initial', 'baseline', 'final']) {
+    const window = cycleMemory?.[name]
+    if (name !== 'initial' && rssMedians[name] === null) {
+      if (window !== null) throw new Error('Unexpected short-run cycle memory window')
+      continue
+    }
+    const memory = window?.medians
+    if (!positive(window?.samples) || !positive(memory?.rss) ||
+        (name !== 'initial' && memory.rss !== rssMedians[name])) {
+      throw new Error('Missing or inconsistent SSH cycle memory')
+    }
+    // Even sample counts can produce half-byte medians.
+    for (const field of ['heapTotal', 'heapUsed', 'external', 'arrayBuffers']) {
+      const value = memory[field]
+      if (typeof value !== 'number' || value < 0 || !Number.isSafeInteger(value * 2)) {
+        throw new Error('Invalid SSH cycle memory median')
+      }
+    }
+    count += window.samples
+  }
+  if (count > iterations) throw new Error('Invalid SSH cycle memory sample count')
+}
+
 function checkCycle(record, forwarding, results) {
   if (record.mode !== 'shared' || record.fixture || record.fixtureMemory) throw new Error('Expected shared SSH soak')
   if (record.failures !== 0 || !positive(record.iterations) || record.reconnects !== record.iterations) {
@@ -56,6 +82,7 @@ export function checkSoakLog(text, env = process.env) {
   } else if (baseline !== null || final !== null || summary.finalRssGrowthRatio !== null) {
     throw new Error('Short SSH checks cannot establish RSS growth')
   }
+  checkCycleMemory(summary)
   return summary
 }
 
