@@ -44,6 +44,8 @@ Before upgrading, quit Rocker and back up the data directory. Keep the backup pr
 
 **Code, documentation, tests and release records must evolve together.** Start every session with [AGENTS.md](AGENTS.md). Follow the [change policy](docs/maintenance/change-policy.md) and run `npm run check:sync` to check the actual diff before handoff.
 
+For each product UI change, review an interactive browser prototype first. After your confirmation, record the design and implementation plan, then change the product page. See the [UI-first workflow](docs/design/README.md#ui-变更先行流程).
+
 Use Node.js 24.x (24.15 or newer), npm 10+ and a full checkout with tags. Develop routine features and fixes directly on `main`. Verify locally, commit, push and check CI. Pull requests are optional for routine work. Use temporary branches to isolate major refactors, experiments or parallel work. Cut `release/vX.Y.Z` from a verified main commit. Branch version fixes from that release line and port them back to main. Use the matching release tag to reproduce a shipped version.
 
 Use an isolated test account for development. A development build can share the installed app's data directory.

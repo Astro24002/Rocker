@@ -53,7 +53,7 @@ export function checkChanges(changes, read, previous) {
     }
     for (const field of ['code', 'docs', 'tests']) {
       const paths = entry?.[field]
-      if (!Array.isArray(paths) || !paths.length) {
+      if (!Array.isArray(paths) || (field !== 'code' || code.size > 0) && !paths.length) {
         errors.push(`${path}: missing ${field}`)
         continue
       }

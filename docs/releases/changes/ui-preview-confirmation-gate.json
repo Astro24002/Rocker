@@ -1,0 +1,13 @@
+{
+  "summary": "为产品界面变更规定先做可交互浏览器原型并取得用户确认，之后才写设计说明、实施计划和正式 UI；强调演示状态不代表真实 SSH/SFTP/PF 行为。",
+  "code": ["scripts/check-sync.mjs"],
+  "docs": [
+    "CONTRIBUTING.md",
+    "README.md",
+    "README.zh-CN.md",
+    "docs/maintenance/change-policy.md"
+  ],
+  "tests": ["tests/change-sync.test.ts"],
+  "verification": "npm run check:sync 通过。npm test -- tests/change-sync.test.ts 30 项通过。92 个修改文档中的相对链接目标存在。npm run verify 复测通过，1440 项通过、1 项长测跳过，Electron 构建和 12 个历史存储版本通过。首轮类型检查发现回归测试隐式 any，已显式标注并通过复验。该记录绑定流程文档与测试，不代表产品 UI 行为变化。",
+  "risk": "现有界面和已确认设计不因此自动重新打开或迁移。首次应用于新的 UI 请求时应先确认原型。"
+}

@@ -50,6 +50,25 @@ it('does not require artificial source changes for documentation or test mainten
   expect(checkChanges(new Map([[docs, 'A'], [tests, 'M']])).code).toBe(0)
 })
 
+it('allows an explicit empty code list for synchronized docs-only records', () => {
+  const entryPath = 'docs/releases/changes/docs-only.json'
+  const changes = new Map<string, string>([
+    ['CONTRIBUTING.md', 'M'],
+    ['docs/maintenance/change-policy.md', 'M'],
+    [tests, 'M'],
+    [entryPath, 'A']
+  ])
+  const entryData = {
+    code: [],
+    docs: ['CONTRIBUTING.md', 'docs/maintenance/change-policy.md'],
+    tests: [tests],
+    summary: 'Document the UI preview gate',
+    verification: 'Policy test passes',
+    risk: 'No product behavior changes'
+  }
+  expect(checkChanges(changes, (path: string) => path === entryPath ? JSON.stringify(entryData) : 'content')).toEqual({ code: 0, records: 1 })
+})
+
 it.each(['design/specs', 'design/plans', 'archive/implementation-reports', 'superpowers/specs', 'releases'])(
   'does not count docs/%s as current documentation for an implementation change', folder => {
     const { changes, check } = fixture()
@@ -104,6 +123,16 @@ it('keeps routine main pushes covered by CI and documented for new sessions', ()
   for (const path of ['AGENTS.md', 'CONTRIBUTING.md', 'docs/maintenance/release-process.md']) {
     expect(readFileSync(path, 'utf8'), path).toContain('直接在 `main`')
   }
+})
+
+it('requires browser preview and user confirmation before UI specs, plans or implementation', () => {
+  for (const path of ['AGENTS.md', 'CONTRIBUTING.md', 'docs/design/README.md', 'README.md', 'README.zh-CN.md']) {
+    const text = readFileSync(path, 'utf8')
+    expect(text, path).toMatch(/原型|prototype/i)
+    expect(text, path).toMatch(/确认|confirmation/i)
+  }
+  expect(readFileSync('AGENTS.md', 'utf8')).toContain('用户确认之前')
+  expect(readFileSync('docs/design/README.md', 'utf8')).toContain('`plans/`')
 })
 
 it('runs the gate before local verification and before CI installs dependencies', () => {
