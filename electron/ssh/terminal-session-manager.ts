@@ -4,6 +4,7 @@ import {
   ConnectionResolutionError,
   SshConnectionManager,
   type ConnectionEvent,
+  type ConnectionAcquireRequest,
   type ConnectionLease
 } from "./connection-manager"
 import { TerminalOutputPump } from "./terminal-output-pump"
@@ -48,6 +49,7 @@ export interface TerminalSessionManagerOptions {
 }
 
 interface SessionRecord {
+  firstLogin?: ConnectionAcquireRequest["firstLogin"]
   request: TerminalOpenRequest
   state: TerminalSessionState
   channelGeneration: number
@@ -131,6 +133,16 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
     return this.sessions.get(sessionId)?.request.hostId
   }
 
+  public activeSessions(): TerminalSessionInfo[] {
+    return [...this.sessions.values()]
+      .filter(record => ["connected", "connecting", "restoring", "reconnecting"].includes(record.state))
+      .map(record => this.info(record))
+  }
+
+  public firstLoginName(sessionId: string): string | undefined {
+    return this.sessions.get(sessionId)?.firstLogin?.profile.name
+  }
+
   public resourceSnapshot(): TerminalResourceSnapshot {
     let channels = 0
     let outputPumps = 0
@@ -166,7 +178,7 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
     if (this.restoreAdmissions.delete(runtimeOwnerKey(owner))) this.scheduleQueueDrain()
   }
 
-  public async open(request: TerminalOpenRequest): Promise<TerminalSessionInfo> {
+  public async open(request: TerminalOpenRequest, firstLogin?: ConnectionAcquireRequest["firstLogin"]): Promise<TerminalSessionInfo> {
     if (!isValidSessionId(request.sessionId)) throw new Error("Invalid session identifier")
     if (!isValidDimensions(request.cols, request.rows)) throw new Error("Invalid terminal dimensions")
     if (!isRuntimeOwner(request.owner)) throw new Error("Invalid runtime owner")
@@ -174,6 +186,7 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
 
     const isWorkspaceRestore = request.restorePriority !== undefined
     const record: SessionRecord = {
+      firstLogin,
       request: { ...request },
       state: isWorkspaceRestore ? "restoring" : "connecting",
       channelGeneration: 0,
@@ -189,11 +202,13 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
     try {
       return await this.queueStart(record, isWorkspaceRestore ? "restored-new-shell" : undefined, attempt)
     } catch (error) {
-      if (error instanceof TerminalStartInvalidatedError && this.isCurrent(record) && record.recoveryDesired) {
+      if (!firstLogin && error instanceof TerminalStartInvalidatedError && this.isCurrent(record) && record.recoveryDesired) {
         return this.waitForRecovery(record)
       }
-      if (isTerminalCancellation(error) || !this.isCurrent(record)) throw error
-      await this.handleStartFailure(record, attempt, error)
+      if (this.isCurrent(record)) {
+        await this.handleStartFailure(record, attempt, error)
+        if (firstLogin && this.isCurrent(record)) await this.close(request.sessionId)
+      }
       throw error
     }
   }
@@ -400,7 +415,10 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
   ): Promise<TerminalSessionInfo> {
     this.assertCurrentAttempt(record, attempt)
     if (!record.lease) {
+      const firstLogin = record.firstLogin
+      delete record.firstLogin
       const lease = await this.options.connections.acquire({
+        ...(firstLogin ? { firstLogin } : {}),
         hostId: record.request.hostId,
         owner: record.request.owner,
         kind: "terminal",

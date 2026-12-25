@@ -1,7 +1,8 @@
 import { lstat, readdir } from "node:fs/promises"
-import { basename, join, posix as pathPosix, resolve } from "node:path"
+import { join, resolve } from "node:path"
 import { app, BrowserWindow, dialog } from "electron"
 import type { SftpDirectory } from "../sftp/types"
+import { isDownloadName } from "../sftp/download-name"
 import { ipcChannels } from "./bridge-contract"
 import type { IpcDependencies, RegisterRequest } from "./dependencies"
 import { assertCurrentOwner, assertOwnedSession, currentOwnerForWebContents, assertId, isPlainRecord, requireHost } from "./guards"
@@ -93,7 +94,7 @@ export function registerSftpHandlers(dependencies: IpcDependencies, handle: Regi
     if (typeof remotePath !== "string" || typeof suggestedName !== "string") throw new Error("Invalid SFTP download request")
     if (localDirectory !== undefined) {
       if (typeof localDirectory !== "string" || localDirectory.trim().length === 0) throw new Error("Invalid local destination directory")
-      if (suggestedName === "." || suggestedName === ".." || basename(suggestedName) !== suggestedName || pathPosix.basename(suggestedName) !== suggestedName || suggestedName.includes("\\") || suggestedName.includes("\u0000")) {
+      if (!isDownloadName(suggestedName) || suggestedName.includes("\\")) {
         throw new Error("Invalid local destination name")
       }
       const destinationPath = join(resolve(localDirectory), suggestedName)
@@ -127,6 +128,12 @@ export function registerSftpHandlers(dependencies: IpcDependencies, handle: Regi
     assertId(taskId, "SFTP transfer")
     await dependencies.sftp.cancelTransfer(taskId, owner)
   })
+  handle(ipcChannels.sftpDismissTransfer, async (event, taskId: unknown, attempt: unknown) => {
+    const owner = currentOwnerForWebContents(dependencies, event.sender.id)
+    assertId(taskId, "SFTP transfer")
+    if (typeof attempt !== "number" || !Number.isSafeInteger(attempt) || attempt < 1) throw new Error("Invalid SFTP transfer attempt")
+    await dependencies.sftp.dismissTransfer(taskId, attempt, owner)
+  })
   handle(ipcChannels.sftpRetryTransfer, async (event, taskId: unknown) => {
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
     assertId(taskId, "SFTP transfer")
@@ -135,7 +142,7 @@ export function registerSftpHandlers(dependencies: IpcDependencies, handle: Regi
 }
 
 async function listLocalDirectory(requestedPath: string | undefined): Promise<SftpDirectory> {
-  const directoryPath = resolve(requestedPath?.trim() || app.getPath("desktop"))
+  const directoryPath = resolve(requestedPath || app.getPath("desktop"))
   const directory = await lstat(directoryPath)
   if (!directory.isDirectory()) throw new Error("Local path is not a directory")
   const entries = await readdir(directoryPath, { withFileTypes: true })

@@ -62,7 +62,7 @@ try {
   await writeFile(entry, `
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { chmod, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, readdir, readlink, stat, symlink, writeFile } from "node:fs/promises"
 import { createConnection, createServer } from "node:net"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -193,6 +193,8 @@ try {
   const content = Buffer.from("fixture-content\\0".repeat(4096))
   await writeFile(join(upload, "nested", "payload.bin"), content)
   await writeFile(join(upload, ".hidden"), "hidden fixture")
+  await writeFile(join(upload, "report"), "keep")
+  await writeFile(join(upload, "report "), "edit")
   const selection = await sftp.selectUpload("files", remote, upload, owner)
   await completed(await sftp.upload(selection.selectionId, false, owner, true))
   const download = join(directory, "download")
@@ -203,11 +205,36 @@ try {
   assert.equal(digest(await readFile(join(download, "nested", "payload.bin"))), digest(content))
   assert.equal(digest(await readFile(join(upload, "nested", "payload.bin"))), digest(content))
   assert.equal(await readFile(join(download, ".hidden"), "utf8"), "hidden fixture")
+  assert.equal(await readFile(join(download, "report"), "utf8"), "keep")
+  assert.equal(await readFile(join(download, "report "), "utf8"), "edit")
+  const reports = join(remote, "upload")
+  await sftp.rename("files", join(reports, "report "), join(reports, "renamed "), owner)
+  assert.equal(await readFile(join(reports, "renamed "), "utf8"), "edit")
+  await sftp.remove("files", join(reports, "renamed "), "file", owner)
+  assert.equal(await readFile(join(reports, "report"), "utf8"), "keep")
+  assert.ok(!(await readdir(reports)).includes("renamed "))
+  process.stdout.write("ROCKER_SFTP_EXACT_NAMES=PASS upload,download,rename,remove\\n")
   const remoteFile = join(remote, "upload", "nested", "payload.bin")
   const localFile = join(download, "nested", "payload.bin")
   await chmod(remoteFile, 0o640)
   await chmod(localFile, 0o640)
   await writeFile(join(upload, "nested", "payload.bin"), "replacement")
+  const changed = await sftp.selectUpload("files", join(remote, "upload", "nested"), join(upload, "nested", "payload.bin"), owner)
+  assert.equal((await sftp.upload(changed.selectionId, false, owner)).kind, "overwrite-required")
+  await chmod(remoteFile, 0o600)
+  const conflict = await sftp.upload(changed.selectionId, true, owner)
+  assert.equal(conflict.kind, "started")
+  await waitFor(() => sftp.listTransfers(owner).some(task => task.id === conflict.task.id && task.status === "failed" && task.error?.includes("Destination changed")))
+  await sftp.dismissTransfer(conflict.task.id, 1, owner)
+  assert.equal(digest(await readFile(remoteFile)), digest(content))
+  assert.equal((await stat(remoteFile)).mode & 0o777, 0o600)
+  await chmod(remoteFile, 0o640)
+  const dangling = join(remote, "dangling")
+  await symlink("missing", dangling)
+  await assert.rejects(sftp.rename("files", remoteFile, dangling, owner), /Remote destination already exists/)
+  await assert.rejects(sftp.move("files", remoteFile, dangling, "file", owner), /Remote destination already exists/)
+  assert.equal(await readlink(dangling), "missing")
+  process.stdout.write("ROCKER_SFTP_CONFLICT=PASS permission-change,dangling-link,source-preserved\\n")
   const replacement = await sftp.selectUpload("files", join(remote, "upload", "nested"), join(upload, "nested", "payload.bin"), owner)
   assert.equal((await sftp.upload(replacement.selectionId, false, owner)).kind, "overwrite-required")
   assert.equal(digest(await readFile(remoteFile)), digest(content))

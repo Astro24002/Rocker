@@ -6,7 +6,8 @@ export async function prepareStartupWorkspace(
     loadWithStatus(): Promise<LoadResult<StoredWorkspaceDocument>>
     discardSessionRecords(): Promise<void>
   },
-  onFailure: (phase: "startup-load" | "startup-discard-sessions", error: unknown) => void
+  onFailure: (phase: "startup-load" | "startup-discard-sessions", error: unknown) => void,
+  onDiscarded?: (count: number) => void
 ): Promise<LoadResult<StoredWorkspaceDocument>> {
   let result: LoadResult<StoredWorkspaceDocument>
   try {
@@ -15,24 +16,27 @@ export async function prepareStartupWorkspace(
     onFailure("startup-load", error)
     return blockedWorkspace()
   }
-  if (result.status === "blocked" || !result.value.windows.some((window) => window.sessions.length > 0)) return result
+  if (result.status === "blocked") return result
+  const count = result.value.windows.reduce((sum, window) => sum + window.sessions.length, 0)
+  if (count === 0) return result
   try {
     await snapshots.discardSessionRecords()
-    return {
-      ...result,
-      value: {
-        version: result.value.version,
-        windows: result.value.windows.map(({ workspaceId, bounds, maximized }) => ({
-          workspaceId,
-          ...(bounds ? { bounds } : {}),
-          maximized,
-          sessions: []
-        }))
-      }
-    }
   } catch (error) {
     onFailure("startup-discard-sessions", error)
     return blockedWorkspace()
+  }
+  onDiscarded?.(count)
+  return {
+    ...result,
+    value: {
+      version: result.value.version,
+      windows: result.value.windows.map(({ workspaceId, bounds, maximized }) => ({
+        workspaceId,
+        ...(bounds ? { bounds } : {}),
+        maximized,
+        sessions: []
+      }))
+    }
   }
 }
 

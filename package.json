@@ -11,6 +11,11 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:electron": "vitest run --project=electron",
+    "test:storage": "node scripts/verify-storage-compatibility.mjs",
+    "audit:release": "node scripts/audit-release.mjs",
+    "release:check": "node scripts/check-release.mjs",
+    "check:sync": "node scripts/check-sync.mjs",
+    "verify": "npm run check:sync && npm run typecheck && npm test && npm run build && npm run test:storage",
     "test:soak": "node scripts/run-soak.mjs",
     "electron": "electron-vite dev",
     "dist": "npm run build && electron-builder --config electron-builder.yml --win --mac",
@@ -31,17 +36,22 @@
     "@types/react-dom": "^19.2.3",
     "@types/ssh2": "^1.15.5",
     "@vitejs/plugin-react": "^5.1.1",
-    "electron": "^43.4.0",
+    "electron": "^43.10.1",
     "electron-builder": "^26.15.3",
     "electron-vite": "^5.0.0",
     "jsdom": "^30.0.1",
     "lucide-react": "^0.468.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "sharp": "^0.35.3",
+    "sharp": "^0.35.6",
     "typescript": "^7.0.2",
-    "vite": "^7.3.6",
-    "vitest": "^4.1.10"
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "app-builder-lib@26.15.3": {
+      "semver@~7.7.3": "7.8.6"
+    }
   },
   "build": {
     "appId": "rocker",

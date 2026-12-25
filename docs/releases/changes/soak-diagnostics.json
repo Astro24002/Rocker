@@ -1,0 +1,8 @@
+{
+  "summary": "新增 SSH 长测分进程诊断，区分客户端测试进程与服务端内存；排除计划时长外的末段 RSS 样本，发布模式和 25% 上限不变。",
+  "code": ["scripts/run-soak.mjs", "scripts/soak-fixture.mjs", "electron/ssh/terminal-soak.ts", "electron/ssh/test-fixtures/ssh-server.ts", "electron/ssh/test-fixtures/soak-fixture.ts"],
+  "docs": ["CONTRIBUTING.md", "docs/product-roadmap.md", "docs/maintenance/release-process.md", "docs/maintenance/2026-12-22-legacy-audit.md"],
+  "tests": ["tests/soak-runner.test.ts", "electron/ssh/soak-diagnostics.test.ts", "electron/ssh/terminal-soak.test.ts"],
+  "verification": "类型检查、长测参数、采样边界、服务端与隔离回环共 21 项测试通过。首轮失败及短测见维护台账第 11 节。",
+  "risk": "进程隔离会影响吞吐和进程基线。短测不能解释历史 CI RSS 波动；仍需冻结提交的完整 30 分钟同负载验证。"
+}

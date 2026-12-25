@@ -147,6 +147,26 @@ describe("SftpManager", () => {
     expect(() => normalizeRemotePath("docs/../../etc")).toThrow("Remote path traversal is not allowed")
   })
 
+  it("keeps remote path whitespace distinct from separators and traversal", () => {
+    expect(normalizeRemotePath("/reports /item ")).toBe("/reports /item ")
+    expect(normalizeRemotePath("/reports/ \t")).toBe("/reports/ \t")
+    expect(normalizeRemotePath("/reports/. ")).toBe("/reports/. ")
+    expect(normalizeRemotePath("/reports/.. ")).toBe("/reports/.. ")
+    expect(normalizeRemotePath("")).toBe("/")
+  })
+
+  it.skipIf(process.platform === "win32")("deletes only the listed remote name with a trailing space", async () => {
+    const fixture = await createSshTestServer({ sftpFiles: { "/report": "keep", "/report ": "remove" } })
+    fixtures.push(fixture)
+    const { manager } = createManager(fixture.port)
+    await manager.open("exact", "fixture", owner)
+    const selected = (await manager.list("exact", "/", owner)).entries.find(entry => entry.name === "report ")
+    if (!selected) throw new Error("Missing spaced fixture entry")
+    await manager.remove("exact", selected.path, "file", owner)
+    const remaining = (await manager.list("exact", "/", owner)).entries.filter(entry => entry.name.startsWith("report"))
+    expect(remaining).toMatchObject([{ name: "report", size: 4 }])
+  })
+
   it("runs file and folder moves as non-blocking transfer tasks", async () => {
     const fixture = await createSshTestServer({ sftpFiles: { "/docs/guide.txt": "guide" } })
     fixtures.push(fixture)
@@ -166,6 +186,33 @@ describe("SftpManager", () => {
     const archive = await manager.list(workspace.workspaceId, "/archive", owner)
     expect(archive.entries.map((entry) => entry.name)).toContain("moved.txt")
   })
+
+  it("preserves both files when a move destination appears before retry", async () => {
+    const fixture = await createSshTestServer({ sftpFiles: { "/source": "keep source", "/external": "keep destination" } })
+    fixtures.push(fixture)
+    const { manager } = createManager(fixture.port)
+    await manager.open("move-conflict", "fixture", owner)
+    const move = await manager.move("move-conflict", "/source", "/out/target", "file", owner)
+    if (move.kind !== "started") throw new Error("Expected move task")
+    await waitFor(() => manager.listTransfers(owner)[0].status === "failed")
+    await manager.mkdir("move-conflict", "/out", owner)
+    await manager.rename("move-conflict", "/external", "/out/target", owner)
+    await manager.retryTransfer(move.task.id, owner)
+    await waitFor(() => !manager.activeTransferCount())
+    const directory = await mkdtemp(join(tmpdir(), "rocker-move-conflict-"))
+    temporaryDirectories.push(directory)
+    for (const [remote, expected] of [["/out/target", "keep destination"], ["/source", "keep source"]]) {
+      const path = join(directory, remote.slice(1).replace("/", "-"))
+      const selection = await manager.selectDownload("move-conflict", remote, path, owner)
+      await manager.download(selection.selectionId, false, owner)
+      await waitFor(() => !manager.activeTransferCount())
+      expect(await readFile(path, "utf8")).toBe(expected)
+    }
+    expect(manager.listTransfers(owner)[0]).toMatchObject({ status: "failed", attempt: 2, error: "Remote destination already exists" })
+    await manager.rename("move-conflict", "/out/target", "/external", owner)
+    await manager.retryTransfer(move.task.id, owner)
+    await waitFor(() => manager.listTransfers(owner)[0].status === "completed")
+  }, 10000)
 
   it("uploads and downloads real files with overwrite confirmation", async () => {
     const fixture = await createSshTestServer()
@@ -233,7 +280,7 @@ describe("SftpManager", () => {
     await expect(readFile(join(downloadPath, "nested", "build.txt"), "utf8")).resolves.toBe("nested output")
     expect((await readdir(downloadPath)).sort()).toEqual(["empty", "nested", "readme.txt"])
     expect((await stat(join(downloadPath, "empty"))).isDirectory()).toBe(true)
-  })
+  }, 10_000) // Two independent 3s transfers plus setup and directory reads.
 
   it("retries a failed download and releases its lease after completion", async () => {
     const fixture = await createSshTestServer({ sftpFiles: { "/retry.txt": "retry succeeds" } })
@@ -324,7 +371,7 @@ describe("SftpManager", () => {
     const skipped = await manager.selectUpload("copies", "/", path, owner)
     expect(await manager.upload(skipped.selectionId, "skip", owner)).toEqual({ kind: "skipped" })
     expect(manager.resourceSnapshot()).toMatchObject({ selections: 0, transfers: 2 })
-  })
+  }, 10_000) // Upload and download each retain their own 3s deadline.
 
   it("still allows keeping both when a regular file collides with a directory", async () => {
     const fixture = await createSshTestServer()
@@ -427,8 +474,11 @@ describe("SftpManager", () => {
       const selection = await manager.selectDownload("waiting", "/README.txt", destination, other)
       await manager.download(selection.selectionId, false, other, true)
       expect(manager.listTransfers(other)[0].status).toBe("queued")
+      expect(manager.activeTransfers()).toHaveLength(5)
+      expect(manager.activeTransfers()).toContainEqual({ hostId: "fixture", direction: "download", status: "queued" })
       await withDeadline(manager.releaseWebContents(owner.webContentsId), "release busy window", 3000)
       await waitFor(() => manager.listTransfers(other)[0].status === "completed")
+      expect(manager.activeTransfers()).toEqual([])
       expect(await readFile(destination, "utf8")).toBe("Rocker SFTP fixture\n")
       expect(manager.listTransfers(owner)).toEqual([])
       expect(connectionManager.resourceSnapshot()).toMatchObject({ connections: 1, leases: 1 })
@@ -458,6 +508,10 @@ describe("SftpManager", () => {
     await waitFor(() => manager.listTransfers(owner)[0].status === "failed")
     expect(manager.listTransfers(owner)[0]).toMatchObject({ attempt: 2, error: expect.stringContaining("Destination changed") })
     expect(await readFile(target, "utf8")).toBe("external changes")
+    await manager.dismissTransfer(started.task.id, 2, owner)
+    expect(manager.listTransfers(owner)).toEqual([])
+    expect(await readFile(target, "utf8")).toBe("external changes")
+    expect((await manager.list("retry-conflict", "/", owner)).entries.some(entry => entry.name === "README.txt")).toBe(true)
   })
 
   it("runs concurrent Host transfers and cancellation only stops the selected task", async () => {
@@ -465,7 +519,7 @@ describe("SftpManager", () => {
     barriers.push(barrier)
     barrier.hold("/first.bin")
     barrier.hold("/second.bin")
-    const fixture = await createSshTestServer({ sftpWriteBarrier: barrier, sftpFiles: { "/first.bin": "old data" } })
+    const fixture = await createSshTestServer({ sftpWriteBarrier: barrier, sftpFiles: { "/first.bin": "old data", "/spare": "another file" } })
     fixtures.push(fixture)
     const { manager, connectionManager } = createManager(fixture.port)
     const workspace = await manager.open("00000000-0000-4000-8000-000000000107", "fixture", owner)
@@ -498,6 +552,16 @@ describe("SftpManager", () => {
     const heldResources = fixture.resourceSnapshot()
     expect(heldResources).toMatchObject({ sftpChannels: 2, sftpHandles: 2 })
     expect(heldResources.sftpWritesWaiting).toBeGreaterThanOrEqual(2)
+
+    const other = { webContentsId: 42, rendererGeneration: 1 }
+    try {
+      await manager.open("other-window", "fixture", other)
+      await expect(manager.rename("other-window", "/spare", "/second.bin", other)).rejects.toThrow("destination is busy")
+      await manager.rename("other-window", "/spare", "/other", other)
+    } finally {
+      await manager.releaseOwner(other)
+      await connectionManager.releaseOwner(other)
+    }
 
     const cancellation = manager.cancelTransfer(first.task.id, owner)
     let cancellationError: unknown

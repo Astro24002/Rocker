@@ -95,7 +95,7 @@ export async function verifyCommittedFile(
 }
 
 export async function commitUpload(
-  sftp: SFTPWrapper, path: string, options: FileCommit & { cleanupCancelled(path: string): Promise<void> }
+  sftp: SFTPWrapper, path: string, options: FileCommit & { cleanupOnFreshChannel(path: string): Promise<void> }
 ): Promise<FileVersion> {
   const { signal, size, overwrite, write } = options
   const original = await remoteVersion(sftp, path, signal)
@@ -108,11 +108,15 @@ export async function commitUpload(
   try {
     await sftpOperation<void>(sftp, signal, done => sftp.close(handle, err => done(err, undefined)))
     await write(temporary)
-    const written = await remoteVersion(sftp, temporary, signal)
+    let written = await remoteVersion(sftp, temporary, signal)
     checkLength(written, size)
     if (original && (original.mode & 0o777) !== (written.mode & 0o777)) {
       await sftpOperation<void>(sftp, signal, done => sftp.chmod(temporary, original.mode & 0o777, err => done(err, undefined)))
-      written.mode = original.mode
+      written = await remoteVersion(sftp, temporary, signal)
+      checkLength(written, size)
+      if (!Number.isInteger(written.mode) || (written.mode & 0o777) !== (original.mode & 0o777)) {
+        throw new Error("Cannot preserve destination permissions")
+      }
     }
     checkTarget(original, await remoteVersion(sftp, path, signal), overwrite)
     await sftpOperation<void>(sftp, signal, done => {
@@ -131,11 +135,18 @@ export async function commitUpload(
     committed = true
     return written
   } finally {
-    if (!committed && signal.aborted) {
-      await options.cleanupCancelled(temporary).catch(() => undefined)
-    } else if (!committed) {
+    if (!committed && !signal.aborted) {
       const cleanup = AbortSignal.any([signal, AbortSignal.timeout(2000)])
-      await sftpOperation<void>(sftp, cleanup, done => sftp.unlink(temporary, err => done(err, undefined))).catch(() => undefined)
+      try {
+        await sftpOperation<void>(sftp, cleanup, done => sftp.unlink(temporary, err => done(err, undefined)))
+      } catch (error) {
+        // A missing file needs no cleanup. Do not repeat an explicit permission denial.
+        if (!(error instanceof Error && "code" in error && (error.code === 2 || error.code === 3))) {
+          await options.cleanupOnFreshChannel(temporary).catch(() => undefined)
+        }
+      }
+    } else if (!committed) {
+      await options.cleanupOnFreshChannel(temporary).catch(() => undefined)
     }
   }
 }

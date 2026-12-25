@@ -1,0 +1,12 @@
+{
+  "version": "0.8.2-rc.1",
+  "blockers": [
+    "H01/H02/F02/F03/B02: develop 4810e6c 已复验，待在候选提交确认主机恢复、SFTP 冲突与精确名称、发布说明保护",
+    "D01: 打包链仍有依赖告警，待按候选锁文件复审并记录处置",
+    "R01: 开发分支长测通过，待核对候选源码的演练记录，不能用 RC 短测替代正式版长测",
+    "N01: 原生平台和授权外部主机未验收，未授权例外"
+  ],
+  "windows": { "status": "NOT RUN", "evidence": "" },
+  "macos": { "status": "NOT RUN", "evidence": "" },
+  "externalHosts": { "status": "NOT RUN", "evidence": "" }
+}

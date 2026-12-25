@@ -12,6 +12,90 @@ const directories: string[] = []
 afterEach(async () => { await Promise.all(directories.splice(0).map((path) => rm(path, { force: true, recursive: true }))) })
 
 describe("SFTP cancellation ownership", () => {
+  it("keeps retry data but not settled attempts after a burst of cancellations and failures", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "rocker-sftp-retention-"))
+    directories.push(directory)
+    const source = join(directory, "upload.txt")
+    await writeFile(source, "payload")
+    let opening = true
+    let stalled = true
+    const release = vi.fn(async () => undefined)
+    const manager = new SftpManager({
+      acquire: async ({ signal }) => {
+        if (opening) return { id: "browser", owner, connectionId: "transport", kind: "sftp" }
+        if (stalled) await new Promise<void>(resolve => signal?.addEventListener("abort", () => resolve(), { once: true }))
+        throw new Error("transfer unavailable")
+      },
+      release, onEvent: () => () => undefined, getClientForConnection: vi.fn()
+    })
+    await manager.open("workspace", "host-a", owner)
+    opening = false
+    const batch = async () => {
+      const ids: string[] = []
+      for (let i = 0; i < 500; i++) {
+        const selection = await manager.selectUpload("workspace", "/", source, owner)
+        const result = await manager.upload(selection.selectionId, true, owner)
+        if (result.kind !== "started") throw new Error("Expected upload task")
+        ids.push(result.task.id)
+      }
+      return ids
+    }
+    try {
+      const cancelled = await batch()
+      expect(manager.resourceSnapshot()).toMatchObject({ transfers: 500, activeTransfers: 3 })
+      for (const id of [cancelled[0], cancelled[499]]) {
+        await expect(manager.dismissTransfer(id, 1, owner)).rejects.toThrow("active")
+      }
+      await Promise.all(cancelled.map(id => manager.cancelTransfer(id, owner)))
+      stalled = false
+      const failed = await batch()
+      await vi.waitFor(() => expect(manager.activeTransferCount()).toBe(0))
+      const tasks = manager.listTransfers(owner, "workspace")
+      expect(tasks.filter(task => task.status === "cancelled")).toHaveLength(500)
+      expect(tasks.filter(task => task.status === "failed")).toHaveLength(500)
+      for (const id of [cancelled[0], failed[0]]) {
+        await expect(manager.retryTransfer(id, owner)).resolves.toMatchObject({ kind: "started", task: { id, attempt: 2 } })
+      }
+      await manager.close("workspace", owner)
+      expect(release).toHaveBeenCalledExactlyOnceWith("browser")
+      expect(manager.resourceSnapshot()).toMatchObject({ workspaces: 0, selections: 0, transfers: 1000, activeTransfers: 0 })
+      const records = [...manager["transfers"].values()]
+      expect({
+        controllers: records.filter(r => r.controller).length,
+        promises: records.filter(r => r.runPromise).length,
+        leases: records.filter(r => r.lease).length,
+        channels: records.filter(r => r.channel).length
+      }).toEqual({ controllers: 0, promises: 0, leases: 0, channels: 0 })
+      await expect(manager.dismissTransfer(failed[0], 1, owner)).rejects.toThrow("attempt")
+      await expect(manager.dismissTransfer(failed[0], 2, { ...owner, webContentsId: 2 })).rejects.toThrow("owned")
+      await expect(manager.dismissTransfer(failed[0], 2, { ...owner, rendererGeneration: 2 })).rejects.toThrow("owned")
+      await Promise.all(manager.listTransfers(owner).slice(1).map(task => manager.dismissTransfer(task.id, task.attempt, owner)))
+      expect(manager.listTransfers(owner)).toMatchObject([{ id: cancelled[0], attempt: 2 }])
+      await expect(manager.retryTransfer(failed[0], owner)).rejects.toThrow("not found")
+      await expect(manager.retryTransfer(cancelled[0], owner)).resolves.toMatchObject({ task: { attempt: 3 } })
+    } finally {
+      await manager.releaseOwner(owner)
+      expect(manager.resourceSnapshot().transfers).toBe(0)
+    }
+  })
+
+  it("waits for cancellation cleanup and never dismisses a newer retry", async () => {
+    const harness = await setup()
+    const { manager, taskId } = harness
+    await vi.waitFor(() => expect(harness.openChannel).toBeTypeOf("function"))
+    vi.mocked(harness.connections.acquire).mockRejectedValueOnce(new Error("transfer unavailable"))
+    const cancel = manager.cancelTransfer(taskId, owner)
+    const retry = manager.retryTransfer(taskId, owner)
+    const stale = expect(manager.dismissTransfer(taskId, 1, owner)).rejects.toThrow("attempt")
+    expect(manager.listTransfers(owner)).toMatchObject([{ status: "cancelled" }])
+    harness.openChannel!()
+    await vi.waitFor(() => expect(harness.channel.end).toHaveBeenCalled())
+    harness.channel.emit("close")
+    await Promise.all([cancel, retry, stale])
+    await vi.waitFor(() => expect(manager.listTransfers(owner)).toMatchObject([{ attempt: 2, status: "failed" }]))
+    await manager.releaseOwner(owner)
+  })
+
   it("expires completed transfers after one minute without closing the workspace", async () => {
     const manager = new SftpManager({
       acquire: async request => ({ id: "lease", connectionId: "transport", owner: request.owner, kind: "sftp" }),
@@ -20,7 +104,7 @@ describe("SFTP cancellation ownership", () => {
       getClientForConnection: () => ({
         sftp: (done: (err: null, value: SFTPWrapper) => void) => {
           const channel = Object.assign(new EventEmitter(), {
-            stat: (_path: string, cb: (err: Error) => void) => cb(Object.assign(new Error("missing"), { code: 2 })),
+            lstat: (_path: string, cb: (err: Error) => void) => cb(Object.assign(new Error("missing"), { code: 2 })),
             rename: (_source: string, _dest: string, cb: () => void) => cb(),
             end: () => channel.emit("close")
           })

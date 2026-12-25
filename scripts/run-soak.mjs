@@ -11,8 +11,13 @@ export function parseSoakArgs(args, env = process.env) {
     return { durationMs: rcPush ? 180_000 : DEFAULT_SOAK_DURATION_MS }
   }
   let durationMs = DEFAULT_SOAK_DURATION_MS
+  let isolateFixture = false
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index]
+    if (argument === "--isolate-fixture") {
+      isolateFixture = true
+      continue
+    }
     let value
     if (argument === "--duration-ms") {
       value = args[++index]
@@ -28,10 +33,10 @@ export function parseSoakArgs(args, env = process.env) {
       throw new Error(`Soak duration must be at least ${MIN_SOAK_DURATION_MS}ms`)
     }
   }
-  return { durationMs }
+  return isolateFixture ? { durationMs, isolateFixture } : { durationMs }
 }
 
-export function runSoak({ durationMs } = parseSoakArgs(process.argv.slice(2))) {
+export function runSoak({ durationMs, isolateFixture = false } = parseSoakArgs(process.argv.slice(2))) {
   const vitest = resolve("node_modules/vitest/vitest.mjs")
   const child = spawn(process.execPath, [
     vitest,
@@ -40,7 +45,8 @@ export function runSoak({ durationMs } = parseSoakArgs(process.argv.slice(2))) {
     "--project=electron"
   ], {
     cwd: resolve("."),
-    env: { ...process.env, ROCKER_SOAK: "1", ROCKER_SOAK_DURATION_MS: String(durationMs) },
+    env: { ...process.env, ROCKER_SOAK: "1", ROCKER_SOAK_DURATION_MS: String(durationMs),
+      ROCKER_SOAK_ISOLATE_FIXTURE: isolateFixture ? "1" : "0" },
     stdio: "inherit"
   })
 

@@ -1,6 +1,46 @@
 import { describe, expect, it } from "vitest"
 import { parseSoakArgs } from "../scripts/run-soak.mjs"
-import { computeRssMedians } from "../electron/ssh/terminal-soak"
+import { createSoakMemoryTracker } from "../electron/ssh/terminal-soak"
+
+function memory(rss: number): NodeJS.MemoryUsage {
+  return { rss, heapTotal: 70, heapUsed: 60, external: 20, arrayBuffers: 10 }
+}
+
+function computeRssMedians(samples: { elapsedMs: number; rss: number }[], durationMs: number) {
+  const tracker = createSoakMemoryTracker(durationMs)
+  for (const sample of samples) tracker.record(sample.elapsedMs, memory(sample.rss))
+  return tracker.summary().rssMedians
+}
+
+it("reports memory composition for exactly the same cycles as the RSS gate", () => {
+  const tracker = createSoakMemoryTracker(1_800_000)
+  tracker.record(299_999, memory(90))
+  tracker.record(300_000, { ...memory(100), heapUsed: 40, external: 12 })
+  tracker.record(599_999, { ...memory(120), heapUsed: 61, arrayBuffers: 6 })
+  tracker.record(600_000, memory(999))
+  tracker.record(1_499_999, memory(888))
+  tracker.record(1_500_000, memory(140))
+  tracker.record(1_800_000, memory(130))
+  tracker.record(1_800_001, memory(777))
+  expect(tracker.summary()).toEqual({
+    rssMedians: { baseline: 110, final: 135 },
+    cycleMemory: {
+      initial: { samples: 1, medians: memory(90) },
+      baseline: { samples: 2, medians: { ...memory(110), heapUsed: 50.5, external: 16, arrayBuffers: 8 } },
+      final: { samples: 2, medians: memory(135) }
+    }
+  })
+})
+
+it("allows short diagnostic samples without manufacturing RSS gate readings", () => {
+  const tracker = createSoakMemoryTracker(180_000)
+  tracker.record(178_000, memory(120))
+  tracker.record(180_001, memory(999))
+  expect(tracker.summary()).toEqual({
+    cycleMemory: { initial: { samples: 1, medians: memory(120) }, baseline: null, final: null },
+    rssMedians: { baseline: null, final: null }
+  })
+})
 
 it("uses only minutes 5–10 and the final five minutes, never substituting missing windows", () => {
   const samples = [
@@ -13,6 +53,12 @@ it("uses only minutes 5–10 and the final five minutes, never substituting miss
   expect(computeRssMedians(samples.slice(0, 3), 1_800_000)).toEqual({ baseline: 110, final: null })
 })
 
+it("does not let an overrun replace a missing final window or change its median", () => {
+  const overrun = { elapsedMs: 1_800_001, rss: 900 }
+  expect(computeRssMedians([overrun], 1_800_000).final).toBeNull()
+  expect(computeRssMedians([{ elapsedMs: 1_800_000, rss: 125 }, overrun], 1_800_000).final).toBe(125)
+})
+
 describe("terminal soak runner arguments", () => {
   it("defaults to the planned thirty-minute duration", () => {
     expect(parseSoakArgs([])).toEqual({ durationMs: 1_800_000 })
@@ -21,6 +67,12 @@ describe("terminal soak runner arguments", () => {
   it("accepts an explicit duration in either CLI form", () => {
     expect(parseSoakArgs(["--duration-ms=3000"])).toEqual({ durationMs: 3_000 })
     expect(parseSoakArgs(["--duration-ms", "3000"])).toEqual({ durationMs: 3_000 })
+  })
+
+  it("keeps isolated fixture diagnostics separate from release runs", () => {
+    expect(parseSoakArgs(["--isolate-fixture", "--duration-ms=3000"])).toEqual({ durationMs: 3000, isolateFixture: true })
+    expect(() => parseSoakArgs(["--isolate-fixture", "--release-gate"])).toThrow("Unknown soak option")
+    expect(() => parseSoakArgs(["--release-gate", "--isolate-fixture"])).toThrow("Unknown soak option")
   })
 
   it.each([

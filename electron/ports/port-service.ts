@@ -1,6 +1,6 @@
 import type { RemoteExecOptions } from "../ssh/types"
 import type { ConnectionLease, SshConnectionManager } from "../ssh/connection-manager"
-import { runtimeOwnerKey, type RuntimeOwner } from "../runtime/owner"
+import { runtimeOwnerKey, sameRuntimeOwner, type RuntimeOwner } from "../runtime/owner"
 import { parseListeningPorts } from "./linux-port-parser"
 import type { DiscoveredPort } from "./types"
 
@@ -76,8 +76,8 @@ export class PortService {
     await Promise.all([...this.workspaces].filter(([, record]) => record.owner.webContentsId === webContentsId).map(([key]) => this.closeKey(key)))
   }
 
-  public async releaseHost(hostId: string): Promise<void> {
-    await Promise.all([...this.workspaces].filter(([, record]) => record.hostId === hostId).map(([key]) => this.closeKey(key)))
+  public async releaseHost(hostId: string, owner: RuntimeOwner): Promise<void> {
+    await Promise.all([...this.workspaces].filter(([, record]) => record.hostId === hostId && sameRuntimeOwner(record.owner, owner)).map(([key]) => this.closeKey(key)))
   }
 
   private workspaceKey(workspaceId: string, owner: RuntimeOwner): string {

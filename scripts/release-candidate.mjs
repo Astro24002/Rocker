@@ -6,6 +6,7 @@ import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { RELEASE_ASSET_SUFFIXES, verifyReleaseAssets } from "./verify-release-assets.mjs"
 import { publishCandidate } from "./publish-candidate.mjs"
+import { checkRelease } from "./check-release.mjs"
 
 async function fingerprint(file) {
   const info = await lstat(file)
@@ -53,10 +54,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const proof = await packageProof("release", process.env.RUNNER_OS, source)
     await writeFile(`proof-${proof.platform}.json`, JSON.stringify(proof, null, 2))
   } else if (process.argv[2] === "publish") {
-    const tag = `v${version}`
-    if (process.env.GITHUB_EVENT_NAME !== "push" || process.env.GITHUB_REF !== `refs/tags/${tag}` || process.env.GITHUB_SHA !== commit) {
-      throw new Error("Publishing requires the matching version tag push and commit")
-    }
+    const { tag } = checkRelease(true)
     const proofs = await Promise.all(["Windows", "macOS"].map(async platform =>
       JSON.parse(await readFile(`proofs/proof-${platform}.json`, "utf8"))))
     const candidate = await verifyCandidate("release", proofs, source)

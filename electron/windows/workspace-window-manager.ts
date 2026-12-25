@@ -175,6 +175,10 @@ export class WorkspaceWindowManager {
     return this.workspaceByWebContentsId.get(ownerWebContentsId)
   }
 
+  public isLastWorkspace(id: number): boolean {
+    return this.workspaceByWebContentsId.size === 1 && this.workspaceByWebContentsId.has(id)
+  }
+
   public currentOwnerForWebContents(webContentsId: number): RuntimeOwner | undefined {
     return this.rendererGenerations.get(webContentsId)?.owner
   }

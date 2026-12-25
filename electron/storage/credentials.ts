@@ -190,6 +190,19 @@ export class CredentialVault {
     return this.run(async () => this.assertWritableUnlocked())
   }
 
+  // Under the main mutation queue, Vault mutations replace rather than mutate this map.
+  public prepareHostChange(hostId: string, writing: boolean): Promise<{ file: "vault.json" | "credentials.json"; rollback(): void }> {
+    return this.run(async () => {
+      if (await this.currentMode() === "vault") {
+        const before = this.requireUnlockedVault()
+        return { file: "vault.json", rollback: (): void => { this.vaultValues = before } }
+      }
+      if (writing || await this.read(this.key(hostId, "password")) !== undefined ||
+          await this.read(this.key(hostId, "passphrase")) !== undefined) this.assertKeychainAvailable()
+      return { file: "credentials.json", rollback: (): void => undefined }
+    })
+  }
+
   public importValues(values: CredentialValueMap): Promise<CredentialImportResult> {
     return this.run(async () => {
       assertCredentialValueMap(values)

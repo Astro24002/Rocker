@@ -1127,13 +1127,30 @@ describe("desktop workspace shell", () => {
       fireEvent.change(screen.getByLabelText("Authentication"), { target: { value: method } })
       fireEvent.change(screen.getByLabelText("Private key path"), { target: { value: "/keys/fixture" } })
     } else fireEvent.change(screen.getByLabelText("Password"), { target: { value: "fixture" } })
-    fireEvent.click(screen.getByRole("button", { name: "Save and connect" }))
+    fireEvent.click(screen.getByRole("button", { name: "Connect and save" }))
     await waitFor(() => expect(bridge.sessions.open).toHaveBeenCalledOnce())
-    expect(bridge.hosts.save).toHaveBeenCalledWith({
+    expect(bridge.hosts.save).not.toHaveBeenCalled()
+    expect(bridge.sessions.open.mock.calls[0][0]).toMatchObject({ firstLogin: {
       profile: expect.objectContaining({ id: bridge.sessions.open.mock.calls[0][0].hostId, host: "new.example", port: 2222,
         username: "deploy", authMethod: method, ...(method === "privateKey" ? { identityFile: "/keys/fixture" } : {}) }),
       credentials: method === "privateKey" ? {} : { password: "fixture" }
-    })
+    } })
+  })
+
+  it("keeps a failed direct target out of Hosts and workspace snapshots", async () => {
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined))
+    bridge.sessions.open.mockRejectedValueOnce(new Error("secret transport details"))
+    render(<App />)
+    const search = await screen.findByPlaceholderText("Find a host or ssh user@hostname")
+    fireEvent.change(search, { target: { value: "ssh deploy@new.example" } })
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }))
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "fixture" } })
+    fireEvent.click(screen.getByRole("button", { name: "Connect and save" }))
+    await screen.findByText(/Couldn’t complete sign-in/)
+    expect(screen.queryByText(/secret transport details/)).toBeNull()
+    expect(bridge.hosts.save).not.toHaveBeenCalled()
+    expect(JSON.stringify(bridge.workspace.save.mock.calls)).not.toContain("new.example")
+    expect(document.querySelector("[data-session-id]")).toBeNull()
   })
 
   it("keeps HostEditor save errors when the host mutation rejects", async () => {
@@ -2774,6 +2791,7 @@ function createBridge() {
       download: vi.fn(async () => ({ kind: "started" as const, task: undefined })),
       listTransfers: vi.fn(async (): Promise<SftpTransferTask[]> => []),
       cancelTransfer: vi.fn(async () => undefined),
+      dismissTransfer: vi.fn(async () => undefined),
       retryTransfer: vi.fn(async () => ({ kind: "started" as const, task: undefined }))
     },
     workspace: {

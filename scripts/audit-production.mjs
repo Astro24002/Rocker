@@ -16,22 +16,32 @@ function packageNameFromLockPath(path) {
 export function collectProductionPackages(lockfile) {
   const packages = new Map()
   for (const [path, metadata] of Object.entries(lockfile?.packages ?? {})) {
-    if (!path || metadata?.dev === true || typeof metadata?.version !== "string") continue
+    if (!path || metadata?.dev === true) continue
     const name = packageNameFromLockPath(path)
-    if (!name) continue
+    if (!name || typeof metadata?.version !== 'string' || !metadata.version.trim()) {
+      throw new Error('Incomplete production package in lockfile')
+    }
     packages.set(`${name}@${metadata.version}`, { name, version: metadata.version })
   }
 
+  if (!packages.size) throw new Error('Empty production package inventory')
   return [...packages.values()].sort((left, right) =>
     left.name.localeCompare(right.name) || left.version.localeCompare(right.version)
   )
 }
 
 export function findOsvVulnerabilities(report) {
-  if (!Array.isArray(report?.results)) return []
-  return report.results.flatMap((result) =>
-    Array.isArray(result?.vulns) ? result.vulns.filter((vulnerability) => vulnerability && typeof vulnerability === "object") : []
-  )
+  if (!Array.isArray(report?.results) || report.error) throw new Error('Incomplete OSV audit response')
+  return report.results.flatMap(result => {
+    // A clean OSV querybatch entry can be {}, but never an error or a partial page.
+    if (!result || typeof result !== 'object' || Array.isArray(result) ||
+        Object.keys(result).some(key => key !== 'vulns')) throw new Error('Invalid or incomplete OSV result')
+    const { vulns = [] } = result
+    if (!Array.isArray(vulns) || vulns.some(item => typeof item?.id !== 'string' || !item.id.trim())) {
+      throw new Error('Invalid OSV advisory')
+    }
+    return vulns
+  })
 }
 
 export function parseCurlResponse(output) {
@@ -110,7 +120,7 @@ export async function runOsvAudit({
 
   const vulnerabilities = findOsvVulnerabilities(report)
   if (vulnerabilities.length) {
-    const identifiers = vulnerabilities.map((vulnerability) => vulnerability.id ?? "unknown-advisory")
+    const identifiers = vulnerabilities.map((vulnerability) => vulnerability.id)
     throw new Error(`OSV audit found vulnerabilities: ${identifiers.join(", ")}`)
   }
   return vulnerabilities

@@ -1,0 +1,8 @@
+{
+  "summary": "本机 Electron 回环等待实际 IPC 结果后再验证 SFTP 失败重试及清除、SSH 与 PF 历史和首次登录保存。只改验收工具。",
+  "code": ["scripts/verify-electron-local.mjs"],
+  "docs": ["CONTRIBUTING.md", "docs/maintenance/2026-12-22-legacy-audit.md"],
+  "tests": ["tests/electron-verification.test.ts"],
+  "verification": "首次回环清除断言遇到第 2 次任务仍在运行。独立复现异步谓词提前返回，修正后 4 项回归通过，node scripts/verify-openssh-local.mjs --agent --electron 在 Linux 通过。见维护台账第 15 节。",
+  "risk": "不修改客户端或存储；回退会恢复验收竞态。无头环境的原生退出对话框为替身，Windows/macOS 和外部主机未验。"
+}

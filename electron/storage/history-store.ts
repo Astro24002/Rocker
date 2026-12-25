@@ -106,6 +106,7 @@ function normalizeHistoryItem(value: unknown): ConnectionHistoryItem | undefined
   return {
     id: value.id,
     hostId: value.hostId,
+    ...(isBoundedString(value.attemptName, 256) ? { attemptName: value.attemptName } : {}),
     ...(value.kind ? { kind: value.kind } : {}),
     ...(typeof value.parentId === "string" ? { parentId: value.parentId } : {}),
     connectedAt: value.connectedAt,

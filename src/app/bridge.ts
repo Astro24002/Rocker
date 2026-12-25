@@ -1,4 +1,4 @@
-import type { RockerBridge } from "../../electron/ipc/bridge-contract"
+import { toRendererHost, type RockerBridge } from "../../electron/ipc/bridge-contract"
 import type {
   AppBootstrapSnapshot,
   BootstrapHostProfile,
@@ -109,7 +109,7 @@ function createBrowserPreviewBridge(): RockerBridge {
       close: async () => undefined
     },
     hosts: {
-      list: async () => mockHosts,
+      list: async () => mockHosts.map(toRendererHost),
       chooseIdentityFile: async () => undefined,
       save: async ({ profile }) => {
         const existing = mockHosts.find((host) => host.id === profile.id)
@@ -139,14 +139,14 @@ function createBrowserPreviewBridge(): RockerBridge {
           notes: source.notes
         }
         mockHosts = [...mockHosts, duplicate]
-        return duplicate
+        return toRendererHost(duplicate)
       },
       setFavorite: async (id, favorite) => {
         const source = mockHosts.find((host) => host.id === id)
         if (!source) throw new Error("Host profile was not found")
         const updated = { ...source, favorite }
         mockHosts = mockHosts.map((host) => host.id === id ? updated : host)
-        return updated
+        return toRendererHost(updated)
       },
       remove: async (id) => { mockHosts = mockHosts.filter((host) => host.id !== id) },
       importSshConfig: async () => [],
@@ -269,7 +269,7 @@ function createBrowserPreviewBridge(): RockerBridge {
     // Browser preview only: this in-memory route never represents a real SSH/SFTP connection.
     sftp: {
       listLocal: async (path): Promise<SftpDirectory> => ({
-        path: path?.trim() || "/Users/rock/Desktop",
+        path: path || "/Users/rock/Desktop",
         entries: [
           { name: "Documents", path: "/Users/rock/Desktop/Documents", type: "directory", modifiedAt: new Date(0).toISOString() },
           { name: "Downloads", path: "/Users/rock/Desktop/Downloads", type: "directory", modifiedAt: new Date(0).toISOString() },
@@ -284,7 +284,7 @@ function createBrowserPreviewBridge(): RockerBridge {
       list: async (workspaceId, path): Promise<SftpDirectory> => {
         const workspace = mockSftpWorkspaces.get(workspaceId)
         if (!workspace) throw new Error("SFTP workspace was not opened")
-        const normalized = path === "." ? "/home/rock" : path.trim() || "/"
+        const normalized = path === "." ? "/home/rock" : path || "/"
         return {
           path: normalized.startsWith("/") ? normalized : `/${normalized}`,
           entries: normalized === "/home/rock" ? [
@@ -306,6 +306,7 @@ function createBrowserPreviewBridge(): RockerBridge {
       download: async (): Promise<SftpTransferStartResult> => { throw new Error("SFTP downloads are unavailable in browser preview") },
       listTransfers: async (): Promise<SftpTransferTask[]> => [],
       cancelTransfer: async () => undefined,
+      dismissTransfer: async () => undefined,
       retryTransfer: async (): Promise<SftpTransferStartResult> => { throw new Error("SFTP transfers are unavailable in browser preview") }
     },
     workspace: {
@@ -401,15 +402,10 @@ async function createPreviewBootstrapSnapshot(): Promise<AppBootstrapSnapshot> {
       ]
     },
     workspace: { health: previewHealth("workspace"), value: mockWorkspace },
-    hosts: { health: previewHealth("hosts"), value: mockHosts.map(toPreviewBootstrapHostProfile) },
+    hosts: { health: previewHealth("hosts"), value: mockHosts.map(toRendererHost) },
     credentials: { health: previewHealth("credentials") },
     hostKeys: { health: previewHealth("hostKeys") }
   }
-}
-
-function toPreviewBootstrapHostProfile(profile: HostProfile): BootstrapHostProfile {
-  const { identityFile: _identityFile, ...safeProfile } = profile
-  return { ...safeProfile, hasIdentityFile: Boolean(profile.identityFile) }
 }
 
 function normalizePreviewHostProfile(profile: HostSaveProfile, existing: HostProfile | undefined): HostProfile {

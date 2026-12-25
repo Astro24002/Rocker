@@ -1,0 +1,8 @@
+{
+  "summary": "新会话按仓库规则工作，本地验证和 CI 按 Git 差异核对代码、文档、测试、发布记录。",
+  "code": ["scripts/check-sync.mjs", "package.json", ".github/workflows/build.yml"],
+  "docs": ["CONTRIBUTING.md", "docs/maintenance/change-policy.md"],
+  "tests": ["tests/change-sync.test.ts"],
+  "verification": "首次实跑拒绝未登记的 36 个实现文件。模拟事件发现 HEAD 位于正式标签时多回退一版，修正后五种本机模拟通过；npm test -- tests/change-sync.test.ts tests/packaging.test.ts tests/release-policy.test.ts 复测通过 57 项。",
+  "risk": "路径检查不证明测试覆盖了正确行为。工作流合入前不具备远端约束，必需检查须另行启用。"
+}

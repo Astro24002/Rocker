@@ -8,6 +8,31 @@ import { homedir } from "node:os"
 import { basename, join } from "node:path"
 import ssh2 from "ssh2"
 
+// An async waitForFunction predicate can stop polling on the Promise itself.
+// Await each IPC result in Node, including when the request never settles.
+export async function waitForBridge(check, label, timeoutMs = 10_000) {
+  let timer
+  let next
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Timed out waiting for ${label}`)), timeoutMs)
+  })
+  try {
+    while (await Promise.race([check(), timeout]) !== true) {
+      await Promise.race([new Promise(resolve => { next = setTimeout(resolve, 50) }), timeout])
+    }
+  } finally {
+    clearTimeout(timer)
+    clearTimeout(next)
+  }
+}
+
+function waitForSshHistory(page, count) {
+  return waitForBridge(() => page.evaluate(async expected => {
+    const history = await window.rocker.history.list()
+    return history.filter(item => item.kind === 'ssh' && item.outcome === 'connected' && !item.endedAt).length === expected
+  }, count), `${count} active SSH history entries`)
+}
+
 // Run via verify-openssh-local.mjs --electron after building. All data lives in the daemon fixture.
 export async function verifyElectron({ repository, directory, username, port, fingerprint, agentSocket }) {
   assert.equal(process.platform, "linux")
@@ -23,6 +48,19 @@ export async function verifyElectron({ repository, directory, username, port, fi
       timeout: 15000
     })
     try {
+      // The headless backend cannot answer OS dialogs. Stub only the quit confirmation.
+      await app.evaluate(({ dialog }) => {
+        const original = dialog.showMessageBox.bind(dialog)
+        globalThis.rockerQuitPrompts = []
+        dialog.showMessageBox = async (...args) => {
+          const options = args.at(-1)
+          if (options.message !== "Quit Rocker?") return original(...args)
+          globalThis.rockerQuitPrompts.push(options)
+          const response = globalThis.cancelNextQuit ? 0 : 1
+          globalThis.cancelNextQuit = false
+          return { response, checkboxChecked: false }
+        }
+      })
       assert.equal(await app.evaluate(({ app }) => app.getPath("userData")), userData)
       const page = await app.firstWindow({ timeout: 15000 })
       page.setDefaultTimeout(10000)
@@ -34,12 +72,29 @@ export async function verifyElectron({ repository, directory, username, port, fi
     }
   }
 
-  const first = await launch()
-  try {
-    assert.equal(await first.page.evaluate(async () => (await window.rocker.hosts.list()).length), 0)
-    assert.equal(await first.page.locator(".terminal-connection-overlay, [data-session-id]").count(), 0)
-  } finally {
-    await first.app.close()
+  const diagnostics = async () => (await readFile(join(userData, "diagnostics.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line))
+  for (const stale of [false, true]) {
+    if (stale) {
+      const sessionId = randomUUID()
+      await writeFile(join(userData, "workspace.json"), JSON.stringify({ version: 1, windows: [{
+        workspaceId: randomUUID(), activeSessionId: sessionId, maximized: false,
+        sessions: [{ sessionId, hostId: "old-host", label: "stale-private-label", cols: 80, rows: 24 }]
+      }] }))
+    }
+    const first = await launch()
+    try {
+      assert.equal(await first.page.evaluate(async () => (await window.rocker.hosts.list()).length), 0)
+      assert.equal(await first.page.locator(".terminal-connection-overlay, [data-session-id]").count(), 0)
+    } finally {
+      await first.app.close()
+    }
+    const events = await diagnostics()
+    const ready = events.findLast(event => event.action === "bootstrap-ready")
+    assert.equal(ready?.details.hostCount, 0)
+    assert.equal(ready?.details.sessionCount, 0)
+    assert.equal(events.some(event => event.action === "startup-sessions-discarded" && event.details.count === 1), stale)
+    assert.equal(events.some(event => event.category === "session" || event.category === "connection"), false)
+    assert.doesNotMatch(JSON.stringify(events), /stale-private-label|old-host/)
   }
   const identityFile = join(directory, "identity")
   const plainIdentity = join(directory, "no-passphrase")
@@ -170,8 +225,19 @@ export async function verifyElectron({ repository, directory, username, port, fi
       await window.rocker.credentials.enableVault(vaultPassword)
       await window.rocker.hosts.save({ profile, credentials: { passphrase: "fixture-passphrase" } })
     }, { profile, vaultPassword })
+    const retained = await page.evaluate(async id => {
+      const hosts = window.rocker.hosts
+      const listed = (await hosts.list()).find(item => item.id === id)
+      const favorite = await hosts.setFavorite(id, true)
+      const restored = await hosts.setFavorite(id, false)
+      if (![listed, favorite, restored].every(item => item?.hasIdentityFile === true && !("identityFile" in item))) return false
+      await hosts.save({ profile: restored })
+      return true
+    }, profile.id)
+    assert.equal(retained, true, "Expected redacted host views before key authentication")
     const probe = await page.evaluate(id => window.rocker.hosts.testConnection(id), profile.id)
     assert.equal(probe.status, "reachable", probe.reason)
+    console.log("ROCKER_HOST_VIEW=PASS list,favorite,redacted-save,key-auth")
     const secondProfile = { ...profile, name: "Second", id: randomUUID(), identityFile: plainIdentity }
     await page.evaluate(profile => window.rocker.hosts.save({ profile }), secondProfile)
     // Some headless Linux runners have no Desktop directory. Use only the isolated fixture.
@@ -202,6 +268,26 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await home.waitFor()
     const standalone = page.locator('.session-content-host:visible')
     const id = await standalone.getAttribute("data-session-id")
+    // Exercise the real bridge against a missing directory inside the isolated loopback fixture.
+    const source = join(desktop, 'retry.txt')
+    await writeFile(source, 'keep source')
+    await page.evaluate(async ({ id, source, destination }) => {
+      const selection = await window.rocker.sftp.chooseUpload(id, destination, source)
+      await window.rocker.sftp.upload(selection.selectionId, false)
+    }, { id, source, destination: join(desktop, 'absent') })
+    await button('Retry transfer').press('Enter')
+    await waitForBridge(() => page.evaluate(async id => {
+      const [task] = await window.rocker.sftp.listTransfers(id)
+      return task?.attempt === 2 && task.status === 'failed'
+    }, id), 'failed SFTP attempt 2')
+    await page.setViewportSize({ width: 900, height: 640 })
+    const footer = standalone.locator('.sftp-transfer-footer')
+    await footer.getByRole('button', { name: 'Clear transfer record and retry data' }).press('Enter')
+    await footer.waitFor({ state: 'detached' })
+    assert.deepEqual(await page.evaluate(id => window.rocker.sftp.listTransfers(id), id), [])
+    assert.equal(await readFile(source, 'utf8'), 'keep source')
+    await page.setViewportSize(viewport)
+    console.log('ROCKER_SFTP_DISMISS=PASS failed-upload,keyboard-retry,clear,source-preserved')
     const leftSource = page.getByRole('button', { name: /^Left pane source:/ })
     const rightSource = page.getByRole('button', { name: /^Right pane source:/ })
     await leftSource.click()
@@ -250,7 +336,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
     assert.equal(await page.locator('[data-session-id], .terminal-surface').count(), 0)
     await button("Hosts").click()
     await host.dblclick()
-    await page.waitForFunction(async () => (await window.rocker.history.list()).some(item => item.kind === "ssh" && item.outcome === "connected" && !item.endedAt))
+    await waitForSshHistory(page, 1)
     await checkTerminal(page, "FIRST")
     const firstSsh = button("SSH Fixture")
     const terminalRows = page.locator('.terminal-surface[data-visible="true"] .xterm-rows')
@@ -319,7 +405,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await menu(firstSsh, "Duplicate")
     const secondSsh = button("SSH Fixture (1)")
     await secondSsh.waitFor()
-    await page.waitForFunction(async () => (await window.rocker.history.list()).filter(item => item.kind === "ssh" && item.outcome === "connected" && !item.endedAt).length === 2)
+    await waitForSshHistory(page, 2)
     await checkTerminal(page, "SECOND")
     // Only this controlled fixture emits a shell integration signal. The client never types it.
     await page.keyboard.type("cd /tmp && printf '\\033]7;file://127.0.0.1/tmp\\007'", { delay: 15 })
@@ -381,7 +467,9 @@ export async function verifyElectron({ repository, directory, username, port, fi
     }
     await checkForward()
     await page.locator('.pf-parent').click()
-    await page.waitForFunction(async () => (await window.rocker.history.list()).filter(item => item.kind === 'pf' && item.endedAt).length >= 2)
+    await waitForBridge(() => page.evaluate(async () =>
+      (await window.rocker.history.list()).filter(item => item.kind === 'pf' && item.endedAt).length >= 2
+    ), 'two ended PF history entries')
     const history = await page.evaluate(async () => window.rocker.history.list())
     for (const kind of ['ssh', 'sftp', 'pf']) {
       const child = history.find(item => item.kind === kind)
@@ -428,8 +516,21 @@ export async function verifyElectron({ repository, directory, username, port, fi
       app.waitForEvent("window", { timeout: 10000 }), menu(secondSsh, "Duplicate in a new window")
     ])
     other.on("pageerror", error => errors.push(error.name))
-    await other.waitForFunction(async () => window.rocker && (await window.rocker.history.list()).filter(item => item.kind === "ssh" && item.outcome === "connected" && !item.endedAt).length === 2, undefined, { timeout: 10000 })
+    await other.waitForFunction(() => window.rocker !== undefined, undefined, { timeout: 10000 })
+    await waitForSshHistory(other, 2)
     await checkTerminal(other, "WINDOW")
+    await app.evaluate(({ app }) => { globalThis.cancelNextQuit = true; app.quit() })
+    await page.waitForFunction(() => window.rocker !== undefined)
+    const prompt = await app.evaluate(async () => {
+      for (let i = 0; i < 100 && !globalThis.rockerQuitPrompts.length; i++) await new Promise(r => setTimeout(r, 20))
+      return globalThis.rockerQuitPrompts.at(-1)
+    })
+    assert.match(prompt.detail, /SSH \(2\)/)
+    assert.match(prompt.detail, /Port Forwarding \(1\)/)
+    assert.ok(prompt.detail.includes(`${localPort} → ${remotePort}`))
+    assert.doesNotMatch(prompt.detail, /SFTP/)
+    await checkTerminal(other, "CANCELLED_QUIT")
+    await checkForward()
     const blocked = await other.evaluate(async id => {
       try { await window.rocker.ports.removeProfile(id); return false }
       catch (error) { return error.message.includes("another window") }
@@ -477,8 +578,22 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await reopened.page.evaluate(password => window.rocker.credentials.unlockVault(password), vaultPassword)
     const result = await reopened.page.evaluate(id => window.rocker.hosts.testConnection(id), profile.id)
     assert.equal(result.status, "reachable", result.reason)
+    const direct = reopened.page
+    await direct.getByPlaceholder("Find a host or ssh user@hostname").fill(`ssh ${username}@localhost -p ${port}`)
+    await direct.getByRole("button", { name: "Connect", exact: true }).click()
+    await direct.getByLabel("Label", { exact: true }).fill("First login")
+    await direct.getByLabel("Address", { exact: true }).fill("127.0.0.1")
+    await direct.locator('.host-editor select:has(option[value="privateKey"])').selectOption("privateKey")
+    await direct.getByLabel("Private key path").fill(plainIdentity)
+    await direct.getByRole("button", { name: "Connect and save" }).click()
+    await checkTerminal(direct, "FIRST_LOGIN")
+    await waitForBridge(() => direct.evaluate(async () =>
+      (await window.rocker.hosts.list()).some(h => h.name === 'First login')
+    ), 'saved first-login host')
+    console.log("ROCKER_FIRST_LOGIN=PASS real-pty,saved-host,multi-window-quit-cancel")
   } finally {
     await reopened.app.close()
   }
-  console.log("ROCKER_ELECTRON_LOCAL=PASS first-launch,key-only,keyboard-auth,key-plus-code,Escape,Vault,probe,PF-scan-without-PTY,two-PTY,xterm-IO,SFTP-home,OSC7-per-PTY,SHA256-option,PF-discover-save-start,PF-page-close,PF-close-confirm-stub,PF-owner-guard,PF-overview-recency,duplicate-window,cold-restart,saved-rule,Trust,Vault-unlock")
+  assert.ok((await diagnostics()).some(event => event.action === "open-requested" && event.details.source === "direct"))
+  console.log("ROCKER_ELECTRON_LOCAL=PASS first-launch,stale-workspace,direct-login,key-only,keyboard-auth,key-plus-code,Escape,Vault,probe,PF-scan-without-PTY,two-PTY,xterm-IO,SFTP-home,OSC7-per-PTY,SHA256-option,PF-discover-save-start,PF-page-close,PF-close-confirm-stub,PF-owner-guard,PF-overview-recency,duplicate-window,cold-restart,saved-rule,Trust,Vault-unlock")
 }
