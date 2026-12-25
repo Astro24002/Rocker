@@ -1,12 +1,26 @@
 {
   "version": "0.8.2-rc.1",
-  "blockers": [
-    "H01/H02/F02/F03/B02: develop 4810e6c 已复验，待在候选提交确认主机恢复、SFTP 冲突与精确名称、发布说明保护",
-    "D01: 打包链仍有依赖告警，待按候选锁文件复审并记录处置",
-    "R01: 开发分支长测通过，待核对候选源码的演练记录，不能用 RC 短测替代正式版长测",
-    "N01: 原生平台和授权外部主机未验收，未授权例外"
-  ],
-  "windows": { "status": "NOT RUN", "evidence": "" },
-  "macos": { "status": "NOT RUN", "evidence": "" },
-  "externalHosts": { "status": "NOT RUN", "evidence": "" }
+  "blockers": [],
+  "review": {
+    "base": "6fec5ae94a55f4a49be596b74901adc9c44acc2e",
+    "scope": "仅 v0.8.2-rc.1；2026-12-25 维护者明确同意风险披露并要求自动门禁通过后预发布。不得用于后续版本。",
+    "regression": "H01/H02/F02/F03/B02：Linux 候选版本工作树定向 15 文件 300 项通过，含主机恢复、传输冲突、精确名称、发布说明和制品模拟。",
+    "audit": "D01：生产依赖审计 0 项，全量审计 1 高、6 中（打包链），未触发自动拦截。维护者接受本次打包残余风险，正式版重审。",
+    "soak": "R01：运行 51338991467 的开发长测仅供参考。RC1 按授权执行标签 CI 的 3 分钟门禁，不能替代正式版 30 分钟长测。"
+  },
+  "windows": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-25 仓库维护者在 RC1 发布确认中批准仅本次预发布例外；未实测，按下述内容公开披露。",
+    "disclosure": "Windows 原生安装、升级回退、系统凭据、退出确认及两小时桌面混合负载未验收。历史空配置首启报错在 Linux 未复现，Windows 仍待核验。"
+  },
+  "macos": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-25 仓库维护者在 RC1 发布确认中批准仅本次预发布例外；未实测，按下述内容公开披露。",
+    "disclosure": "macOS 原生安装、升级回退、系统凭据、退出确认及两小时桌面混合负载未验收；未使用 Developer ID 签名和公证。"
+  },
+  "externalHosts": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-25 仓库维护者在 RC1 发布确认中批准仅本次预发布例外；未实测，按下述内容公开披露。",
+    "disclosure": "授权外部主机尚未验收，Linux 本机 OpenSSH 回环不能代表所有服务器和网络环境。"
+  }
 }
