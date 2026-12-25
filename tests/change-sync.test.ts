@@ -98,6 +98,14 @@ it('chooses the PR base, previous push SHA or previous stable tag, never a relea
   expect(() => baseline(env, [], run, () => '{}')).toThrow('Missing push')
 })
 
+it('keeps routine main pushes covered by CI and documented for new sessions', () => {
+  const workflow = readFileSync('.github/workflows/build.yml', 'utf8')
+  expect(workflow).toMatch(/^  push:\s*branches: \[[^\]]*\bmain\b/m)
+  for (const path of ['AGENTS.md', 'CONTRIBUTING.md', 'docs/maintenance/release-process.md']) {
+    expect(readFileSync(path, 'utf8'), path).toContain('直接在 `main`')
+  }
+})
+
 it('runs the gate before local verification and before CI installs dependencies', () => {
   const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'))
   expect(scripts.verify).toMatch(/^npm run check:sync && /)

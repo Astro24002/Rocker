@@ -1,6 +1,6 @@
 # Rocker 开发规范
 
-**代码、文档、测试、发布记录四者同步演进。** 新会话先读 [AGENTS.md](AGENTS.md)。实现变更必须在同一 PR 中提交对应说明、测试和[待发布记录](docs/maintenance/change-policy.md)。
+**代码、文档、测试、发布记录四者同步演进。** 新会话先读 [AGENTS.md](AGENTS.md)。实现变更必须在同一次交付中包含对应说明、测试和[待发布记录](docs/maintenance/change-policy.md)。
 
 [文档中心](docs/README.md) · [架构与源码导航](docs/architecture.md) · [PR 检查单](.github/pull_request_template.md) · [发布手册](docs/maintenance/release-process.md)
 
@@ -10,14 +10,20 @@
 
 | 分支 | 从哪里创建 | 合入方式 |
 | --- | --- | --- |
-| `main` | 唯一长期开发主干 | 保持可构建、可运行；通过 PR 接收增量，验证后切发布分支 |
-| `feature/<主题>`、`fix/<问题>`、`chore/<主题>` | `origin/main` | 一个 PR 一个可独立回退的变更，合回 main |
+| `main` | 唯一长期开发主干 | 日常功能和常规修复直接在 `main` 开发，自审并验证后提交、推送，无需 PR |
+| 临时分支，如 `feature/<主题>` | `origin/main` | 大型重构、实验或并行任务需要隔离时使用，验证后合回 main，可选 PR |
 | `release/vX.Y.Z` | 已验证的 main 提交 | 同一条线准备 RC 和正式版，只接收版本修复、元数据和验收材料 |
 | `bugfix/vX.Y.Z/<主题>` | `origin/release/vX.Y.Z` | PR 回同一发布分支，再从 main 切工作分支移植修复并提 PR，关联两份 PR |
 
 发布修复应尽快同步到 main，不等整版发布。只移植修复及对应文档、测试和变更记录，不把旧版本号或验收决定带回主干。正式标签不可重用；已发布版本的后续修复要准备新补丁版本。
 
-`main`、`release/*` 禁止强推和删除。PR 是协作规范，不要求他人审批；单人维护也要完成自审。不要在共享分支 rebase，回退使用新的修复或 revert PR。临时分支在确认合并、无独有工作后清理。未获明确授权不推送 main、不打标签、不发布。
+## 日常开发
+
+1. 确认工作树和未提交改动，执行 `git fetch origin main`，核对 `git status -sb`。本地仅落后且工作树干净时用 `git merge --ff-only origin/main` 对齐。已有本地提交时检查其归属和推送范围。
+2. 按下方完成条件自审和验证，按可独立回退的主题提交。推送前核对 `git diff --check origin/main..HEAD`、`git log --oneline origin/main..HEAD` 和 `npm run check:sync`。确保本次验证覆盖实际提交的文件。
+3. 执行 `git push origin main`，核对远端 SHA 和对应的 Actions 结果。远端已前进时先取回、整合并重新验证。CI 失败时用后续提交修复或撤销，在通过前暂停从该提交切发布分支。
+
+`main`、`release/*` 禁止强推和删除。不改写共享历史。临时分支在确认合并、无独有工作后清理。遵从当次仅本地或暂不推送的要求。打标签和发布仍需单独授权。
 
 ## 代码与目录约定
 
@@ -48,7 +54,7 @@
 
 Electron 回环验收把 DOM 条件与异步 IPC 分开。`waitForFunction` 只检查同步条件；等待历史、主机或传输状态时，用 `scripts/verify-electron-local.mjs` 的 `waitForBridge` 串行读取实际结果。条件要明确返回 `true`；IPC 异常立即报告，未满足或请求悬挂默认 10 秒失败。不要用固定休眠代替结果检查。
 
-## 每个 PR 的完成条件
+## 每次变更的完成条件
 
 1. 写明复现、影响、优先级、验收标准及不做的事。故障修复先保留失败证据，再加回归用例；不把偶发失败靠重跑改写成首轮通过。
 2. 明确哪些说明会受到影响，按[文档维护规则](docs/README.md)同步更新。检查相对链接和命令，未发布的行为不写进正式版使用说明。
