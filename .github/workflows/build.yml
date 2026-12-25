@@ -2,7 +2,7 @@ name: desktop-build
 
 on:
   push:
-    branches: [main, develop, 'release/*']
+    branches: [main, 'release/*']
     tags: ['v*']
   pull_request:
   workflow_dispatch:

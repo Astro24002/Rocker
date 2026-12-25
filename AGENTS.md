@@ -6,7 +6,7 @@
 
 1. 读本文件、[开发规范](CONTRIBUTING.md)、[文档中心](docs/README.md)。按任务核对[产品路线](docs/product-roadmap.md)、[架构](docs/architecture.md)和[发布手册](docs/maintenance/release-process.md)。历史设计稿不是当前任务。
 2. 运行 `git status -sb`、`git rev-parse HEAD`、`git worktree list`，确认目标工作树和比较基线。保留已有修改。阅读实际实现和相关测试，明确问题、范围、验收标准与回退方式。
-3. 普通变更从 `origin/develop` 开分支。不要从包版本推断发布状态。未授权不得推送主分支、移动标签、发布或改变远端保护。
+3. `main` 是开发主干。普通变更从 `origin/main` 开工作分支，PR 回 main。版本修复从对应 `origin/release/vX.Y.Z` 切 `bugfix/vX.Y.Z/<主题>`，先合回该发布分支，再向 main 同步修复。不要从 develop 开发或用 main 尖端、包版本推断已发布版本。未授权不得推送主分支、移动标签、发布或改变远端保护。
 
 ## 一次变更同时交付
 

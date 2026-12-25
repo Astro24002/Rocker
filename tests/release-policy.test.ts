@@ -8,6 +8,15 @@ const { checkEvidence, checkRelease, releaseBranch } = await load("check-release
 const { releaseFindings } = await load("audit-release")
 const sha = "a".repeat(40)
 
+it("retains branch protection for the development trunk and release lines", () => {
+  const policy = JSON.parse(readFileSync(".github/rulesets/stable-branches.json", "utf8"))
+  expect(policy).toMatchObject({
+    target: "branch", enforcement: "active", bypass_actors: [],
+    conditions: { ref_name: { include: ["refs/heads/main", "refs/heads/release/*"], exclude: [] } }
+  })
+  expect(policy.rules).toEqual(expect.arrayContaining([{ type: "deletion" }, { type: "non_fast_forward" }]))
+})
+
 it("protects version tags against updates and deletion without preventing creation in the ruleset snapshot", () => {
   const policy = JSON.parse(readFileSync(".github/rulesets/version-tags.json", "utf8"))
   expect(policy).toMatchObject({
@@ -39,6 +48,11 @@ function fixture(version = "0.8.2-rc.1") {
 it.each(["0.8.2", "0.8.2-rc.1"])("accepts only a clean, frozen source for %s", version => {
   const { check, refs, tag, env } = fixture(version)
   expect(check(false).commit).toBe(sha)
+  for (const branch of ["main", "bugfix/v0.8.2/sftp", "release/v0.8.1"]) {
+    refs.branch = branch
+    expect(() => check(false)).toThrow("clean release/v0.8.2")
+  }
+  refs.branch = "release/v0.8.2"
   refs.status = " M package.json"
   expect(() => check(false)).toThrow("clean")
   refs.status = ""

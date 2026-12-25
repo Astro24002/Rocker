@@ -24,7 +24,7 @@
 
 **2026-12-25 · 已集成，可以准备发布分支，尚未发布。** [PR #2](https://github.com/Astro24002/Rocker/pull/2) 和 [PR #3](https://github.com/Astro24002/Rocker/pull/3) 已合入 `develop`（`4810e6c`，19 份记录）。[集成复核](releases/2026-12-25-v0.8.2-integration.md)通过。P0 F03 精确文件名修复已在真实 OpenSSH 回环复验。此前的[冻结前审查](releases/2026-12-23-v0.8.2-rc.1-preflight.md)保留为历史快照。
 
-**下一步：** 确认范围后从明确的 `develop` 提交切 `release/v0.8.2`，在该分支准备版本号、候选说明和验收证据。创建分支不发布。D01（打包链 1 高、6 中）、R01（候选长测）与 N01（原生及外部主机）仍需复核。见[准入草案](releases/v0.8.2-rc.1-admission.json)及[发布流程](maintenance/release-process.md#从开发到正式版)。
+**主干切换与候选准备：** 保留上述历史，后续从验证通过的 `main` 切 `release/v0.8.2`，在该分支准备版本号、说明和验收证据；`main` 可并行推进 v0.9.0。创建分支不发布。D01（打包链）、R01（候选长测）与 N01（原生及外部主机）见[准入草案](releases/v0.8.2-rc.1-admission.json)及[发布流程](maintenance/release-process.md#从开发到正式版)。
 
 ### 前期维护记录（按当时状态保留）
 

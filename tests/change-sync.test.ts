@@ -74,12 +74,23 @@ it('includes untracked files and handles whitespace without parsing display-form
   expect([...paths]).toEqual([['src/old name.ts', 'D'], ['src/new file.ts', 'A']])
 })
 
+it.each([
+  ['feature/terminal', 'origin/main'],
+  ['main', 'origin/main'],
+  ['', 'origin/main'],
+  ['release/v0.8.2', 'origin/release/v0.8.2'],
+  ['bugfix/v0.8.2/sftp', 'origin/release/v0.8.2']
+])('checks local %s against its integration target', (branch, expected) => {
+  const run = (cmd: string, ref: string) => cmd === 'branch' ? branch : ref
+  expect(baseline({}, [], run)).toBe(expected)
+  expect(baseline({}, ['v0.8.1'], run)).toBe('v0.8.1')
+})
+
 it('chooses the PR base, previous push SHA or previous stable tag, never a release candidate', () => {
   const sha = 'a'.repeat(40)
   const run = (cmd: string, ref: string) => cmd === 'tag' ? 'v1.0.1-rc.1\nv1.0.0\n' : ref
   const read = () => JSON.stringify({ pull_request: { base: { sha } }, before: sha })
-  const env = { GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/develop' }
-  expect(baseline({}, [], run)).toBe('origin/develop')
+  const env = { GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main' }
   expect(baseline(env, [], run, read)).toBe(sha)
   expect(baseline({ ...env, GITHUB_EVENT_NAME: 'pull_request' }, [], run, read)).toBe(sha)
   expect(baseline({ ...env, GITHUB_REF: 'refs/tags/v1.0.1' }, [], run, read)).toBe('v1.0.0')

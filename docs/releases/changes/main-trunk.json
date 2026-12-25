@@ -1,0 +1,8 @@
+{
+  "summary": "main 作为唯一开发主干，版本修复按目标发布分支核对差异；停止监听 develop 推送，保留发布分支和版本标签门槛。",
+  "code": ["scripts/check-sync.mjs", ".github/workflows/build.yml"],
+  "docs": ["CONTRIBUTING.md", "README.md", "README.zh-CN.md", "docs/maintenance/change-policy.md", "docs/maintenance/release-process.md", "docs/product-roadmap.md"],
+  "tests": ["tests/change-sync.test.ts", "tests/packaging.test.ts", "tests/release-policy.test.ts"],
+  "verification": "切换前分支基线和工作流的 6 项断言失败；修正实现及中间一次正则解析错误后，四项同步、打包、发布规则、制品和文档 5 个测试文件共 91 项通过。发布接口仅模拟。",
+  "risk": "旧克隆需获取 origin/main 及目标发布分支，异名修复分支显式指定比较基线。合并前保留旧分支；退役前核对 main 包含其提交。回退流程时先恢复对应引用和规则，禁止直接回退主干。无客户端或存储变化。"
+}

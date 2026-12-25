@@ -79,7 +79,12 @@ function git(...args) {
 export function baseline(env, args, run = git, read = path => readFileSync(path, 'utf8')) {
   if (args.length > 1 || args[0]?.startsWith('-')) throw new Error('Expected one base ref')
   const mergeBase = ref => run('merge-base', ref, 'HEAD').trim()
-  if (env.GITHUB_ACTIONS !== 'true') return mergeBase(args[0] ?? 'origin/develop')
+  if (env.GITHUB_ACTIONS !== 'true') {
+    if (args.length) return mergeBase(args[0])
+    const branch = run('branch', '--show-current').trim()
+    const release = /^release\/(v\d+\.\d+\.\d+)$/.exec(branch) ?? /^bugfix\/(v\d+\.\d+\.\d+)\/.+/.exec(branch)
+    return mergeBase(release ? `origin/release/${release[1]}` : 'origin/main')
+  }
   if (args.length) throw new Error('CI must use the event baseline')
   const event = JSON.parse(read(env.GITHUB_EVENT_PATH))
   if (env.GITHUB_EVENT_NAME === 'pull_request') return mergeBase(event.pull_request.base.sha)

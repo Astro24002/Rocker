@@ -163,7 +163,7 @@ describe("desktop packaging metadata", () => {
     const soakJob = workflow.slice(workflow.indexOf("\n  soak:"), workflow.indexOf("\n  package:"))
     const workflowConfig = parseYaml(workflow) as WorkflowConfig
 
-    expect(workflowConfig.on.push.branches).toEqual(["main", "develop", "release/*"])
+    expect(workflowConfig.on.push.branches).toEqual(["main", "release/*"])
     expect(workflowConfig.permissions.contents).toBe("read")
     expect(workflowConfig.jobs?.release?.permissions.contents).toBe("write")
     expect(workflow.match(/contents: write/g)).toHaveLength(1)
@@ -260,6 +260,7 @@ describe("desktop packaging metadata", () => {
     ["refs/tags/v1.0.0", "push", true],
     ["refs/tags/v0.7.2", "push", true],
     ["refs/heads/main", "push", false],
+    ["refs/heads/bugfix/v0.8.2/sftp", "push", false],
     ["refs/heads/develop", "push", false],
     ["refs/heads/release/v0.8.2", "push", false],
     ["refs/pull/5/merge", "pull_request", false],

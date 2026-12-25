@@ -5,7 +5,7 @@
   "bypass_actors": [],
   "conditions": {
     "ref_name": {
-      "include": ["refs/heads/main", "refs/heads/develop", "refs/heads/release/*"],
+      "include": ["refs/heads/main", "refs/heads/release/*"],
       "exclude": []
     }
   },

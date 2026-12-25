@@ -6,17 +6,18 @@
 
 ## 从哪里开始
 
-新工作从 `origin/develop` 开分支，PR **显式选择 develop**。默认分支 `main` 跟踪生产基线，不作为日常开发分支。先核对 [发布手册](docs/maintenance/release-process.md) 和 [问题台账](docs/maintenance/2026-12-22-legacy-audit.md)。
+[发布手册](docs/maintenance/release-process.md) · [问题台账](docs/maintenance/2026-12-22-legacy-audit.md)。`main` 是最新集成代码，不代表线上版本。线上问题以已发布的版本标签复现。不再维护 develop。
 
-| 分支 | 允许的变更 | 合入方式 |
+| 分支 | 从哪里创建 | 合入方式 |
 | --- | --- | --- |
-| `feature/<主题>`、`fix/<问题>`、`chore/<主题>` | 单个功能、缺陷或工具变更 | 目标 develop，一个 PR 一个可独立回退的变更 |
-| `develop` | 已验证的增量集成；不直接发布 | 在此切出 `release/vX.Y.Z` |
-| `release/vX.Y.Z` | 同一版本的 RC 与正式候选，限阻断修复、版本号、验收记录 | 通过 PR 收敛。发布后原提交合并回 main 和 develop，保留祖先关系 |
-| `hotfix/<问题>` | 从当前生产标签切出，最小化线上紧急修复 | 进入下一补丁版本的 release 分支；验证并发布后同样合并回 main 和 develop |
-| `main` | 已发布稳定源码 | 只接收已验证的生产基线，不混入开发功能 |
+| `main` | 唯一长期开发主干 | 保持可构建、可运行；通过 PR 接收增量，验证后切发布分支 |
+| `feature/<主题>`、`fix/<问题>`、`chore/<主题>` | `origin/main` | 一个 PR 一个可独立回退的变更，合回 main |
+| `release/vX.Y.Z` | 已验证的 main 提交 | 同一条线准备 RC 和正式版，只接收版本修复、元数据和验收材料 |
+| `bugfix/vX.Y.Z/<主题>` | `origin/release/vX.Y.Z` | PR 回同一发布分支，再从 main 切工作分支移植修复并提 PR，关联两份 PR |
 
-`main`、`develop`、`release/*` 禁止强推和删除。PR 是协作规范，不要求他人审批；单人维护也要完成自审。不要在共享分支 rebase，回退使用新的修复或 revert PR。未获明确授权不推送 main、不打标签、不发布。
+发布修复应尽快同步到 main，不等整版发布。只移植修复及对应文档、测试和变更记录，不把旧版本号或验收决定带回主干。正式标签不可重用；已发布版本的后续修复要准备新补丁版本。
+
+`main`、`release/*` 禁止强推和删除。PR 是协作规范，不要求他人审批；单人维护也要完成自审。不要在共享分支 rebase，回退使用新的修复或 revert PR。临时分支在确认合并、无独有工作后清理。未获明确授权不推送 main、不打标签、不发布。
 
 ## 代码与目录约定
 

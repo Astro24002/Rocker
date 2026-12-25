@@ -44,7 +44,7 @@ Before upgrading, quit Rocker and back up the data directory. Keep the backup pr
 
 **Code, documentation, tests and release records must evolve together.** Start every session with [AGENTS.md](AGENTS.md). Follow the [change policy](docs/maintenance/change-policy.md) and run `npm run check:sync` to check the actual diff before handoff.
 
-Use Node.js 24.x (24.15 or newer), npm 10+ and a full checkout with tags. Start new work from `develop`. `main` tracks production; use the matching release tag to reproduce a shipped version.
+Use Node.js 24.x (24.15 or newer), npm 10+ and a full checkout with tags. Start new work from `main`, the development trunk. Cut `release/vX.Y.Z` from a verified main commit. Branch version fixes from that release line and port them back to main. Use the matching release tag to reproduce a shipped version.
 
 Use an isolated test account for development. A development build can share the installed app's data directory.
 
