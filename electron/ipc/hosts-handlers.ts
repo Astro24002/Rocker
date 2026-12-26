@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { app, BrowserWindow, dialog } from "electron"
 import type { OpenDialogOptions } from "electron"
 import type { HostProfile } from "../storage/types"
+import { validInitialDirectory } from '../storage/host-store'
 import { sameRuntimeOwner } from "../runtime/owner"
 import { type BootstrapHostProfile, ipcChannels, toRendererHost, type HostSaveProfile, type HostKeyInventorySnapshot, type HostKeyRemovalRequest, type HostSaveRequest } from "./bridge-contract"
 import type { IpcDependencies, RegisterRequest } from "./dependencies"
@@ -185,6 +186,7 @@ export function assertHostProfile(profile: HostSaveProfile | undefined): asserts
   if ("identityFile" in profile && profile.identityFile !== undefined && (typeof profile.identityFile !== "string" || profile.identityFile.length > 4_096)) {
     throw new Error("Invalid private key path")
   }
+  if (!validInitialDirectory(profile.initialDirectory)) throw new Error('Invalid initial directory')
   if (profile.charset !== undefined && !isHostCharsetValue(profile.charset)) {
     throw new Error("Invalid host charset")
   }

@@ -1135,6 +1135,8 @@ describe("desktop workspace shell", () => {
         username: "deploy", authMethod: method, ...(method === "privateKey" ? { identityFile: "/keys/fixture" } : {}) }),
       credentials: method === "privateKey" ? {} : { password: "fixture" }
     } })
+    await waitFor(() => expect(search).toHaveValue(''))
+    expect(screen.getByText('new.example:2222',{selector:'strong'}).closest('button')).toHaveAttribute('aria-pressed','true')
   })
 
   it("keeps a failed direct target out of Hosts and workspace snapshots", async () => {
@@ -1147,6 +1149,7 @@ describe("desktop workspace shell", () => {
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "fixture" } })
     fireEvent.click(screen.getByRole("button", { name: "Connect and save" }))
     await screen.findByText(/Couldn’t complete sign-in/)
+    expect(search).toHaveValue('ssh deploy@new.example')
     expect(screen.queryByText(/secret transport details/)).toBeNull()
     expect(bridge.hosts.save).not.toHaveBeenCalled()
     expect(JSON.stringify(bridge.workspace.save.mock.calls)).not.toContain("new.example")
@@ -1160,6 +1163,7 @@ describe("desktop workspace shell", () => {
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Add Host" })).toBeInTheDocument())
     fireEvent.click(screen.getByRole("button", { name: "Add Host" }))
+    fireEvent.click(screen.getByRole('button',{name:'Rename host'}))
     fireEvent.change(screen.getByLabelText("Label"), { target: { value: "New host" } })
     fireEvent.change(screen.getByLabelText("Address"), { target: { value: "new.example" } })
     fireEvent.change(screen.getByLabelText("Username"), { target: { value: "root" } })

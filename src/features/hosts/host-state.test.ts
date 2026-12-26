@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { HostProfile } from "../../app/types"
-import { filterHosts, getHostPlatform, hostForSshTarget, isCompleteSshCommand, parseSshCommand, recentHostIds, removeHost, toggleFavorite, upsertHost } from "./host-state"
+import { directLabel, filterHosts, getHostPlatform, hostForSshTarget, isCompleteSshCommand, parseSshCommand, recentHostIds, removeHost, toggleFavorite, upsertHost } from "./host-state"
 
 const host: HostProfile = {
   id: "one",
@@ -14,7 +14,24 @@ const host: HostProfile = {
   notes: ""
 }
 
+it('rejects options and multiline commands, never guessing an ambiguous account', () => {
+  for (const value of ['ssh -v', 'ssh -p', 'ssh x\n-p 22', 'ssh a@-v', 'ssh x whoami']) expect(parseSshCommand(value)).toBeUndefined()
+  expect(parseSshCommand('ssh user@[::1] -p 1')).toEqual({ host:'::1', port:1, username:'user' })
+  expect(hostForSshTarget([host, { ...host, username:'other' }], { host:host.host, port:22 })).toBeUndefined()
+})
+
 describe("host state", () => {
+  it('keeps the port and conflict suffix within the stored name limit', () => {
+    const target = { host: ['a'.repeat(63), 'b'.repeat(63), 'c'.repeat(63), 'd'.repeat(61)].join('.'), port: 65535 }
+    const name = directLabel([], target)
+    expect(name).toHaveLength(256)
+    expect(name.endsWith(':65535')).toBe(true)
+    const second = directLabel([{ ...host, name: name.toUpperCase() }], target)
+    expect(second).toHaveLength(256)
+    expect(second.endsWith(':65535 (1)')).toBe(true)
+    expect(directLabel([], { host: '::1', port: 22 })).toBe('[::1]')
+  })
+
   it("creates, updates, removes, and favorites hosts", () => {
     const created = upsertHost([], host)
     expect(created).toHaveLength(1)

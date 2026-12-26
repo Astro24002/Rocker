@@ -8,8 +8,24 @@ export interface DirectSshTarget {
   port: number
 }
 
+export function matchingHosts<T extends DirectSshTarget>(hosts: readonly T[], target: DirectSshTarget): T[] {
+  return hosts.filter(host => host.host === target.host && host.port === target.port && (target.username === undefined || host.username === target.username))
+}
+
 export function hostForSshTarget(hosts: HostProfile[], target: DirectSshTarget): HostProfile | undefined {
-  return hosts.find((host) => host.host === target.host && host.port === target.port && (target.username === undefined || host.username === target.username))
+  const matches = matchingHosts(hosts, target)
+  return matches.length === 1 ? matches[0] : undefined
+}
+
+export function directLabel(hosts: readonly HostProfile[], target: DirectSshTarget): string {
+  const address = target.host.includes(':') ? `[${target.host}]` : target.host
+  const port = target.port === 22 ? '' : `:${target.port}`
+  const names = new Set(hosts.map(h => h.name.trim().normalize('NFKC').toLowerCase()))
+  for (let n = 0; ; n++) {
+    const suffix = port + (n ? ` (${n})` : '')
+    const label = address.slice(0, 256 - suffix.length) + suffix
+    if (!names.has(label.toLowerCase())) return label
+  }
 }
 
 export function getHostPlatform(host: Pick<HostProfile, "platform">): HostIconPlatform {
@@ -22,7 +38,8 @@ export function isCompleteSshCommand(value: string): boolean {
 }
 
 export function parseSshCommand(value: string): DirectSshTarget | undefined {
-  const normalized = value.trim().replace(/\s+/g, " ")
+  if (/[\r\n\u2028\u2029]/.test(value.trim())) return undefined
+  const normalized = value.trim().replace(/[ \t]+/g, " ")
   if (!/^ssh\s+/i.test(normalized)) return undefined
   const tokens = normalized.split(" ").slice(1)
   if (tokens.length < 1 || tokens.length > 3) return undefined
@@ -32,6 +49,10 @@ export function parseSshCommand(value: string): DirectSshTarget | undefined {
   if (tokens.length === 3 && (!/^\d{1,5}$/.test(tokens[2]) || Number(tokens[2]) < 1 || Number(tokens[2]) > 65535)) return undefined
   const at = destination.lastIndexOf("@")
   const host = at === -1 ? destination : destination.slice(at + 1)
+  if (destination.startsWith('-') || host.startsWith('-') || host.length > 253 || !/[a-z0-9]/i.test(host) || at > 256) return undefined
+  if (host.startsWith('[')) {
+    try { new URL(`http://${host}/`) } catch { return undefined }
+  }
   return {
     ...(at === -1 ? {} : { username: destination.slice(0, at) }),
     host: host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host,

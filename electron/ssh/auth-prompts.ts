@@ -3,7 +3,7 @@ import { sameRuntimeOwner, type RuntimeOwner } from "../runtime/owner"
 import { ConnectionFailureError } from "./types"
 
 export interface AuthQuestion {
-  purpose?: "key-password-fallback"
+  purpose?: 'key-password-fallback' | 'confirm-password' | 'new-password' | 'replace-password'
   connectionId: string
   generation: number
   target: string

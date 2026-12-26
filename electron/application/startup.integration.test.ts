@@ -207,6 +207,46 @@ describe("host writes across stores", () => {
 })
 
 describe("main startup failure", () => {
+  it.each(['first', 'saved', 'changed', 'cancelled'])('commits confirmed replacement passwords after PTY only: %s', async scenario => {
+    native.safeStorage.isEncryptionAvailable.mockReturnValue(true)
+    vi.stubGlobal('__dirname', directory)
+    const fixture = await createSshTestServer({advertisePassword:true})
+    const window = createWindowHarness()
+    native.BrowserWindow.mockImplementation(function () { return window })
+    await import('../main')
+    await vi.waitFor(() => expect(window.loadFile).toHaveBeenCalledOnce())
+    const invoke = (name: string, ...args: unknown[]) => native.ipcMain.handle.mock.calls.find(([channel]) => channel === name)![1]({ sender:window.webContents }, ...args)
+    const profile = { id:'11111111-1111-4111-8111-111111111111', name:'Fallback', host:'127.0.0.1', port:fixture.port, username:TEST_USERNAME, authMethod:'privateKey', identityFile:join(directory,'missing'), favorite:false, notes:'' }
+    const input = { profile, credentials:{password:'obsolete', passphrase:'fixture'} }
+    const sessionId = '22222222-2222-4222-8222-222222222222'
+    const prompts: string[] = []
+    window.webContents.send.mockImplementation((channel,event) => {
+      if (channel !== ipcChannels.authPrompt || !event.question) return
+      prompts.push(event.question.purpose)
+      void invoke(ipcChannels.authAnswer,event.id,event.question.prompts.length ? [TEST_PASSWORD] : [])
+    })
+    try {
+      const first = scenario === 'first'
+      if (!first) await invoke(ipcChannels.hostsSave, input)
+      const { CredentialVault } = await import('../storage/credentials')
+      const writes = vi.spyOn(CredentialVault.prototype,'set')
+      fixture.holdNextShell()
+      const pending = invoke(ipcChannels.sessionOpen,{ sessionId, hostId:profile.id, cols:80, rows:24, ...(first?{firstLogin:input}:{}) }).catch(() => null)
+      await vi.waitFor(() => expect(fixture.pendingShellCount).toBe(1),{timeout:4000})
+      expect(prompts).toEqual(['confirm-password','replace-password'])
+      expect(writes).not.toHaveBeenCalled()
+      if (scenario === 'changed') await invoke(ipcChannels.hostsSave,{profile:{...profile,name:'Edited'}})
+      if (scenario === 'cancelled') await invoke(ipcChannels.sessionClose,sessionId)
+      fixture.releaseNextShell()
+      const result = await pending
+      if (scenario === 'cancelled') expect(result).toBeNull()
+      else expect(result).toMatchObject({state:'connected'})
+      if (scenario === 'changed' || scenario === 'cancelled') expect(writes).not.toHaveBeenCalled()
+      else expect(writes).toHaveBeenCalledWith(profile.id,'password',TEST_PASSWORD)
+      if (first) expect(writes).toHaveBeenCalledWith(profile.id,'passphrase','fixture')
+    } finally { try { await quitMain() } finally { await fixture.close() } }
+  })
+
   it("persists a direct login only after a real PTY opens, and keeps unsuccessful attempts in history only", async () => {
     native.safeStorage.isEncryptionAvailable.mockReturnValue(true)
     vi.stubGlobal("__dirname", directory)

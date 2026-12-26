@@ -7,7 +7,7 @@ import { WindowChrome } from "../components/WindowChrome"
 import { sessionViewAction } from "../components/session-view-action"
 import { HostEditor } from "../features/hosts/HostEditor"
 import { HostList } from "../features/hosts/HostList"
-import { hostForSshTarget, parseSshCommand, upsertHost } from "../features/hosts/host-state"
+import { directLabel, hostForSshTarget, matchingHosts, parseSshCommand, upsertHost } from "../features/hosts/host-state"
 import { HistoryView } from "../features/history/HistoryView"
 import { PortsView } from "../features/ports/PortsView"
 import { useForwarding, usePortDiscovery } from "../features/ports/use-forwarding"
@@ -100,6 +100,7 @@ function Workspace() {
   const { t } = useI18n()
   const refreshVisibleHistory = useRef<() => void>(() => undefined)
   const [editor, setEditor] = useState<{ open: boolean; profile?: HostProfile; connectOnSave?: boolean }>({ open: false })
+  const [lastDirectHost, setLastDirectHost] = useState<{id:string}>()
   const navigation = useWorkspaceNavigation()
   const { workspace, activeNav, activeSession, forwardingTarget, dispatch: navigate } = navigation
   const bootstrap = useAppBootstrap(bridge, navigation)
@@ -127,7 +128,7 @@ function Workspace() {
   const forwarding = useForwarding(bridge, workspaceHydrated, activeNav === "port-forwarding" ? "overview" : pfVisible ? "detail" : "hidden")
   const {
     actions: sessionActions, recentSessionState, activateExistingSession, closeTerminalSession, openSftpSession,
-    openHostForwardingFromHost, openNewHostSession, connectHost, patchWorkspaceSession, firstLogin, cancelFirstLogin
+    openHostForwardingFromHost, openNewHostSession, patchWorkspaceSession, firstLogin, cancelFirstLogin
   } = useSessionActions({ bridge, navigation, hosts, sshAvailable: capabilities.sshAvailable, workspaceHydrated, opens, forget, directoryFor, hasForwarding: forwarding.hasForwarding })
   const pfHost = forwardingTarget ? hosts.find(host => host.id === forwardingTarget.hostId) : undefined
   const discovery = usePortDiscovery(bridge, pfHost && capabilities.sshAvailable ? forwardingTarget : undefined)
@@ -176,7 +177,8 @@ function Workspace() {
     if (!target) return
     const saved = hostForSshTarget(hosts, target)
     if (saved) {
-      connectHost(saved)
+      setLastDirectHost({ id: saved.id })
+      openNewHostSession(saved)
       return
     }
     setEditor({
@@ -184,13 +186,13 @@ function Workspace() {
       connectOnSave: true,
       profile: {
         id: crypto.randomUUID(),
-        name: target.username ? `${target.username}@${target.host}` : target.host,
+        name: directLabel(hosts, target),
         host: target.host,
         port: target.port,
         username: target.username ?? "",
         authMethod: "password",
         favorite: false,
-        notes: "Created from direct SSH command."
+        notes: ""
       }
     })
   }
@@ -214,8 +216,18 @@ function Workspace() {
 
   const saveHost = async (profile: HostSaveProfile, credentials: { password?: string; passphrase?: string }, themeOverride?: import("./types").ThemeId | ""): Promise<void> => {
     if (!capabilities.hostMutationsAvailable) throw new Error("Host mutations are unavailable")
-    if (editor.connectOnSave) await firstLogin({ profile, credentials })
-    else await bridge.hosts.save({ profile, credentials })
+    if (editor.connectOnSave) {
+      const matches = matchingHosts(hosts, profile)
+      if (matches.length > 1) throw new Error('Ambiguous SSH target')
+      if (matches.length === 1) {
+        setEditor({ open: false })
+        setLastDirectHost({ id: matches[0].id })
+        openNewHostSession(matches[0])
+        return
+      }
+      await firstLogin({ profile, credentials })
+      setLastDirectHost({ id: profile.id })
+    } else await bridge.hosts.save({ profile, credentials })
     if (themeOverride !== undefined && settingsMutationsAvailable) {
       const overrides = { ...(settingsRef.current.hostThemeOverrides ?? {}) }
       if (themeOverride) overrides[profile.id] = themeOverride
@@ -250,6 +262,7 @@ function Workspace() {
   const hostList = (
     <HostList
       hosts={hosts}
+      directSelection={lastDirectHost}
       disabled={!capabilities.hostMutationsAvailable}
       onConnect={openNewHostSession}
       onOpenSftp={openSftpSession}

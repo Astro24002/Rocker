@@ -78,12 +78,15 @@ async function openFirstLogin(deps: IpcDependencies, owner: RuntimeOwner, reques
   assertHostProfile(profile)
   if (profile.id !== request.hostId || !isValidSessionId(profile.id)) throw new Error("Invalid first login target")
   const login: HostSaveRequest = { profile }
-  const key = profile.authMethod === "password" ? "password" : "passphrase"
   if (input.credentials !== undefined) {
     if (!isPlainRecord(input.credentials)) throw new Error("Invalid credentials")
-    const secret = input.credentials[key]
-    if (secret !== undefined && !isBoundedString(secret, 65_536)) throw new Error("Invalid credentials")
-    if (secret && profile.authMethod !== "agent" && profile.ssh?.interactive !== "only") login.credentials = { [key]: secret }
+    for (const key of ['password','passphrase'] as const) {
+      const secret = input.credentials[key]
+      if (secret !== undefined && !isBoundedString(secret, 65_536)) throw new Error('Invalid credentials')
+      if (secret && profile.authMethod !== 'agent' && profile.ssh?.interactive !== 'only' && (key === 'password' || profile.authMethod === 'privateKey')) {
+        login.credentials = { ...login.credentials, [key]: secret }
+      }
+    }
   }
   const ownsLogin = () => {
     const current = deps.sessions.ownerForSession(request.sessionId)

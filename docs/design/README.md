@@ -17,6 +17,7 @@
 
 | 主题 | 设计依据 | 实施或验证 |
 | --- | --- | --- |
+| Hosts 主机管理与 SSH 快速连接 | [已确认的交互与验收范围](specs/2026-12-26-rocker-hosts-quick-connect.md) | [实施与验收](plans/2026-12-26-rocker-hosts-quick-connect.md)，主干未发布 |
 | 进程与连接边界 | [架构升级](specs/2026-12-17-rocker-v0.8.2-architecture.md) | [本机验证](../releases/2026-12-17-v0.8.2-local-verification.md) |
 | SSH 与文件传输 | [可靠性](specs/2026-12-17-rocker-ssh-and-transfer-reliability.md) | [分批实施](plans/2026-12-17-rocker-ssh-and-transfer-delivery.md) |
 | 会话侧栏与附属文件视图 | [交互决策](specs/2026-12-20-rocker-session-sidebar-design.md) | [实施计划](plans/2026-12-20-rocker-session-sidebar-implementation-plan.md) |

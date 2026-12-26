@@ -442,15 +442,17 @@
   background: var(--drawer-scrim);
 }
 
+.drawer-backdrop.host-modal { justify-content: center; align-items: center; }
 .host-editor {
   --workspace-raised: var(--raised);
   --workspace-hover: var(--sidebar-hover);
   display: flex;
-  width: min(440px, 42vw);
-  min-width: 390px;
-  height: 100%;
+  width: min(904px, 100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  border-radius: 17px;
+  overflow: hidden;
   flex-direction: column;
-  border-left: 1px solid var(--line-strong);
+  border: 1px solid var(--line-strong);
   color: var(--text-primary);
   background: var(--workspace-raised);
   box-shadow: -16px 0 40px var(--drawer-shadow);
@@ -467,10 +469,43 @@
   display: grid;
   overflow-y: auto;
   flex: 1;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 390px;
   align-content: start;
-  gap: 18px;
-  padding: 18px 22px;
+  gap: 28px;
+  padding: 24px 28px;
+}
+.host-editor-left { min-width: 0; }
+.host-chaining { display:flex; justify-content:space-between; align-items:center; color:var(--text-muted); padding:10px; border-radius:9px; border:1px solid var(--line); background:transparent; }
+.host-modal .host-editor-section:not(details) { grid-column: auto; border: 0; padding: 0; }
+.host-modal .host-appearance.host-editor-section { border-left: 1px solid var(--line); padding-left: 29px; }
+.host-appearance .host-card-shell { width: min(360px, 100%); margin: 16px 0 24px; }
+.host-appearance .host-card { cursor: default; }
+.host-appearance #host-name { width: 100%; border: 0; border-bottom: 1px solid var(--accent); background: transparent; color: inherit; font-size: 14px; font-weight: 600; }
+.host-sample { margin-block: 16px; padding: 18px; border-radius: 10px; background: var(--terminal-bg); color: var(--terminal-fg); font: 13px/1.9 Consolas, monospace; }
+.host-sample div, .host-editor-footer code, .host-modal h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.host-sample b { color: var(--terminal-blue); }
+.host-modal .host-editor-header > div { margin-right: auto; }
+.host-modal .host-editor-header [aria-pressed=true] { color: var(--terminal-yellow); }
+.host-modal .host-editor-footer code { color: var(--text-muted); font-size: 13px; flex: 1; }
+.host-modal .host-editor-header, .host-modal .host-editor-footer { flex: none; padding: 16px 24px; }
+.host-target { display: grid; grid-template-columns: minmax(0,1fr) 118px; gap: 6px 12px; }
+.host-editor-grid small { color: var(--text-muted); }
+.host-editor-grid details { margin-top: 16px; }
+.host-modal .host-editor .field :is(input, select) { border-radius: 9px; height: 39px; }
+.host-modal .identity-file-input .secondary-command { font-size: 0; padding: 0; width: 32px; gap: 0; }
+.host-editor[data-quick=true] { width: min(452px, 100vw - 24px); }
+.host-editor[data-quick=true] .host-editor-grid { grid-template-columns: minmax(0,1fr); }
+.host-editor[data-quick=true] #host-ssh-heading { white-space: normal; overflow-wrap: anywhere; }
+.host-editor[data-quick=true] #host-ssh-heading svg { flex: none; }
+@media (max-width: 940px) {
+  .host-modal .host-editor { width: min(540px, 100vw - 20px); }
+  .host-modal .host-editor-grid { grid-template-columns: minmax(0,1fr); padding: 16px; }
+  .host-modal .host-appearance.host-editor-section { border: none; padding: 0; }
+}
+@media (max-width: 540px) {
+  .host-target { grid-template-columns: minmax(0,1fr) 96px; }
+  .host-modal .host-editor-footer code { display:none; }
+  .host-modal .host-editor-header, .host-modal .host-editor-footer { padding: 10px 14px; }
 }
 
 .field-wide {

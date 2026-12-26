@@ -17,6 +17,7 @@ export interface ConnectionResolverDependencies {
   settings: Pick<SettingsStore, "get">
   hostKeys: Pick<HostKeyStore, "get">
   agentPath?: () => string | undefined
+  serialize?<T>(read: () => Promise<T>): Promise<T>
 }
 
 export function createConnectionResolver(
@@ -85,6 +86,31 @@ export function createConnectionResolver(
         })
       }
       const target = segments.pop()!
+      const login = request.terminalLogin
+      const profile = route.at(-1)!
+      if (login && request.kind === 'terminal') {
+        login.initialDirectory = profile.initialDirectory
+        if (target.authMethod === 'privateKey' && target.interactive !== 'only') {
+          let previous: string | undefined
+          const read = async () => {
+            throwIfCancelled(request.signal)
+            if (draft) return draft.credentials?.password
+            const current = (await dependencies.hosts.list()).find(h => h.id === profile.id)
+            if (JSON.stringify(current) !== JSON.stringify(profile)) throw new Error('Host changed')
+            return dependencies.credentials.get(profile.id, 'password')
+          }
+          target.fallbackLogin = {
+            async load() {
+              previous = await (dependencies.serialize ? dependencies.serialize(read) : read())
+              return previous
+            },
+            stage(password) {
+              login.passwordChange = { profile, previous, password }
+              previous = undefined
+            }
+          }
+        }
+      }
       return segments.length ? { ...target, hops: segments } : target
     } catch (error) {
       throwIfCancelled(request.signal)

@@ -1,5 +1,7 @@
-import { ChevronRight, FolderOpen, SquareTerminal, X } from "lucide-react"
-import { useRef, useState, type FormEvent, type ReactElement, type ReactNode } from "react"
+import { Check, ChevronRight, FolderOpen, Pencil, Server, SquareTerminal, Star, X } from "lucide-react"
+import { useEffect, useRef, useState, type FormEvent, type ReactElement, type ReactNode } from "react"
+import { HostCardContent } from './HostList'
+import { matchingHosts, parseSshCommand } from './host-state'
 import type { BootstrapHostProfile, HostSaveProfile } from "../../../electron/ipc/bridge-contract"
 import type { HostProfile, ThemeId } from "../../app/types"
 import { IconButton } from "../../components/IconButton"
@@ -39,6 +41,20 @@ function HostEditorForm({ profile, connectOnSave, hosts, onClose, onSave, onChoo
   const [saveError, setSaveError] = useState(false)
   const [nameConflict, setNameConflict] = useState(false)
   const [workspaceTheme, setWorkspaceTheme] = useState<ThemeId | "">(themeOverride ?? "")
+  const [beforeRename, setBeforeRename] = useState<string>()
+  const renaming = beforeRename !== undefined || nameConflict
+  const [trigger] = useState(() => document.activeElement)
+  const rename = useRef<HTMLButtonElement>(null)
+  useEffect(() => () => { if (trigger instanceof HTMLElement) trigger.focus() }, [trigger])
+  const target = { ...draft, host: draft.host.trim(), username: draft.username.trim(), port: draft.port || 22 }
+  const name = draft.name.trim() || target.host
+  const matches = connectOnSave && target.username ? matchingHosts(hosts, target) : []
+  const parseAddress = (text: string) => {
+    const parsed = parseSshCommand(text)
+    if (!parsed) return false
+    setDraft(old => ({ ...old, ...parsed }))
+    return true
+  }
 
   const update = <Key extends keyof HostProfile>(key: Key, value: HostProfile[Key]): void => {
     setSaveError(false)
@@ -53,7 +69,6 @@ function HostEditorForm({ profile, connectOnSave, hosts, onClose, onSave, onChoo
   const changeKey = (path: string): void => {
     setKeyPath(path)
     setPassphrase("")
-    if (path.trim()) setPassword("")
     setKeySelectionError(false)
     setSaveError(false)
   }
@@ -76,17 +91,20 @@ function HostEditorForm({ profile, connectOnSave, hosts, onClose, onSave, onChoo
     event.preventDefault()
     if (isSaving || isChoosingKey) return
     setSaveError(false)
-    const name = draft.name.trim()
+    if (!name || !target.username || /[\s@]/.test(target.username) || /\s/.test(target.host) || matches.length > 1) {
+      setSaveError(true)
+      return
+    }
     const nameKey = normalizeHostName(name)
-    if (hosts.some((host) => host.id !== draft.id && normalizeHostName(host.name) === nameKey)) {
+    if (!connectOnSave && hosts.some((host) => host.id !== draft.id && normalizeHostName(host.name) === nameKey)) {
       setNameConflict(true)
       return
     }
     setNameConflict(false)
     setIsSaving(true)
-    const saved = buildSaveProfile({ ...draft, name, authMethod }, { keyPath, hasExistingKey: keepKey })
+    const saved = buildSaveProfile({ ...target, name, authMethod }, { keyPath, hasExistingKey: keepKey })
     const credentials = draft.ssh?.interactive === "only" ? {} : {
-      ...(authMethod === "password" && password ? { password } : {}),
+      ...(authMethod !== "agent" && password ? { password } : {}),
       ...(authMethod === "privateKey" && passphrase ? { passphrase } : {})
     }
     setPassword("")
@@ -108,51 +126,54 @@ function HostEditorForm({ profile, connectOnSave, hosts, onClose, onSave, onChoo
     update("ssh", options.agent || options.interactive || options.jumpHostIds?.length ? options : undefined)
   }
   const editing = profile && !connectOnSave
-  const title = editing ? t("hosts.editor.editTitle") : t("hosts.editor.addTitle")
+  const endpoint = target.host.includes(':') ? `[${target.host}]` : target.host
+  const quickTitle = `${profile?.username ? profile.username + '@' : ''}${endpoint}${target.port === 22 ? '' : `:${target.port}`}`
+  const title = connectOnSave ? (zh ? 'SSH 快速连接' : 'Quick SSH') : editing ? t("hosts.editor.editTitle") : t("hosts.editor.addTitle")
   const saveLabel = connectOnSave ? t("hosts.editor.saveAndConnect") : editing ? t("hosts.editor.saveChanges") : t("hosts.editor.saveHost")
   return (
-    <div className="drawer-backdrop" role="presentation" onMouseDown={(event) => {
-      if (event.currentTarget === event.target) onClose()
+    <div className="drawer-backdrop host-modal" role="presentation" onMouseDown={(event) => {
+      if (event.currentTarget === event.target && (!isSaving || connectOnSave)) onClose()
     }}>
-      <aside className="host-editor" aria-label={title}>
+      <aside className="host-editor" role="dialog" aria-modal="true" data-quick={!!connectOnSave} aria-label={title} onKeyDown={event => {
+        if (event.nativeEvent.isComposing || event.defaultPrevented) return
+        if (event.key === 'Escape' && (!isSaving || connectOnSave)) { event.stopPropagation(); onClose() }
+        if (event.key !== 'Tab') return
+        const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:enabled,input:enabled,select:enabled,summary')).filter(node => node.getClientRects().length && !node.closest('[inert]'))
+        if (event.target === (event.shiftKey ? items[0] : items.at(-1))) {
+          event.preventDefault(); (event.shiftKey ? items.at(-1) : items[0])?.focus()
+        }
+      }}>
         <header className="drawer-header host-editor-header">
           <div>
             <h2>{title}</h2>
             {connectOnSave && <p>{t("hosts.editor.directHint")}</p>}
           </div>
-          <IconButton label={t("hosts.editor.close")} onClick={onClose}><X size={17} /></IconButton>
+          {!connectOnSave && <button type="button" className="icon-button" disabled={isSaving} aria-pressed={draft.favorite} aria-label={t(draft.favorite?'hosts.action.unfavorite':'hosts.action.favorite')} onClick={() => update('favorite', !draft.favorite)}><Star size={18} fill={draft.favorite?'currentColor':'none'}/></button>}
+          <IconButton disabled={isSaving && !connectOnSave} label={t("hosts.editor.close")} onClick={onClose}><X size={17} /></IconButton>
         </header>
         <form onSubmit={submit}>
           <div className="host-editor-grid" inert={isSaving}>
-            <div className="host-editor-section-grid field-wide">
-              <Field label={t("hosts.editor.label")} wide>
-                <input
-                  id="host-name"
-                  required
-                  maxLength={256}
-                  value={draft.name}
-                  aria-label={t("hosts.editor.label")}
-                  aria-invalid={nameConflict}
-                  aria-describedby={nameConflict ? "host-name-error" : undefined}
-                  onChange={(event) => update("name", event.target.value)}
-                  autoFocus
-                />
-                {nameConflict ? <small className="field-error" id="host-name-error" role="alert">{t("hosts.editor.nameConflict")}</small> : null}
-              </Field>
-              <Field label={t("hosts.editor.address")} wide>
-                <input required maxLength={512} value={draft.host} onChange={(event) => update("host", event.target.value)} placeholder="server.example.com" />
-              </Field>
-            </div>
-
+            <div className="host-editor-left">
             <section className="host-editor-section" aria-labelledby="host-ssh-heading">
-              <h3 id="host-ssh-heading"><SquareTerminal size={16} aria-hidden="true" />SSH</h3>
+              <h3 id="host-ssh-heading"><SquareTerminal size={16} aria-hidden="true" />{connectOnSave ? quickTitle : zh ? 'SSH 连接' : 'SSH connection'}</h3>
               <div className="host-editor-section-grid">
+                {!connectOnSave && <div className="host-target field-wide">
+                <Field label={t('hosts.editor.address')}>
+                  <input required autoFocus maxLength={512} value={draft.host} onChange={event => update('host', event.target.value)} placeholder="server.example.com"
+                    onBlur={event => parseAddress(event.target.value)} onPaste={event => {
+                      const text = event.clipboardData.getData('text/plain').trim()
+                      if (/[\n\r\u2028\u2029]/.test(text)) { event.preventDefault(); update('host', ''); setSaveError(true) }
+                      else if (parseAddress(text)) event.preventDefault()
+                    }}/>
+                </Field>
                 <Field label={t("hosts.editor.port")}>
-                  <input aria-label={t("hosts.editor.port")} required min={1} max={65535} type="number" value={draft.port || ""} placeholder="22" onChange={(event) => update("port", Number(event.target.value))} />
+                  <input aria-label={t("hosts.editor.port")} min={1} max={65535} type="number" value={draft.port || ""} placeholder="22" onBlur={() => { if (!draft.port) update('port',22) }} onChange={(event) => update("port", Number(event.target.value))} />
                 </Field>
-                <Field label={t("hosts.editor.username")}>
-                  <input required maxLength={256} value={draft.username} onChange={(event) => update("username", event.target.value)} />
-                </Field>
+                <small className="field-wide">{zh?'可直接粘贴':'Paste'} ssh user@host -p 22</small>
+                </div>}
+                {(!connectOnSave || !profile?.username) && <Field label={t("hosts.editor.username")} wide>
+                  <input required autoFocus={connectOnSave} maxLength={256} value={draft.username} onChange={(event) => update("username", event.target.value)} />
+                </Field>}
                 {profile?.authMethod === "agent" && <label className="host-agent field-wide">
                   <input type="checkbox" checked={authMethod === "agent"} onChange={event => {
                     update("authMethod", event.target.checked ? "agent" : "password")
@@ -168,21 +189,21 @@ function HostEditorForm({ profile, connectOnSave, hosts, onClose, onSave, onChoo
                     <option value="pageant">Pageant (Windows)</option>
                   </select>
                 </Field>}
-                {authMethod !== "agent" && draft.ssh?.interactive !== "only" && <>
+                {matches.length ? <small role="status" className="field-wide">{matches.length === 1 ? matches[0].name : zh?'匹配多个配置，请从卡片连接。':'Multiple matches. Connect from a host card.'}</small> : authMethod !== "agent" && draft.ssh?.interactive !== "only" && <>
                   <Field label={t("hosts.editor.password")} wide>
                     <input
                       ref={passwordInput}
                       aria-label={t("hosts.editor.password")}
                       required={connectOnSave && !useKey}
-                      disabled={useKey}
-                      placeholder={useKey ? t("hosts.editor.keyPriority") : undefined}
+                      autoFocus={connectOnSave && !!profile?.username}
+                      placeholder={editing ? (zh?'留空保留已保存的密码':'Leave blank to keep a saved password') : undefined}
                       type="password"
                       value={password}
                       onChange={event => { setPassword(event.target.value); setSaveError(false) }}
                       autoComplete="new-password"
                     />
                   </Field>
-                  <Field label={t("hosts.editor.setKey")} wide labelFor="host-private-key" hint={keepKey && !keyPath.trim() ? t("hosts.editor.keyPreserve") : undefined}>
+                  <Field label={t("hosts.editor.setKey")} wide={!useKey} labelFor="host-private-key" hint={keepKey && !keyPath.trim() ? t("hosts.editor.keyPreserve") : undefined}>
                     <div className="identity-file-input">
                       <input id="host-private-key" aria-label={t("hosts.editor.setKey")} maxLength={4096} value={keyPath} onChange={event => changeKey(event.target.value)} placeholder={keepKey ? t("hosts.editor.savedKey") : t("hosts.editor.keyPlaceholder")} />
                       <button
@@ -203,22 +224,19 @@ function HostEditorForm({ profile, connectOnSave, hosts, onClose, onSave, onChoo
                     </div>
                     {keySelectionError && <small className="field-error" id="host-key-picker-error" role="status">{t("hosts.editor.keyPickerError")}</small>}
                   </Field>
-                  {useKey && <Field label={t("hosts.editor.passphrase")} wide hint={t("hosts.editor.passphraseHint")}>
+                  {useKey && <Field label={t("hosts.editor.passphrase")} hint={t("hosts.editor.passphraseHint")}>
                     <input aria-label={t("hosts.editor.passphrase")} type="password" value={passphrase} onChange={(event) => { setPassphrase(event.target.value); setSaveError(false) }} autoComplete="new-password" />
                   </Field>}
+                  {useKey && <small className="field-wide">{zh?'优先使用私钥，改用密码前会询问你。':'Private key first. Rocker asks before using a password.'}</small>}
                 </>}
-                <Field label={t("hosts.editor.charset")}>
-                  <select value={draft.charset ?? "utf-8"} onChange={(event) => update("charset", event.target.value as HostProfile["charset"])}>
-                    <option value="utf-8">UTF-8</option>
-                    <option value="gb18030">GB18030</option>
-                    <option value="iso-8859-1">ISO-8859-1</option>
-                  </select>
-                </Field>
-                {themeOverride !== undefined && <Field label={t("settings.hostTheme")}>
-                  <select aria-label={t("settings.hostTheme")} disabled={themeDisabled} value={workspaceTheme} onChange={event => setWorkspaceTheme(event.target.value as ThemeId | "")}>
-                    <option value="">{t("settings.useGlobalTheme")}</option><option value="forest">{t("settings.theme.forest")}</option><option value="dracula">{t("settings.theme.dracula")}</option><option value="paper">{t("settings.theme.paper")}</option>
-                  </select>
-                </Field>}
+                {!connectOnSave && <>
+                  <Field label={zh?'初始工作目录':'Initial directory'} wide>
+                    <input value={draft.initialDirectory ?? ''} maxLength={4096} pattern="/.*" title={zh?'请输入绝对路径':'Use an absolute path'}
+                      placeholder={zh?'留空使用服务器默认目录':'Use the server default if blank'}
+                      onChange={event => update('initialDirectory',event.target.value || undefined)}/>
+                  </Field>
+                  {!jumps.length && <button type="button" disabled className="host-chaining field-wide">{zh?'跳板机':'Host chaining'}<small>{zh?'功能正在开发中':'In development'}</small></button>}
+                </>}
               </div>
             </section>
 
@@ -232,7 +250,7 @@ function HostEditorForm({ profile, connectOnSave, hosts, onClose, onSave, onChoo
                     <option value="only">{zh ? "仅交互认证" : "Interactive only"}</option>
                   </select>
                 </Field>
-                {hosts.some(host => host.id !== draft.id) && Array.from({ length: Math.min(3, jumps.length + 1) }, (_, i) =>
+                {!!profile?.ssh?.jumpHostIds?.length && Array.from({ length: Math.min(3, jumps.length + 1) }, (_, i) =>
                   <Field label={(zh ? "跳板主机 " : "Jump host ") + (i + 1)} wide key={i}>
                     <select value={jumps[i] ?? ""} onChange={event => {
                       const ids = event.target.value ? [...jumps] : jumps.slice(0, i)
@@ -261,17 +279,52 @@ function HostEditorForm({ profile, connectOnSave, hosts, onClose, onSave, onChoo
                     <option value="slate">{t("hosts.editor.themeSlate")}</option>
                   </select></div>
                 </Field>
-                <Field label={t("hosts.editor.notes")} wide>
-                  <textarea rows={3} maxLength={10000} value={draft.notes} onChange={(event) => update("notes", event.target.value)} />
-                </Field>
               </div>
             </details>
+            </div>
+            {!connectOnSave && <section className="host-appearance host-editor-section">
+              <h3><Server size={17}/>{zh?'主机卡片':'Host card'}</h3>
+              <div className="host-card-shell">
+                <div className="host-card"><HostCardContent host={{ ...draft, name: name || title }}>
+                  {renaming ? <input autoFocus id="host-name" maxLength={256} value={draft.name} placeholder={draft.host}
+                    aria-label={t('hosts.editor.label')} aria-invalid={nameConflict} onFocus={event => event.target.select()}
+                    onChange={event => update('name', event.target.value)}
+                    onKeyDown={event => {
+                      if (event.nativeEvent.isComposing || !['Enter','Escape'].includes(event.key)) return
+                      event.preventDefault(); event.stopPropagation()
+                      if (event.key === 'Escape') update('name',beforeRename ?? profile?.name ?? '')
+                      setBeforeRename(undefined); rename.current?.focus()
+                    }} /> : undefined}
+                </HostCardContent></div>
+                <div className="host-card-inline-actions"><button ref={rename} type="button" className="icon-button" aria-label={renaming ? (zh?'完成改名':'Finish rename') : (zh?'修改主机名称':'Rename host')}
+                  onClick={() => setBeforeRename(renaming ? undefined : draft.name)}>{renaming ? <Check size={15}/> : <Pencil size={15}/>}</button></div>
+              </div>
+              {nameConflict && <small className="field-error" role="alert">{t('hosts.editor.nameConflict')}</small>}
+              <h3><SquareTerminal size={17}/>{zh?'终端外观':'Terminal appearance'}</h3>
+              <div className="host-sample" data-theme={workspaceTheme || undefined}>
+                <div>{target.username || 'user'}@{target.host || 'host'}:<b>{draft.initialDirectory || '~'}</b>$ ls</div>
+                <div><b>apps/</b>　logs/　README.md</div><div>$ ▏</div>
+              </div>
+              <div className="host-editor-section-grid">
+                {themeOverride !== undefined && <Field label={t('settings.hostTheme')}>
+                  <select aria-label={t('settings.hostTheme')} disabled={themeDisabled} value={workspaceTheme} onChange={event => setWorkspaceTheme(event.target.value as ThemeId | '')}>
+                    <option value="">{t('settings.useGlobalTheme')}</option><option value="forest">{t('settings.theme.forest')}</option><option value="dracula">{t('settings.theme.dracula')}</option><option value="paper">{t('settings.theme.paper')}</option>
+                  </select>
+                </Field>}
+                <Field label={t('hosts.editor.charset')}>
+                  <select value={draft.charset ?? 'utf-8'} onChange={event => update('charset',event.target.value as HostProfile['charset'])}>
+                    <option value="utf-8">UTF-8</option><option value="gb18030">GB18030</option><option value="iso-8859-1">ISO-8859-1</option>
+                  </select>
+                </Field>
+              </div>
+            </section>}
           </div>
           <footer className="drawer-footer host-editor-footer">
+            {!saveError && !connectOnSave && <code>ssh {target.username || 'user'}@{target.host || 'host'}{target.port !== 22 && ` -p ${target.port}`}</code>}
             {saveError && <p className="inline-error" role="status">{t(connectOnSave ? "hosts.editor.directError" : "hosts.editor.saveError")}</p>}
             <div className="host-editor-actions">
               <button className="secondary-command" type="button" onClick={onClose} disabled={isSaving && !connectOnSave}>{t("hosts.editor.cancel")}</button>
-              <button className="primary-command" type="submit" disabled={isSaving || isChoosingKey}>{isSaving ? t(connectOnSave ? "terminal.connecting" : "hosts.editor.saving") : saveLabel}</button>
+              <button className="primary-command" type="submit" disabled={isSaving || isChoosingKey || matches.length > 1}>{isSaving ? t(connectOnSave ? "terminal.connecting" : "hosts.editor.saving") : saveLabel}</button>
             </div>
           </footer>
         </form>

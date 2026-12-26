@@ -110,34 +110,52 @@ describe("HostList", () => {
 
     expect(screen.getByPlaceholderText("Find a host or ssh user@hostname")).toBeInTheDocument()
     expect(screen.getByText("Server A")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Server A, SSH, root" })).toHaveTextContent("SSH, root")
+    expect(screen.getByRole("button", { name: "Server A, SSH, root" })).toHaveTextContent("SSH · root")
     expect(screen.getByLabelText("ubuntu platform")).toBeInTheDocument()
     expect(screen.queryByText("10.0.0.11")).not.toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Favorite Host" })).toHaveAttribute("aria-pressed", "false")
+    expect(screen.queryByRole("button", { name: "Favorite Host" })).toBeNull()
 
     const connect = screen.getByRole("button", { name: /Connect/ })
     expect(connect).toBeDisabled()
+    const input = screen.getByPlaceholderText("Find a host or ssh user@hostname")
+    fireEvent.paste(input, { clipboardData: { getData: () => 'ssh user@node.example' } })
+    expect(connect).toBeEnabled()
+    fireEvent.keyDown(input, { key:'Enter', repeat:true })
+    fireEvent.keyDown(input, { key:'Enter', isComposing:true })
+    expect(onCommandConnect).not.toHaveBeenCalled()
+    fireEvent.paste(input, { clipboardData: { getData: () => 'ssh user@node.example\n-p 22' } })
+    expect(input).toHaveValue('')
+    expect(connect).toBeDisabled()
+    expect(screen.getByRole('alert')).toBeVisible()
     fireEvent.change(screen.getByPlaceholderText("Find a host or ssh user@hostname"), { target: { value: "ssh root@127.0.0.1 -p 27001" } })
     expect(connect).toBeEnabled()
     fireEvent.click(connect)
     expect(onCommandConnect).toHaveBeenCalledWith("ssh root@127.0.0.1 -p 27001")
   })
 
-  it("keeps right-hand favorite and edit actions separate from selecting or connecting the host", async () => {
+  it('limits only the visible name to 24 graphemes', () => {
+    const name = 'a'.repeat(23) + 'e\u0301z'
+    render(<I18nProvider><HostList hosts={[{...host,name}]} onConnect={vi.fn()} onAdd={vi.fn()} onEdit={vi.fn()} onImport={vi.fn()} onDuplicate={vi.fn()} onToggleFavorite={vi.fn()} onRemove={vi.fn()} /></I18nProvider>)
+    expect(screen.getByTitle(name)).toHaveTextContent(name.slice(0,-1)+'…')
+    expect(screen.getByRole('button',{name:`${name}, SSH, root`})).toBeVisible()
+  })
+
+  it("keeps edit and context-menu favorite actions separate from connecting the host", async () => {
     const onEdit = vi.fn()
     const onConnect = vi.fn()
     const onToggleFavorite = vi.fn().mockResolvedValue({ ...host, favorite: true })
     render(<I18nProvider><HostList hosts={[host]} onConnect={onConnect} onAdd={vi.fn()} onEdit={onEdit} onImport={vi.fn()} onDuplicate={vi.fn()} onToggleFavorite={onToggleFavorite} onRemove={vi.fn()} /></I18nProvider>)
 
     const card = screen.getByRole("button", { name: "Server A, SSH, root" })
-    fireEvent.click(screen.getByRole("button", { name: "Favorite Host" }))
-    await waitFor(() => expect(onToggleFavorite).toHaveBeenCalledWith(host))
+    expect(screen.queryByRole('button', { name:'Favorite Host' })).toBeNull()
     fireEvent.click(screen.getByRole("button", { name: "Edit Host" }))
     expect(onEdit).toHaveBeenCalledWith(host)
     expect(card).toHaveAttribute("aria-pressed", "false")
     expect(onConnect).not.toHaveBeenCalled()
     fireEvent.contextMenu(card)
     expect(screen.getByRole("menuitem", { name: "Favorite Host" })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('menuitem', { name:'Favorite Host' }))
+    await waitFor(() => expect(onToggleFavorite).toHaveBeenCalledWith(host))
   })
 
   it("localizes the host command search affordance", () => {

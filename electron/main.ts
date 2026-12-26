@@ -186,7 +186,7 @@ async function startApplication(): Promise<void> {
   const history = new SessionHistoryRecorder(historyStore, {
     onError: (error) => recordUnexpectedStorageFailure(diagnostics, "history", "session-recorder", error)
   })
-  const resolveConnection = createConnectionResolver({ hosts, credentials, settings, hostKeys })
+  const resolveConnection = createConnectionResolver({ hosts, credentials, settings, hostKeys, serialize: read => mutations.run(read) })
   const connections = new SshConnectionManager({
     onLifecycle: (id, hostId, state) => history.recordConnection(id, hostId, state),
     promptForAuth: authPrompts.ask,
@@ -199,6 +199,33 @@ async function startApplication(): Promise<void> {
   })
   const sessions = new TerminalSessionManager({
     connections,
+    async savePassword(owner, { profile, previous, password }, current) {
+      const assertActive = () => {
+        if (!windows.windowForOwner(owner) || !current()) throw new Error('Login no longer active')
+      }
+      try {
+        await mutations.run(async () => {
+          assertActive()
+          const host = (await hosts.list()).find(h => h.id === profile.id)
+          if (JSON.stringify(host) !== JSON.stringify(profile) || await credentials.get(profile.id, 'password') !== previous) {
+            throw new Error('Host or credential changed')
+          }
+          const protection = await credentials.prepareHostChange(profile.id, true)
+          try {
+            await hostChanges.run([protection.file], async () => {
+              assertActive()
+              await credentials.set(profile.id, 'password', password)
+              assertActive()
+            })
+          } catch (error) { protection.rollback(); throw error }
+        })
+      } catch {
+        const window = windows.windowForOwner(owner)
+        if (window && current()) void dialog.showMessageBox(window as unknown as BrowserWindow, {
+          type: 'warning', message: 'Signed in, but the new password could not be saved.'
+        }).catch(() => undefined)
+      }
+    },
     onEvent: (event) => recordSessionDiagnostic(diagnostics, event)
   })
   try {

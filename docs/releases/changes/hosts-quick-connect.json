@@ -1,0 +1,16 @@
+{
+  "summary": "Hosts 共用搜索与快速连接，重做卡片和编辑弹窗，增加双凭据授权回退及新交互终端的可选初始目录。",
+  "code": [
+    "electron/ipc/hosts-handlers.ts", "electron/ipc/sessions-handlers.ts", "electron/main.ts",
+    "electron/ssh/auth-prompts.ts", "electron/ssh/connection-config.ts", "electron/ssh/connection-contract.ts",
+    "electron/ssh/connection-resolver.ts", "electron/ssh/terminal-directory.ts", "electron/ssh/terminal-session-manager.ts",
+    "electron/ssh/test-fixtures/ssh-server.ts", "electron/storage/host-store.ts", "electron/storage/types.ts",
+    "scripts/verify-electron-local.mjs", "src/app/App.tsx", "src/features/hosts/AuthenticationDialog.tsx",
+    "src/features/hosts/HostEditor.tsx", "src/features/hosts/HostList.tsx", "src/features/hosts/host-state.ts",
+    "src/styles/components.css", "src/styles/layout.css"
+  ],
+  "docs": ["README.md", "README.zh-CN.md", "docs/architecture.md"],
+  "tests": ["electron/application/startup.integration.test.ts", "electron/ssh/initial-directory.test.ts", "electron/ssh/key-password.integration.test.ts", "electron/ssh/terminal-session-manager.test.ts", "src/app/App.test.tsx", "src/features/hosts/HostEditor.test.tsx", "src/features/hosts/HostList.test.tsx", "src/features/hosts/host-state.test.ts", "src/styles/ui-quality.test.ts"],
+  "verification": "npm run check:sync、npm run verify 通过，1456 项通过、1 项长测跳过，12 份历史存储样本通过。node scripts/verify-openssh-local.mjs --agent --electron 在 Linux 回环验证首登、真实 PTY 初始目录、SFTP、PF 及窗口隔离。末次窄屏换行修正后中英文 Chromium、69 项 Hosts 和样式测试及构建通过。",
+  "risk": "初始目录依赖 Unix shell 与 PTY exec，非登录 shell 的启动配置可能不同。旧版重写主机可能丢失新字段。Windows/macOS 原生及授权外部主机仍待验收，未发布。"
+}

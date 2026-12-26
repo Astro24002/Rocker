@@ -136,7 +136,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
   await writeFile(join(userData, "host-keys.json"), JSON.stringify({ fingerprints: {
     [`127.0.0.1:${port}`]: fingerprint, [`127.0.0.1:${challengePort}`]: fingerprint
   }, history: [] }), { mode: 0o600 })
-  const profile = { id: randomUUID(), host: "127.0.0.1", port, username, identityFile, name: "Fixture", authMethod: "privateKey", favorite: false, notes: "" }
+  const profile = { id: randomUUID(), host: "127.0.0.1", port, username, identityFile, name: "Fixture", authMethod: "privateKey", favorite: false, notes: "", initialDirectory: join(directory, 'local-desktop') }
   const { app, page } = await launch().catch(error => { challenge.close(); throw error })
   let lastForwardedAt
   const errors = []
@@ -338,6 +338,10 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await host.dblclick()
     await waitForSshHistory(page, 1)
     await checkTerminal(page, "FIRST")
+    await page.keyboard.type(`printf 'INITIAL_%s\\n' "\${PWD##*/}"`)
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => document.querySelector('.terminal-surface[data-visible="true"] .xterm-rows')?.textContent.includes('INITIAL_local-desktop'))
+    console.log('ROCKER_INITIAL_DIRECTORY=PASS real-pty')
     const firstSsh = button("SSH Fixture")
     const terminalRows = page.locator('.terminal-surface[data-visible="true"] .xterm-rows')
     await page.keyboard.type("LS_COLORS=di=34:ex=32 ls --color=always -1d /bin/ls /etc; printf 'ROCKER_%s\\n' RESET", { delay: 10 })
@@ -582,18 +586,22 @@ export async function verifyElectron({ repository, directory, username, port, fi
     const result = await reopened.page.evaluate(id => window.rocker.hosts.testConnection(id), profile.id)
     assert.equal(result.status, "reachable", result.reason)
     const direct = reopened.page
-    await direct.getByPlaceholder("Find a host or ssh user@hostname").fill(`ssh ${username}@localhost -p ${port}`)
+    // Keep the trusted endpoint but make the fixture account a new target.
+    await direct.evaluate(async () => {
+      for (const host of await window.rocker.hosts.list()) await window.rocker.hosts.save({ profile: { ...host, username:'other' } })
+    })
+    await direct.reload()
+    await direct.getByRole('button',{ name:'Fixture, SSH, other' }).waitFor()
+    await direct.getByPlaceholder("Find a host or ssh user@hostname").fill(`ssh ${username}@127.0.0.1 -p ${port}`)
     await direct.getByRole("button", { name: "Connect", exact: true }).click()
-    await direct.getByLabel("Label", { exact: true }).fill("First login")
-    await direct.getByLabel("Address", { exact: true }).fill("127.0.0.1")
     assert.equal(await direct.getByLabel("Password", { exact: true }).isEnabled(), true)
     await direct.getByLabel("Private key path").fill(plainIdentity)
-    assert.equal(await direct.getByLabel("Password", { exact: true }).isDisabled(), true)
+    assert.equal(await direct.getByLabel("Password", { exact: true }).isEnabled(), true)
     await direct.getByRole("button", { name: "Connect and save" }).click()
     await checkTerminal(direct, "FIRST_LOGIN")
-    await waitForBridge(() => direct.evaluate(async () =>
-      (await window.rocker.hosts.list()).some(h => h.name === 'First login')
-    ), 'saved first-login host')
+    await waitForBridge(() => direct.evaluate(async port =>
+      (await window.rocker.hosts.list()).some(h => h.name === `127.0.0.1:${port}`)
+    , port), 'saved first-login host')
     console.log("ROCKER_FIRST_LOGIN=PASS real-pty,saved-host,multi-window-quit-cancel")
   } finally {
     await reopened.app.close()

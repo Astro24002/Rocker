@@ -1,4 +1,5 @@
 import type { Client } from "ssh2"
+import type { TerminalLogin } from './connection-contract'
 import { isRuntimeOwner, runtimeOwnerKey, sameRuntimeOwner, type RuntimeOwner } from "../runtime/owner"
 import {
   ConnectionResolutionError,
@@ -8,7 +9,7 @@ import {
   type ConnectionLease
 } from "./connection-manager"
 import { TerminalOutputPump } from "./terminal-output-pump"
-import { parseTerminalDirectory, terminalDirectoryCommand } from "./terminal-directory"
+import { initialDirectoryCommand, parseTerminalDirectory, terminalDirectoryCommand } from "./terminal-directory"
 import type { TerminalResourceSnapshot } from "../runtime/resource-snapshot"
 import { ConnectionFailureError } from "./types"
 import type {
@@ -44,11 +45,13 @@ export interface TerminalOpenRequest {
 }
 
 export interface TerminalSessionManagerOptions {
+  savePassword?(owner: RuntimeOwner, change: NonNullable<TerminalLogin['passwordChange']>, current: () => boolean): Promise<void>
   connections: SshConnectionManager
   onEvent?: (event: OwnedTerminalSessionEvent) => void
 }
 
 interface SessionRecord {
+  initialDirectory?: string
   firstLogin?: ConnectionAcquireRequest["firstLogin"]
   request: TerminalOpenRequest
   state: TerminalSessionState
@@ -417,7 +420,9 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
     if (!record.lease) {
       const firstLogin = record.firstLogin
       delete record.firstLogin
+      const login: TerminalLogin = {}
       const lease = await this.options.connections.acquire({
+        ...(!notice && !record.request.restorePriority ? { terminalLogin: login } : {}),
         ...(firstLogin ? { firstLogin } : {}),
         hostId: record.request.hostId,
         owner: record.request.owner,
@@ -431,6 +436,18 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
       }
       record.lease = lease
       record.connectionId = lease.connectionId
+      record.initialDirectory = login.initialDirectory
+      const change = login.passwordChange
+      delete login.passwordChange
+      const info = await this.openShell(record, attempt, notice)
+      if (change) {
+        const current = () => this.isCurrentAttempt(record, attempt) && record.state === 'connected' && record.lease === lease &&
+          this.options.connections.transportGenerationForConnection(lease.connectionId) === attempt.expectedTransportGeneration
+        if (!current()) throw this.currentAttemptError(record)
+        if (firstLogin) firstLogin.credentials = { ...firstLogin.credentials, password: change.password }
+        else await this.options.savePassword?.(record.request.owner, change, current)
+      }
+      return info
     }
     return this.openShell(record, attempt, notice)
   }
@@ -447,6 +464,14 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
     const transportGeneration = this.options.connections.transportGenerationForConnection(connectionId)
     attempt.expectedTransportGeneration = transportGeneration
     const generation = attempt.expectedChannelGeneration
+    let command: string | undefined
+    if (record.initialDirectory && !notice) {
+      const shell = await this.options.connections.execOnConnection(connectionId, 'test -x /bin/sh && printf "%s" "$SHELL"', {
+        timeoutMs: 1500, maxOutputBytes: 256, signal: attempt.controller.signal
+      }).catch(() => '')
+      this.assertCurrentAttempt(record, attempt)
+      if (/^\/(?:usr\/)?bin\/(?:sh|bash|dash|ash|ksh|zsh)$/.test(shell)) command = initialDirectoryCommand(record.initialDirectory)
+    }
     const channel = await new Promise<TerminalChannel>((resolve, reject) => {
       let settled = false
       const signal = attempt.controller.signal
@@ -483,7 +508,8 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
         return
       }
       try {
-        client.shell({ term: "xterm-256color", cols: record.request.cols, rows: record.request.rows }, (error, openedChannel) => {
+        const pty = { term: 'xterm-256color', cols: record.request.cols, rows: record.request.rows }
+        const opened = (error: Error | undefined, openedChannel: import('ssh2').ClientChannel) => {
           if (!isCurrentShell()) {
             if (openedChannel) {
               try {
@@ -500,7 +526,13 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
             return
           }
           settleResolve(openedChannel as unknown as TerminalChannel)
+        }
+        if (command) client.exec(command, { pty }, (error, channel) => {
+          if (error && isCurrentShell()) {
+            try { client.shell(pty, opened) } catch { settleReject(error) }
+          } else opened(error, channel)
         })
+        else client.shell(pty, opened)
       } catch (error) {
         settleReject(error instanceof Error ? error : new Error(String(error)))
       }

@@ -91,6 +91,7 @@ export class HostStore {
         ...(source.ssh?.jumpHostIds?.length || source.ssh?.interactive ? { ssh: structuredClone(source.ssh) } : {}),
         ...(source.platform ? { platform: source.platform } : {}),
         charset: source.charset ?? "utf-8",
+        ...(source.initialDirectory ? { initialDirectory: source.initialDirectory } : {}),
         themeColor: source.themeColor ?? "rocker",
         publicKeyEnabled: false,
         favorite: false,
@@ -194,8 +195,13 @@ export function normalizeHostDocument(value: unknown): StoredHostDocument | unde
   return { hosts }
 }
 
+export function validInitialDirectory(value: unknown): boolean {
+  return value === undefined || value === '' || (typeof value === 'string' && value.length <= 4096 && value.startsWith('/') && !/[\x00-\x1f\x7f]/.test(value))
+}
+
 export function normalizeHostProfile(value: unknown): HostProfile | undefined {
   if (!isRecord(value)) return undefined
+  if (!validInitialDirectory(value.initialDirectory)) return undefined
   if (value.ssh !== undefined && !validSshOptions(value.ssh)) return undefined
   if (!isBoundedString(value.id, 128) || !isBoundedString(value.name, 256) || !value.name.trim() || !isBoundedString(value.host, 512)) return undefined
   if (!isPort(value.port) || !isString(value.username, 256) || !isString(value.notes, 10_000)) return undefined
@@ -217,6 +223,7 @@ export function normalizeHostProfile(value: unknown): HostProfile | undefined {
     ...(value.ssh ? { ssh: structuredClone(value.ssh) } : {}),
     ...(isHostPlatform(value.platform) ? { platform: value.platform } : {}),
     ...(identityFile ? { identityFile } : {}),
+    ...(typeof value.initialDirectory === 'string' && value.initialDirectory ? { initialDirectory: value.initialDirectory } : {}),
     ...(group ? { group } : {}),
     publicKeyEnabled,
     charset: isHostCharset(value.charset) ? value.charset : "utf-8",

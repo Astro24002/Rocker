@@ -1,3 +1,11 @@
+// Only octal digits and backslashes cross the command boundary. Never type into
+// a running PTY: its foreground process may not be a shell.
+export function initialDirectoryCommand(path: string): string {
+  if (!path.startsWith('/') || path.length > 4096 || /[\x00-\x1f\x7f]/.test(path)) throw new Error('Invalid initial directory')
+  const bytes = Array.from(Buffer.from(path), b => `\\0${b.toString(8).padStart(3, '0')}`).join('')
+  return `exec /bin/sh -c 'dir=$(printf "%b" "${bytes}"); cd "$dir" || :; exec "$SHELL" -i'`
+}
+
 // OpenSSH forks a session leader per PTY under the connection's sshd. Linux
 // lists those children in fork order. Ignore non-PTY channels (exec/SFTP).
 // Only read the selected, foreground login shell's cwd, never its environment.

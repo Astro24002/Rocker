@@ -1,12 +1,13 @@
-import { Copy, FolderClosed, Import, Network, Pencil, Plus, Search, Server, Star, StarOff, TerminalSquare, Trash2 } from "lucide-react"
+import { Copy, FolderClosed, Import, Network, Pencil, Plus, Search, Server, Star, StarOff, Terminal, TerminalSquare, Trash2, X } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import ubuntuMark from "../../assets/platforms/ubuntu.svg"
 import debianMark from "../../assets/platforms/debian.svg"
 import type { ConnectionHistoryItem, HostProfile, HostSort } from "../../app/types"
 import { useI18n } from "../../i18n"
-import { filterHosts, getHostPlatform, isCompleteSshCommand, sortHosts } from "./host-state"
+import { filterHosts, getHostPlatform, matchingHosts, parseSshCommand, sortHosts } from "./host-state"
 
 interface HostListProps {
+  directSelection?: {id:string}
   hosts: HostProfile[]
   disabled?: boolean
   onConnect(host: HostProfile): void
@@ -38,6 +39,7 @@ const hostContextMenuHeight = 328
 
 export function HostList({
   hosts,
+  directSelection,
   disabled = false,
   onConnect,
   onOpenSftp,
@@ -54,15 +56,29 @@ export function HostList({
   favoritesOnly = false,
   onPreferencesChange = () => undefined,
 }: HostListProps) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const zh = locale === 'zh-CN'
+  const input = useRef<HTMLInputElement>(null)
+  const [invalid, setInvalid] = useState(false)
   const [query, setQuery] = useState("")
   const [selectedHostId, setSelectedHostId] = useState<string>()
+  useEffect(() => {
+    if (!directSelection) return
+    setSelectedHostId(directSelection.id)
+    setQuery('')
+    setInvalid(false)
+  }, [directSelection])
   const [actionBusy, setActionBusy] = useState(false)
   const [actionError, setActionError] = useState(false)
   const [hostContextMenu, setHostContextMenu] = useState<HostContextMenuState>()
   const hostContextMenuRef = useRef<HTMLDivElement>(null)
   const hostContextMenuTriggerRef = useRef<HTMLButtonElement>(null)
-  const commandReady = isCompleteSshCommand(query)
+  const command = /^ssh(?:\s|$)/i.test(query.trim())
+  const target = parseSshCommand(query)
+  const matches = target ? matchingHosts(hosts, target) : []
+  const ambiguous = Boolean(target?.username && matches.length > 1)
+  const commandReady = !!target && !ambiguous && !!onConnectCommand && !disabled
+  const change = (value: string) => { setQuery(value); setInvalid(false) }
   const contextHost = hostContextMenu ? hosts.find((host) => host.id === hostContextMenu.hostId) : undefined
   const filtered = useMemo(() => sortHosts(
     filterHosts(hosts, { query: /^ssh(?:\s|$)/i.test(query.trim()) ? "" : query, favoritesOnly }),
@@ -71,7 +87,8 @@ export function HostList({
   ), [favoritesOnly, history, hosts, query, sort])
 
   const connectCommand = (): void => {
-    if (disabled || !commandReady) return
+    if (!commandReady) { if (command && !target) setInvalid(true); return }
+    input.current?.focus()
     onConnectCommand?.(query.trim())
   }
 
@@ -187,26 +204,44 @@ export function HostList({
     <section className="hosts-view">
       <header className="feature-heading host-tools">
         <h1>{t("hosts.title")}</h1>
-        <div className="host-search-row">
-          <Search aria-hidden="true" size={16} />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => { if (event.key === "Enter" && commandReady) connectCommand() }}
-            placeholder={t("hosts.searchPlaceholder")}
-            aria-label={t("hosts.searchPlaceholder")}
-          />
-          <button className="host-connect-command" type="button" aria-label={t("hosts.connect")} disabled={disabled || !commandReady} onClick={connectCommand}>{t("hosts.connect")} <kbd>↵</kbd></button>
-        </div>
         <div className="header-actions">
           <button className="secondary-command" type="button" disabled={disabled} onClick={() => { if (!disabled) onImport() }}><Import size={15} />{t("hosts.import")}</button>
           <button className="primary-command" type="button" disabled={disabled} onClick={() => { if (!disabled) onAdd() }}><Plus size={15} />{t("hosts.add")}</button>
         </div>
       </header>
+      <div className="host-content host-card-content">
+        <div className="host-search-row" data-ready={commandReady}>
+          {command ? <TerminalSquare aria-hidden size={18}/> : <Search aria-hidden size={18}/>}
+          <input
+            ref={input} autoComplete="off" spellCheck={false} aria-invalid={invalid || ambiguous}
+            aria-describedby={invalid || target ? 'host-command-hint' : undefined}
+            value={query}
+            onChange={(event) => change(event.target.value)}
+            onPaste={event => {
+              const text = event.clipboardData.getData('text/plain').trim()
+              if (/[\r\n\u2028\u2029]/.test(text)) { event.preventDefault(); change(''); setInvalid(true) }
+              else if (/^ssh(?:\s|$)/i.test(text)) { event.preventDefault(); change(text) }
+            }}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing || event.repeat) return
+              if (event.key === 'Escape') change('')
+              if (event.key === 'Enter') { event.preventDefault(); connectCommand() }
+            }}
+            placeholder={t("hosts.searchPlaceholder")}
+            aria-label={t("hosts.searchPlaceholder")}
+          />
+          {query && <button type="button" className="icon-button" aria-label={zh?'清空':'Clear'} onClick={() => { change(''); input.current?.focus() }}><X size={15}/></button>}
+          <button className="host-connect-command" type="button" aria-label={t("hosts.connect")} disabled={!commandReady} onClick={connectCommand}>{t("hosts.connect")} <Terminal size={15} aria-hidden/></button>
+        </div>
+        {(invalid || target) && <small id="host-command-hint" role={invalid || ambiguous ? 'alert' : 'status'}>
+          {invalid ? (zh?'请使用单行命令：ssh user@host -p 22，端口范围 1–65535。':'Use one line: ssh user@host -p 22. Port range: 1–65535.')
+            : ambiguous ? (zh?'匹配多个配置，请从卡片连接。':'Multiple matches. Connect from a host card.')
+            : matches.length === 1 ? `${zh?'回车连接已保存的主机':'Enter to connect'} · ${matches[0].name}`
+            : matches.length > 1 ? (zh?'请补充用户名':'Enter a username')
+            : zh?'回车连接 · 登录成功后自动保存主机':'Press Enter to connect · Host saved after sign-in'}
+        </small>}
 
       {actionError ? <p className="host-action-error" role="status" aria-live="polite">{t("hosts.action.failed")}</p> : null}
-
-      <div className="host-content host-card-content">
 
         <div className="host-filter-row" aria-label={t("hosts.filters")}>
           <button aria-pressed={!favoritesOnly} type="button" data-active={!favoritesOnly} onClick={() => onPreferencesChange({ favoritesOnly: false })}>{t("hosts.allHosts")} <span>{hosts.length}</span></button>
@@ -220,7 +255,7 @@ export function HostList({
               <option value="favorites">{t("hosts.sortFavorites")}</option>
             </select>
           </label>
-          <span className="host-result-count">{commandReady ? t("hosts.sshCommandReady") : t(filtered.length === 1 ? "hosts.hostCount" : "hosts.hostCounts").replace("{count}", String(filtered.length))}</span>
+          <span className="host-result-count">{t(filtered.length === 1 ? "hosts.hostCount" : "hosts.hostCounts").replace("{count}", String(filtered.length))}</span>
         </div>
 
         {filtered.length === 0 ? (
@@ -265,13 +300,9 @@ export function HostList({
                     }
                   }}
                 >
-                  <HostPlatformMark host={host} />
-                  <span className="host-card-copy"><strong>{host.name}</strong><small><b>SSH</b>, {host.username}</small></span>
+                  <HostCardContent host={host}/>
                 </button>
                 <div className="host-card-inline-actions">
-                  <button aria-label={host.favorite ? t("hosts.action.unfavorite") : t("hosts.action.favorite")} aria-pressed={host.favorite} className="icon-button" title={host.favorite ? t("hosts.action.unfavorite") : t("hosts.action.favorite")} type="button" disabled={disabled || actionBusy} onClick={(event) => { event.stopPropagation(); void runHostAction(async () => { await onToggleFavorite(host) }) }}>
-                    <Star aria-hidden="true" size={14} fill={host.favorite ? "currentColor" : "none"} />
-                  </button>
                   <button aria-label={t("hosts.action.edit")} className="icon-button" title={t("hosts.action.edit")} type="button" disabled={disabled} onClick={(event) => { event.stopPropagation(); onEdit(host) }}><Pencil aria-hidden="true" size={14} /></button>
                 </div>
               </div>
@@ -309,13 +340,20 @@ export function HostList({
   )
 }
 
-function HostPlatformMark({ host }: { host: HostProfile }) {
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+function cardTitle(name: string) {
+  let count = 0
+  for (const part of segmenter.segment(name)) if (++count > 24) return name.slice(0, part.index) + '…'
+  return name
+}
+
+export function HostCardContent({ host, children }: { host: HostProfile; children?: React.ReactNode }) {
   const { t } = useI18n()
   const platform = getHostPlatform(host)
   const image = platform === "ubuntu" ? ubuntuMark : platform === "debian" ? debianMark : undefined
   return (
-    <span className={`host-platform-mark host-platform-${platform}`} aria-label={t("hosts.platform").replace("{platform}", platform)}>
-      {image ? <img src={image} alt="" /> : platform === "rocker" ? "R" : "L"}
-    </span>
+    <><span className={`host-platform-mark host-platform-${platform}`} aria-label={t("hosts.platform").replace("{platform}", platform)}>
+      {image ? <img src={image} alt="" /> : <Server size={23} aria-hidden/>}
+    </span><span className="host-card-copy">{children ?? <strong title={host.name}>{cardTitle(host.name)}</strong>}<small>SSH · {host.username || 'user'}</small></span></>
   )
 }

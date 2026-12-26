@@ -84,6 +84,28 @@ export class ConnectionConfig {
       config.readyTimeout = resolved.readyTimeoutMs + interaction.remaining
       let sentPrimary = resolved.interactive === "only"
       let offeredPassword = false
+      let sentSavedPassword = false
+      const fallback = resolved.fallbackLogin
+      const requestPassword = async (retry: boolean) => {
+        const question = {
+          connectionId: record.connectionId, generation: record.transportGeneration + 1,
+          target: resolved.username + '@' + (resolved.trustHost ?? resolved.host) + ':' + resolved.port,
+          title: '', instructions: '', expires: Date.now() + interaction.remaining
+        }
+        if (fallback && !retry) {
+          await interaction.prompt(() => ask(record.owner, { ...question, purpose: 'confirm-password', prompts: [] }, interaction.signal))
+          if (!isActive() || interaction.signal.aborted) return
+          const saved = await fallback.load()
+          if (saved) { sentSavedPassword = true; return saved }
+        }
+        if (!isActive() || interaction.signal.aborted) return
+        const [password] = await interaction.prompt(() => ask(record.owner, {
+          ...question, purpose: !fallback ? 'key-password-fallback' : retry ? 'replace-password' : 'new-password',
+          prompts: [{ prompt: 'Password', echo: false }]
+        }, interaction.signal))
+        if (password && isActive() && !interaction.signal.aborted) fallback?.stage(password)
+        return password
+      }
       let agentAccepted = false
       let rounds = 0
       const keyboard = (methods: string[], partial: boolean, next: NextAuthHandler) => {
@@ -123,13 +145,11 @@ export class ConnectionConfig {
             return next({ type: "publickey", username: resolved.username, key })
           }
           // Partial success belongs to the server's MFA sequence, not a failed key.
-          if (!partial && !offeredPassword && rounds === 0 && methods.includes("password")) {
+          if (!partial && (!offeredPassword || sentSavedPassword) && rounds === 0 && methods.includes("password")) {
+            const retry = sentSavedPassword
+            sentSavedPassword = false
             offeredPassword = true
-            void interaction.prompt(() => ask(record.owner, {
-              purpose: "key-password-fallback", connectionId: record.connectionId, generation: record.transportGeneration + 1,
-              target: resolved.username + "@" + (resolved.trustHost ?? resolved.host) + ":" + resolved.port,
-              title: "", instructions: "", prompts: [{ prompt: "Password", echo: false }], expires: Date.now() + interaction.remaining
-            }, interaction.signal)).then(([password]) => {
+            void requestPassword(retry).then(password => {
               if (!isActive() || interaction.signal.aborted) return
               if (!password) return fail(new ConnectionFailureError("SSH interaction cancelled", "cancelled"))
               sentPrimary = true

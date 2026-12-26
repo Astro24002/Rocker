@@ -27,7 +27,16 @@ export function AuthenticationDialog({ api }: { api: Api }) {
     return () => { clearInterval(timer); node.close() }
   }, [current])
   if (!question) return null
-  const passwordFallback = question.purpose === "key-password-fallback"
+  const passwordFallback = !!question.purpose
+  const confirm = question.purpose === 'confirm-password'
+  const retry = question.purpose === 'replace-password'
+  const save = retry || question.purpose === 'new-password'
+  const heading = retry ? (zh?'已保存的密码登录失败':'Saved password rejected')
+    : save ? (zh?'使用密码登录':'Password sign-in')
+    : passwordFallback ? (zh?'私钥登录失败':'Private key login failed') : (zh?'SSH 交互认证':'SSH authentication')
+  const hint = confirm ? (zh?'是否改用密码登录？如有已保存的密码，将先尝试一次。':'Switch to password sign-in? A saved password will be tried once if available.')
+    : save ? (zh?'请输入密码，登录成功后才会保存。':'Enter a password. It will only be saved after successful sign-in.')
+    : passwordFallback ? (zh?'可改用密码，仅用于本次连接，不会保存。':'Try a password for this connection only. It won’t be saved.') : (zh?'来自服务器的提示':'Server challenge')
 
   const respond = (answers?: string[]) => {
     setQueue(items => items.filter(item => item.id !== current.id))
@@ -41,9 +50,9 @@ export function AuthenticationDialog({ api }: { api: Api }) {
       event.currentTarget.reset()
       respond(question.prompts.map((_, i) => String(fields.get(String(i)) ?? "")))
     }}>
-      <h2 id="ssh-auth-heading">{passwordFallback ? (zh ? "私钥登录失败" : "Private key login failed") : (zh ? "SSH 交互认证" : "SSH authentication")}</h2>
+      <h2 id="ssh-auth-heading">{heading}</h2>
       <strong dir="auto">{question.target}</strong>
-      <small>{passwordFallback ? (zh ? "可改用密码，仅用于本次连接，不会保存。" : "Try a password for this connection only. It won’t be saved.") : (zh ? "来自服务器的提示" : "Server challenge")} · {Math.max(0, Math.ceil((question.expires - now) / 1000))}s</small>
+      <small>{hint} · {Math.max(0, Math.ceil((question.expires - now) / 1000))}s</small>
       {question.title && <div dir="auto">{question.title}</div>}
       {question.instructions && <div dir="auto">{question.instructions}</div>}
       {question.prompts.map((p, i) => <label className="field" key={i}>
@@ -52,7 +61,7 @@ export function AuthenticationDialog({ api }: { api: Api }) {
       </label>)}
       <footer>
         <button type="button" className="secondary-command" onClick={() => respond()}>{zh ? "取消" : "Cancel"}</button>
-        <button type="submit" className="primary-command">{passwordFallback ? (zh ? "使用密码登录" : "Log in with password") : (zh ? "继续认证" : "Continue")}</button>
+        <button type="submit" className="primary-command">{save ? (zh?'登录并保存':'Sign in and save') : passwordFallback ? (zh ? "使用密码登录" : "Log in with password") : (zh ? "继续认证" : "Continue")}</button>
       </footer>
     </form>
   </dialog>

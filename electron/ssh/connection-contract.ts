@@ -6,12 +6,19 @@ import type { RemoteExecOptions, ConnectionFailureReason } from "./types"
 import type { HostKeyInspection, HostKeyStore } from "./host-keys"
 
 export interface ConnectionAcquireRequest {
+  // Main-process only, attached to an explicit terminal open, never a background retry.
+  terminalLogin?: TerminalLogin
   firstLogin?: { profile: HostProfile; credentials?: { password?: string; passphrase?: string } }
   hostId: string
   owner: RuntimeOwner
   kind: "terminal" | "forward" | "sftp"
   forceNewConnection?: boolean
   signal?: AbortSignal
+}
+
+export interface TerminalLogin {
+  initialDirectory?: string
+  passwordChange?: { profile: HostProfile; previous?: string; password: string }
 }
 
 export interface ConnectionTestRequest {
@@ -21,6 +28,7 @@ export interface ConnectionTestRequest {
 }
 
 export interface ResolvedConnectionRequest {
+  fallbackLogin?: { load(): Promise<string | undefined>; stage(password: string): void }
   hops?: ResolvedConnectionRequest[]
   trustHost?: string
   interactive?: "after-primary" | "only"

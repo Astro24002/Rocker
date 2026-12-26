@@ -10,6 +10,19 @@ const owner7: RuntimeOwner = { webContentsId: 7, rendererGeneration: 1 }
 const owner8: RuntimeOwner = { webContentsId: 8, rendererGeneration: 1 }
 
 describe("TerminalSessionManager", () => {
+  it.each(['/bin/fish', '/bin/sh'])('falls back to a regular PTY for unsupported shells or denied exec: %s', async shell => {
+    const { sessions, transport, channels, shellFactory } = createSessionHarness({ initialDirectory: '/srv/example' })
+    const probe = vi.spyOn(transport.connections, 'execOnConnection').mockResolvedValue(shell)
+    const sessionId = '11111111-1111-4111-8111-111111111111'
+    const info = await sessions.open({ sessionId, hostId: 'host-a', cols: 80, rows: 24, owner: owner7 })
+    expect(info.state).toBe('connected')
+    expect(probe).toHaveBeenCalledOnce()
+    expect(transport.execDenied).toHaveBeenCalledTimes(shell === '/bin/sh' ? 1 : 0)
+    expect(shellFactory.started).toHaveLength(1)
+    expect(channels.get(1)?.write).not.toHaveBeenCalled()
+    await sessions.close(sessionId)
+  })
+
   it("rejects stale, noisy and failed terminal directory probes without writing to the PTY", async () => {
     const { sessions } = createSessionHarness()
     const sessionId = "11111111-1111-4111-8111-111111111111"
@@ -627,6 +640,7 @@ interface FakeChannel {
 }
 
 interface HarnessOptions {
+  initialDirectory?: string
   deferShellCallbacks?: boolean
   deferConnectionResolution?: boolean
   deferEachConnectionResolution?: boolean
@@ -644,7 +658,8 @@ function createSessionHarness(options: HarnessOptions = {}) {
     retryScheduler,
     options.deferConnectionResolution ?? false,
     options.deferEachConnectionResolution ?? false,
-    [...(options.resolveFailures ?? [])]
+    [...(options.resolveFailures ?? [])],
+    options.initialDirectory
   )
   const sessions = new TerminalSessionManager({
     connections: transport.connections,
@@ -716,8 +731,10 @@ function createTransport(
   retryScheduler: ReturnType<typeof createRetryScheduler>,
   deferConnectionResolution: boolean,
   deferEachConnectionResolution = false,
-  resolveFailures: Error[] = []
+  resolveFailures: Error[] = [],
+  initialDirectory?: string
 ) {
+  const execDenied = vi.fn((_command: string, _options: unknown, done: (error: Error) => void) => done(new Error('exec denied')))
   const clients: Array<{ emitter: EventEmitter; end: ReturnType<typeof vi.fn> }> = []
   let releaseConnectionResolution: (() => void) | undefined
   let signalConnectionResolution: (() => void) | undefined
@@ -736,6 +753,7 @@ function createTransport(
           const verify = (accepted: boolean) => { if (accepted) emitter.emit("ready") }
           ;(config.hostVerifier as HostFingerprintVerifier)("fingerprint-a", verify)
         },
+        exec: execDenied,
         shell: (shellOptions: { cols: number }, callback: (error: Error | undefined, channel?: FakeChannel) => void) => {
           shellFactory.shell(shellOptions, callback)
         },
@@ -747,6 +765,7 @@ function createTransport(
     scheduler: retryScheduler satisfies RetryScheduler,
     random: () => 0.5,
     resolve: async (request) => {
+      if (request.terminalLogin) request.terminalLogin.initialDirectory = initialDirectory
       connectionRequests.push(request.hostId)
       acquireSignals.push(request.signal)
       signalConnectionResolution?.()
@@ -769,6 +788,7 @@ function createTransport(
     promptForHostKey: async () => false
   })
   return {
+    execDenied,
     clients,
     connections,
     dropUnexpectedly: () => clients.at(-1)?.emitter.emit("close"),

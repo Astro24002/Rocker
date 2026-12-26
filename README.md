@@ -32,6 +32,12 @@ The table shows filename endings. The macOS packages are not Developer ID signed
 
 Rocker starts in English. Select Simplified Chinese in **Settings**. Quitting ends active sessions and forwards; they do not restart automatically.
 
+## Hosts on main (unreleased)
+
+Paste one line such as `ssh deploy@node.example -p 2222` into Hosts. A green Connect button means the target is valid, not connected. Press Enter to start. A new host is saved only after its first terminal opens. Failed connections appear in History; manual profiles may still be saved offline.
+
+Use the pencil to edit, rename from the preview card and favorite in the dialog header. A private key takes priority over a separately saved password. After confirmation, Rocker tries the saved password once and can replace it after successful sign-in. An optional absolute initial directory applies to new supported Unix shells only. Review this path too when sharing configuration exports.
+
 ## Local data and upgrades
 
 Rocker stores profiles, settings, trust records and history in `%APPDATA%\Rocker` on Windows or `~/Library/Application Support/Rocker` on macOS. Saved credentials use the configured protection mode. Rocker references private key files by path; keep the original files secure.

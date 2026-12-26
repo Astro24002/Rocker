@@ -18,21 +18,37 @@ const baseProfile: HostProfile = {
 }
 
 describe("HostEditor", () => {
+  it('prefills a pasted target, keeps changes local and restores an escaped rename', () => {
+    const save = vi.fn()
+    renderEditor(undefined, save, [baseProfile])
+    expect(screen.queryByLabelText('Jump host 1')).toBeNull()
+    const address = screen.getByLabelText('Address')
+    fireEvent.paste(address, { clipboardData:{ getData:() => 'ssh dev@node.example -p 2222' } })
+    fireEvent.change(screen.getByLabelText('Initial directory'), { target:{value:'/srv/work'} })
+    fireEvent.click(screen.getByRole('button',{name:'Rename host'}))
+    fireEvent.change(screen.getByLabelText('Label'),{target:{value:'discard'}})
+    fireEvent.keyDown(screen.getByLabelText('Label'),{key:'Escape'})
+    expect(save).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button',{name:'Save Host'}))
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({name:'node.example',username:'dev',port:2222,initialDirectory:'/srv/work'}),{})
+  })
   it("keeps identity above SSH and secondary settings collapsed without losing values", () => {
     const onSave = vi.fn()
     const profile = { ...baseProfile, platform: "ubuntu", port: 2222, notes: "Build", themeColor: "ocean" } as const
     render(<I18nProvider><HostEditor open profile={profile} hosts={[profile]} themeOverride="paper" onClose={vi.fn()} onSave={onSave} onChooseIdentityFile={vi.fn()} /></I18nProvider>)
-    const ssh = screen.getByRole("region", { name: "SSH" })
+    const ssh = screen.getByRole("region", { name: "SSH connection" })
+    fireEvent.click(screen.getByRole('button',{name:'Rename host'}))
     expect(ssh).not.toContainElement(screen.getByLabelText("Label"))
-    expect(ssh).not.toContainElement(screen.getByLabelText("Address"))
+    expect(ssh).toContainElement(screen.getByLabelText("Address"))
     expect(within(ssh).getByRole("spinbutton", { name: /Port/ })).toHaveValue(2222)
     expect(within(ssh).getByLabelText("Username")).toHaveValue("root")
-    expect(within(ssh).getByLabelText("Host theme")).toHaveValue("paper")
-    fireEvent.change(within(ssh).getByLabelText("Charset"), { target: { value: "gb18030" } })
-    expect(screen.getByLabelText("Notes").closest("details")).not.toHaveAttribute("open")
+    expect(screen.getByLabelText("Host theme")).toHaveValue("paper")
+    fireEvent.change(screen.getByLabelText("Charset"), { target: { value: "gb18030" } })
+    expect(screen.queryByLabelText('Notes')).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'Favorite Host'}))
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
-      platform: "ubuntu", port: 2222, notes: "Build", themeColor: "ocean", charset: "gb18030"
+      favorite:true, platform: "ubuntu", port: 2222, notes: "Build", themeColor: "ocean", charset: "gb18030"
     }), {})
   })
 
@@ -61,6 +77,7 @@ describe("HostEditor", () => {
     renderEditor()
 
     expect(screen.getByRole("heading", { name: "Add Host" })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Rename host'}))
     expect(screen.getByLabelText("Label")).toHaveValue("")
     expect(screen.getByLabelText("Address")).toHaveValue("")
     expect(screen.getByLabelText("Charset")).toHaveValue("utf-8")
@@ -147,7 +164,7 @@ describe("HostEditor", () => {
     expect(onSave.mock.calls[0]?.[0]).not.toHaveProperty("tags")
   })
 
-  it("prefers a supplied key and submits only its passphrase", () => {
+  it("prefers a supplied key and keeps its passphrase separate from the password", () => {
     const onSave = vi.fn()
     renderEditor(undefined, onSave)
 
@@ -157,7 +174,7 @@ describe("HostEditor", () => {
 
     fillRequiredIdentity()
     fireEvent.change(key, { target: { value: "/keys/id_ed25519" } })
-    expect(screen.getByLabelText("Password")).toBeDisabled()
+    expect(screen.getByLabelText("Password")).toHaveValue('unused')
     fireEvent.change(screen.getByLabelText("Passphrase"), { target: { value: "fixture" } })
     fireEvent.click(screen.getByRole("button", { name: "Save Host" }))
 
@@ -167,7 +184,7 @@ describe("HostEditor", () => {
       identityFile: "/keys/id_ed25519",
       charset: "utf-8",
       themeColor: "rocker"
-    }), { passphrase: "fixture" })
+    }), { passphrase: "fixture", password: 'unused' })
   })
 
   it("fills and saves the private-key path selected from the native file picker", async () => {
@@ -246,7 +263,7 @@ describe("HostEditor", () => {
     expect(onSave.mock.calls[0]?.[0]).not.toHaveProperty("passphrase")
   })
 
-  it("does not carry credentials across an authentication-mode round trip", () => {
+  it("discards only the old passphrase after removing a key", () => {
     const onSave = vi.fn()
     renderEditor(undefined, onSave)
     fillRequiredIdentity()
@@ -257,7 +274,7 @@ describe("HostEditor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove key" }))
     fireEvent.click(screen.getByRole("button", { name: "Save Host" }))
 
-    expect(onSave.mock.calls[0]?.[1]).toEqual({})
+    expect(onSave.mock.calls[0]?.[1]).toEqual({ password: 'stale-password' })
     expect(onSave.mock.calls[0]?.[0]).not.toHaveProperty("identityFile")
   })
 
@@ -266,6 +283,7 @@ describe("HostEditor", () => {
     const ssh = { version: 1, agent: "openssh" } as const
     renderEditor({ ...baseProfile, authMethod: "agent", ssh }, onSave)
     expect(screen.getByRole("checkbox", { name: "SSH Agent" })).toBeChecked()
+    fireEvent.click(screen.getByRole('button',{name:'Rename host'}))
     fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Renamed" } })
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ name: "Renamed", authMethod: "agent", ssh }), {})
@@ -340,6 +358,7 @@ function renderEditor(
 }
 
 function fillRequiredIdentity(): void {
+  fireEvent.click(screen.getByRole('button',{name:'Rename host'}))
   fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Build host" } })
   fireEvent.change(screen.getByLabelText("Address"), { target: { value: "server.example.test" } })
   fireEvent.change(screen.getByLabelText("Username"), { target: { value: "deploy" } })

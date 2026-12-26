@@ -31,6 +31,7 @@ export interface HostProfile {
   authMethod: AuthMethod
   platform?: HostPlatform
   identityFile?: string
+  initialDirectory?: string
   group?: string
   publicKeyEnabled?: boolean
   charset?: HostCharset

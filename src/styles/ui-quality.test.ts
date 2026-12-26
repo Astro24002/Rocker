@@ -26,15 +26,12 @@ describe("UI quality stylesheet contract", () => {
     expect(componentStyles).toMatch(/\.sidebar-session-list\s*\{[\s\S]*?min-height:\s*0;[\s\S]*?flex:\s*1;[\s\S]*?overflow-y:\s*auto;/)
   })
 
-  it("fits up to seven Host cards across the available workspace width", () => {
+  it("fits 360–392px Host cards without a fixed column limit", () => {
     expect(layoutStyles).toMatch(/\.host-card-content\s*\{[^}]*container-type:\s*inline-size;/)
-    expect(componentStyles).toMatch(/\.host-card-grid\s*\{[^}]*grid-template-columns:\s*repeat\(7, minmax\(0, 1fr\)\);/)
-    for (const [width, columns] of [[1600, 6], [1380, 5], [1140, 4], [920, 3], [680, 2]]) {
-      expect(componentStyles).toContain(`@container (max-width: ${width}px) {\n  .host-card-grid { grid-template-columns: repeat(${columns}, minmax(0, 1fr)); }`)
-    }
-    expect(componentStyles).toContain("@container (max-width: 460px) {\n  .host-card-grid { grid-template-columns: 1fr; }")
+    expect(componentStyles).toContain('repeat(auto-fill, minmax(min(360px, 100%), 1fr))')
+    expect(componentStyles).toMatch(/\.host-card-grid\s*\{[^}]*max-width: calc\([^}]*gap: 12px;/)
     expect(componentStyles).toMatch(/\.host-card-copy small\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/)
-    expect(componentStyles).toMatch(/\.host-card\s*\{[^}]*min-height:\s*76px;[^}]*align-items:\s*center;[^}]*gap:\s*14px;[^}]*padding:\s*10px 66px 10px 10px;/)
+    expect(componentStyles).toMatch(/\.host-card\s*\{[^}]*min-height:\s*76px;[^}]*align-items:\s*center;[^}]*gap:\s*13px;[^}]*padding:\s*17px 45px 17px 17px;/)
     expect(componentStyles).toMatch(/\.host-card-inline-actions\s*\{[^}]*position:\s*absolute;[^}]*right:\s*8px;[^}]*top:\s*50%;[^}]*opacity:\s*0;[^}]*pointer-events:\s*none;/)
     expect(componentStyles).toMatch(/\.host-card-shell:hover \.host-card-inline-actions,[\s\S]*?\.host-card-shell:focus-within \.host-card-inline-actions\s*\{[^}]*opacity:\s*1;[^}]*pointer-events:\s*auto;/)
   })

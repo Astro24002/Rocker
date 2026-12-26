@@ -9,6 +9,7 @@ export const TEST_USERNAME = "rocker-test"
 export const TEST_PASSWORD = "rocker-password"
 
 export interface SshTestServerOptions {
+  advertisePassword?: boolean
   jumpPort?: number
   challenge?: "only" | "mfa"
   username?: string
@@ -173,7 +174,7 @@ export async function createSshTestServer(options: SshTestServerOptions = {}): P
       }
       const authenticate = (): void => {
         if (context.method === "password" && context.username === (options.username ?? TEST_USERNAME) && context.password === (options.password ?? TEST_PASSWORD)) context.accept()
-        else context.reject()
+        else context.reject(options.advertisePassword ? ['password'] : undefined)
       }
       if (authenticationHeld) pendingAuthentications.push(context)
       else authenticate()
