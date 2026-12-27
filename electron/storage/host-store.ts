@@ -5,7 +5,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { JsonStore } from "./json-store"
 import { StorageBlockedError, type LoadResult, type StorageDiagnosticSink } from "./storage-result"
-import type { HostCharset, HostEnvironment, HostPlatform, HostProfile, HostThemeColor, StoredHostDocument } from "./types"
+import type { HostCharset, HostEnvironment, HostPlatform, HostProfile, HostThemeColor, StoredHostDocument, StoredIdentity } from "./types"
 
 const defaultDocument: StoredHostDocument = { hosts: [] }
 
@@ -54,6 +54,31 @@ export class HostStore {
     })
   }
 
+  public async identities(): Promise<StoredIdentity[]> {
+    const result = await this.store.load()
+    if (result.status === 'blocked') throw new StorageBlockedError(result.issue)
+    return result.value.identities ?? []
+  }
+
+  public async saveIdentity(identity: StoredIdentity): Promise<void> {
+    await this.store.update(document => {
+      const keys = document.identities ?? []
+      const previous = keys.find(key => key.id === identity.id)
+      if (previous && previous.path !== identity.path) throw new Error('Cannot replace a registered key file')
+      if (keys.some(key => key.id !== identity.id && hostNameKey(key.label) === hostNameKey(identity.label))) {
+        throw new Error('Duplicate key name')
+      }
+      return { ...document, identities: previous ? keys.map(key => key.id === identity.id ? identity : key) : [...keys, identity] }
+    })
+  }
+
+  public async removeIdentity(id: string): Promise<void> {
+    await this.store.update(document => {
+      if (document.hosts.some(host => host.keyId === id)) throw new Error('Key is in use')
+      return { ...document, identities: document.identities?.filter(key => key.id !== id) }
+    })
+  }
+
   public async saveRedacted(
     profile: Omit<HostProfile, "identityFile"> & { hasIdentityFile: boolean }
   ): Promise<void> {
@@ -63,7 +88,7 @@ export class HostStore {
       let candidate: HostProfile = profile
       if (profile.hasIdentityFile) {
         if (!current?.identityFile) throw new Error("Host identity file is unavailable")
-        candidate = { ...profile, identityFile: current.identityFile }
+        candidate = { ...profile, identityFile: current.identityFile, keyId: current.keyId }
       }
       const normalized = normalizeHostProfile(candidate)
       if (!normalized) throw new Error("Host profile is invalid")
@@ -123,7 +148,7 @@ export class HostStore {
     await this.store.update((document) => {
       const next = normalizeHostDocument(document) ?? structuredClone(defaultDocument)
       assertNotReferenced(next.hosts, id)
-      return { hosts: next.hosts.filter((host) => host.id !== id) }
+      return { ...next, hosts: next.hosts.filter((host) => host.id !== id) }
     })
   }
 
@@ -164,15 +189,15 @@ function createJsonStore(filePath: string, onDiagnostic?: StorageDiagnosticSink)
     recovery: "blocked",
     normalize: normalizeHostDocument,
     // A previous revision can still route the same ID directly, bypassing the new jump.
-    backupLatest: document => document.hosts.some(host => host.ssh),
+    backupLatest: document => Boolean(document.identities) || document.hosts.some(host => host.ssh),
     blockInvalid(value) {
-      return isRecord(value) && (value.version !== undefined || value.profiles !== undefined ||
+      return isRecord(value) && (value.identities !== undefined || value.version !== undefined || value.profiles !== undefined ||
         (Array.isArray(value.hosts) && value.hosts.some(row => isRecord(row) && row.ssh !== undefined)))
     },
     encode(document) {
       if (!document.hosts.some(host => host.ssh)) return document
       // A v1 reader must never silently discard a jump route and connect directly.
-      return { version: 2, profiles: document.hosts }
+      return { version: 2, profiles: document.hosts, identities: document.identities }
     },
     onDiagnostic
   })
@@ -192,7 +217,19 @@ export function normalizeHostDocument(value: unknown): StoredHostDocument | unde
   if (value.version === 2 || hosts.some(host => host.ssh)) {
     try { validateRoutes(hosts) } catch { return undefined }
   }
-  return { hosts }
+  const identities: StoredIdentity[] = []
+  if (value.identities !== undefined) {
+    if (!Array.isArray(value.identities)) return undefined
+    for (const key of value.identities) {
+      if (!isRecord(key) || !isBoundedString(key.id, 64) || !isBoundedString(key.label, 50) ||
+          !isBoundedString(key.type, 128) || !isBoundedString(key.path, 4096)) return undefined
+      const name = hostNameKey(key.label)
+      if (!name || identities.some(existing => existing.id === key.id || hostNameKey(existing.label) === name)) return undefined
+      identities.push({ id: key.id, label: key.label, path: key.path, type: key.type })
+    }
+  }
+  if (hosts.some(host => host.keyId && !identities.some(key => key.id === host.keyId && key.path === host.identityFile))) return undefined
+  return identities.length ? { hosts, identities } : { hosts }
 }
 
 export function validInitialDirectory(value: unknown): boolean {
@@ -223,6 +260,7 @@ export function normalizeHostProfile(value: unknown): HostProfile | undefined {
     ...(value.ssh ? { ssh: structuredClone(value.ssh) } : {}),
     ...(isHostPlatform(value.platform) ? { platform: value.platform } : {}),
     ...(identityFile ? { identityFile } : {}),
+    ...(isBoundedString(value.keyId, 64) && publicKeyEnabled ? { keyId: value.keyId } : {}),
     ...(typeof value.initialDirectory === 'string' && value.initialDirectory ? { initialDirectory: value.initialDirectory } : {}),
     ...(group ? { group } : {}),
     publicKeyEnabled,

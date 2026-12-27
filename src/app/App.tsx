@@ -85,6 +85,7 @@ function SettingsContent({ bridge, bootstrap, showTrust, onTrustChange }: {
     await refreshHostKeys()
   }
   return <SettingsView showTrust={showTrust} onTrustChange={onTrustChange}
+    identities={bridge.identities} chooseIdentityFile={bridge.hosts.chooseIdentityFile}
     trust={<TrustView entries={hostKeyInventory.entries} history={hostKeyInventory.history} hosts={hosts} disabled={!hostKeysAvailable} loading={hostKeyLoading} error={hostKeyLoadError} onRemove={removeHostKey} />}
     locale={locale} settings={settings} hosts={hosts} bridge={hasDataProtectionBridge(bridge) ? bridge : undefined}
     onConfigurationImported={refreshConfigurationAfterImport} disabled={!capabilities.settingsWritable} terminalAppearanceDisabled={false}
@@ -403,7 +404,7 @@ function Workspace() {
         <SettingsContent bridge={bridge} bootstrap={bootstrap} showTrust={settingsWindow.showTrust} onTrustChange={settingsWindow.setShowTrust} />,
         settings.globalThemeId ?? "forest"
       )}
-      <HostEditor open={editor.open} profile={editor.profile} connectOnSave={editor.connectOnSave} hosts={hosts} themeOverride={editor.profile ? settings.hostThemeOverrides?.[editor.profile.id] ?? "" : ""} themeDisabled={!settingsMutationsAvailable} onClose={() => { cancelFirstLogin(); setEditor({ open: false }) }} onSave={saveHost} onChooseIdentityFile={bridge.hosts.chooseIdentityFile} />
+      <HostEditor open={editor.open} identities={bridge.identities} profile={editor.profile} connectOnSave={editor.connectOnSave} hosts={hosts} themeOverride={editor.profile ? settings.hostThemeOverrides?.[editor.profile.id] ?? "" : ""} themeDisabled={!settingsMutationsAvailable} onClose={() => { cancelFirstLogin(); setEditor({ open: false }) }} onSave={saveHost} onChooseIdentityFile={bridge.hosts.chooseIdentityFile} />
       <CommandPalette open={paletteOpen} context={commandContext} onClose={() => setPaletteOpen(false)} onRestoreFocus={restorePaletteFocus} />
       {!paletteOpen && terminalContextMenu && terminalMenuSession && <TerminalContextMenu open x={terminalContextMenu.x} y={terminalContextMenu.y} context={terminalMenuContext} onClose={closeTerminalContextMenu} onRestoreFocus={(request) => {
         if (request === "terminal.focus") return

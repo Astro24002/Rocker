@@ -17,7 +17,56 @@ const baseProfile: HostProfile = {
   notes: ""
 }
 
+function chooseLocal() {
+  fireEvent.click(screen.getByRole('button', { name: 'Set a key' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Choose local file…' }))
+}
+
 describe("HostEditor", () => {
+  it('discards delayed reveals and masks a visible saved password after ten seconds', async ({ onTestFinished }) => {
+    let respond!: (value: string) => void
+    const library = {
+      list: vi.fn(), hasPassword: async () => true, save: vi.fn(), remove: vi.fn(),
+      revealPassword: () => new Promise<string>(resolve => { respond = resolve })
+    }
+    render(<I18nProvider><HostEditor open profile={baseProfile} hosts={[]} identities={library} onClose={vi.fn()} onSave={vi.fn()} onChooseIdentityFile={vi.fn()}/></I18nProvider>)
+    const input = await screen.findByPlaceholderText('••••••••')
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const show = screen.getByRole('button', { name: 'Show password' })
+    fireEvent.click(show)
+    fireEvent.blur(window)
+    await act(async () => respond('late'))
+    expect(input).toHaveValue('')
+    fireEvent.click(show)
+    await act(async () => respond('visible'))
+    expect(input).toHaveValue('visible')
+    act(() => vi.advanceTimersByTime(10000))
+    expect(input).toHaveValue('')
+  })
+  it('reveals on demand, hides on blur and never submits the mask or a revealed password', async () => {
+    const save = vi.fn()
+    const library = {
+      list: async () => [{ id: 'team', label: 'Team', type: 'RSA', file: 'id_rsa', hosts: [] }],
+      hasPassword: vi.fn(async () => true), revealPassword: vi.fn(async () => 'fixture'), save: vi.fn(), remove: vi.fn()
+    }
+    render(<I18nProvider><HostEditor open profile={baseProfile} hosts={[]} identities={library} onClose={vi.fn()} onSave={save} onChooseIdentityFile={vi.fn()}/></I18nProvider>)
+    const input = await screen.findByPlaceholderText('••••••••')
+    expect(input).toHaveValue('')
+    expect(library.revealPassword).not.toHaveBeenCalled()
+    const show = () => fireEvent.click(screen.getByRole('button', { name: 'Show password' }))
+    show()
+    await waitFor(() => expect(input).toHaveValue('fixture'))
+    fireEvent.blur(window)
+    expect(input).toHaveValue('')
+    fireEvent.click(screen.getByRole('button', { name: 'Set a key' }))
+    fireEvent.click(await screen.findByRole('button', { name: /Team/ }))
+    show()
+    await waitFor(() => expect(input).toHaveValue('fixture'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ keyId: 'team', authMethod: 'privateKey' }), {})
+    expect(save.mock.calls[0][0]).not.toHaveProperty('identityFile')
+  })
   it('prefills a pasted target, keeps changes local and restores an escaped rename', () => {
     const save = vi.fn()
     renderEditor(undefined, save, [baseProfile])
@@ -81,10 +130,12 @@ describe("HostEditor", () => {
     expect(screen.getByLabelText("Label")).toHaveValue("")
     expect(screen.getByLabelText("Address")).toHaveValue("")
     expect(screen.getByLabelText("Charset")).toHaveValue("utf-8")
-    expect(screen.getByLabelText("Theme color")).toHaveValue("rocker")
+    expect(screen.queryByLabelText("Theme color")).toBeNull()
+    expect(screen.queryByLabelText("Keyboard-interactive")).toBeNull()
     expect(screen.getByRole("spinbutton", { name: "Port (default 22)" })).toHaveValue(22)
     expect(screen.getByLabelText("Password")).toBeEnabled()
-    expect(screen.getByLabelText("Private key path")).not.toBeRequired()
+    expect(screen.queryByLabelText('Private key path')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Set a key' })).toBeEnabled()
     expect(screen.queryByLabelText("Passphrase")).not.toBeInTheDocument()
     expect(screen.queryByRole("checkbox", { name: "Public key login" })).not.toBeInTheDocument()
     expect(screen.queryByLabelText("Agent source")).not.toBeInTheDocument()
@@ -98,6 +149,8 @@ describe("HostEditor", () => {
     renderEditor()
     expect(screen.getByLabelText("密码")).toBeEnabled()
     expect(screen.queryByLabelText("SSH Agent")).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '设置密钥' }))
+    fireEvent.click(screen.getByRole('button', { name: '从本地文件选择…' }))
     fireEvent.change(screen.getByLabelText("私钥路径"), { target: { value: "/keys/deploy" } })
     expect(screen.getByRole("button", { name: "选择文件" })).toBeEnabled()
     expect(screen.getByLabelText("私钥口令")).not.toBeRequired()
@@ -169,6 +222,7 @@ describe("HostEditor", () => {
     renderEditor(undefined, onSave)
 
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "unused" } })
+    chooseLocal()
     const key = screen.getByLabelText("Private key path")
     expect(key).not.toBeRequired()
 
@@ -192,8 +246,8 @@ describe("HostEditor", () => {
     const onChooseIdentityFile = vi.fn().mockResolvedValue("/keys/id_ed25519")
     renderEditor(undefined, onSave, [], onChooseIdentityFile)
 
+    chooseLocal()
     fireEvent.click(screen.getByRole("button", { name: "Choose file" }))
-
     const keyPath = screen.getByLabelText("Private key path")
     await waitFor(() => expect(keyPath).toHaveValue("/keys/id_ed25519"))
     fillRequiredIdentity()
@@ -211,6 +265,7 @@ describe("HostEditor", () => {
     const onChooseIdentityFile = vi.fn().mockResolvedValue(undefined)
     renderEditor(undefined, vi.fn(), [], onChooseIdentityFile)
 
+    chooseLocal()
     const keyPath = screen.getByLabelText("Private key path")
     fireEvent.change(keyPath, { target: { value: "/keys/manual_ed25519" } })
     fireEvent.click(screen.getByRole("button", { name: "Choose file" }))
@@ -227,17 +282,19 @@ describe("HostEditor", () => {
       <HostEditor open profile={{ ...baseProfile, id }} hosts={[]} onClose={vi.fn()} onSave={vi.fn()} onChooseIdentityFile={() => picker} />
     </I18nProvider>
     const { rerender } = render(editor("first"))
+    chooseLocal()
     fireEvent.click(screen.getByRole("button", { name: "Choose file" }))
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled()
     rerender(editor("second"))
     await act(async () => { finish("/keys/first") })
-    expect(screen.getByLabelText("Private key path")).toHaveValue("")
+    expect(screen.queryByLabelText("Private key path")).toBeNull()
     expect(screen.getByLabelText("Password")).toBeEnabled()
   })
 
   it("announces native picker errors and associates them with the picker button", async () => {
     const onChooseIdentityFile = vi.fn().mockRejectedValue(new Error("dialog unavailable"))
     renderEditor(undefined, vi.fn(), [], onChooseIdentityFile)
+    chooseLocal()
 
     fireEvent.click(screen.getByRole("button", { name: "Choose file" }))
 
@@ -250,6 +307,7 @@ describe("HostEditor", () => {
     const onSave = vi.fn()
     renderEditor(undefined, onSave)
 
+    chooseLocal()
     fireEvent.change(screen.getByLabelText("Private key path"), { target: { value: "/keys/deploy" } })
     fillRequiredIdentity()
     fireEvent.click(screen.getByRole("button", { name: "Save Host" }))
@@ -269,6 +327,7 @@ describe("HostEditor", () => {
     fillRequiredIdentity()
 
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "stale-password" } })
+    chooseLocal()
     fireEvent.change(screen.getByLabelText("Private key path"), { target: { value: "/keys/deploy" } })
     fireEvent.change(screen.getByLabelText("Passphrase"), { target: { value: "stale-passphrase" } })
     fireEvent.click(screen.getByRole("button", { name: "Remove key" }))

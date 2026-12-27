@@ -2110,9 +2110,8 @@ textarea:focus-visible {
 
 .host-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr));
-  /* Cap each column at 392px without turning spare space into wider gaps. */
-  max-width: calc(max(372px, round(down, 100% + 12px, 372px)) / 372 * 404 - 12px);
+  grid-template-columns: repeat(auto-fill, min(320px, 100%));
+  justify-content: start;
   gap: 12px;
   padding: 4px 0 12px;
 }

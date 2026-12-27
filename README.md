@@ -32,11 +32,15 @@ The table shows filename endings. The macOS packages are not Developer ID signed
 
 Rocker starts in English. Select Simplified Chinese in **Settings**. Quitting ends active sessions and forwards; they do not restart automatically.
 
-## Hosts on main (unreleased)
+## Hosts in the v0.9.0 preview
 
 Paste one line such as `ssh deploy@node.example -p 2222` into Hosts. A green Connect button means the target is valid, not connected. Press Enter to start. A new host is saved only after its first terminal opens. Failed connections appear in History; manual profiles may still be saved offline.
 
 Use the pencil to edit, rename from the preview card and favorite in the dialog header. A private key takes priority over a separately saved password. After confirmation, Rocker tries the saved password once and can replace it after successful sign-in. An optional absolute initial directory applies to new supported Unix shells only. Review this path too when sharing configuration exports.
+
+Add a named key in **Settings → Credentials**, then choose **Set a key** on a host. Existing per-host files continue to work. Unlink a key from all hosts before removing it. Removal never deletes the private key file. The library is local to this installation. Configuration exports keep per-host file references, not library links.
+
+Eight dots indicate a saved password, regardless of its length. The eye shows it for up to ten seconds in the active window. Viewing alone does not change it. The Favorites filter and sort order persist across restarts.
 
 ## Local data and upgrades
 

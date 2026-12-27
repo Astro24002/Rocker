@@ -1,4 +1,5 @@
 import { confirmSshImport } from "./ssh-config-import"
+import { registerIdentityHandlers, resolveIdentity } from './identity-handlers'
 import { assertNotReferenced } from "../ssh/route-plan"
 import { stat } from "node:fs/promises"
 import { join } from "node:path"
@@ -12,15 +13,17 @@ import type { IpcDependencies, RegisterRequest } from "./dependencies"
 import { assertCurrentOwner, currentOwnerForWebContents, isNonBlankBoundedString, assertId, isValidRemotePort, isRecord, isPlainRecord, isBoundedString } from "./guards"
 
 export function registerHostsHandlers(dependencies: IpcDependencies, handle: RegisterRequest): void {
+  const rememberChoice = registerIdentityHandlers(dependencies, handle)
   handle(ipcChannels.authAnswer, (event, id: unknown, answers: unknown) =>
     dependencies.authPrompts?.answer(currentOwnerForWebContents(dependencies, event.sender.id), id, answers) ?? false)
   handle(ipcChannels.hostsList, () => dependencies.mutations.run(async () => (await dependencies.hosts.list()).map(toRendererHost)))
   handle(ipcChannels.hostsSave, async (event, request: HostSaveRequest) => {
     assertHostProfile(request?.profile)
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
-    await dependencies.mutations.run(() => saveHost(dependencies, request, () => assertCurrentOwner(dependencies, owner)))
+    await dependencies.mutations.run(async () => saveHost(dependencies, await resolveIdentity(dependencies, request), () => assertCurrentOwner(dependencies, owner)))
   })
   handle(ipcChannels.hostsChooseIdentityFile, async (event): Promise<string | undefined> => {
+    const owner = currentOwnerForWebContents(dependencies, event.sender.id)
     const home = app.getPath("home")
     const sshDirectory = join(home, ".ssh")
     const directory = await stat(sshDirectory).catch(() => undefined)
@@ -34,6 +37,8 @@ export function registerHostsHandlers(dependencies: IpcDependencies, handle: Reg
       ? await dialog.showOpenDialog(target, options)
       : await dialog.showOpenDialog(options)
     if (result.canceled || !result.filePaths[0]) return undefined
+    assertCurrentOwner(dependencies, owner)
+    rememberChoice(event.sender, owner, result.filePaths[0])
     return result.filePaths[0]
   })
   handle(ipcChannels.hostsDuplicate, async (_event, id: unknown) => {
@@ -137,13 +142,18 @@ export async function saveHost(deps: IpcDependencies, request: HostSaveRequest, 
   const { profile, credentials } = request
   if (credentials !== undefined && (!isPlainRecord(credentials) || [credentials.password, credentials.passphrase]
     .some(secret => secret !== undefined && !isBoundedString(secret, 65_536)))) throw new Error("Invalid credentials")
-  const protection = credentials?.password || credentials?.passphrase
-    ? await deps.credentials.prepareHostChange(profile.id, true) : undefined
+  const keepPath = isRedactedHostProfile(profile) && profile.hasIdentityFile
+  const clearPassphrase = !keepPath && !credentials?.passphrase &&
+    (await deps.hosts.list()).some(host => host.id === profile.id && host.identityFile &&
+      (host.identityFile !== ('identityFile' in profile ? profile.identityFile : undefined) || host.keyId !== profile.keyId))
+  const writing = Boolean(credentials?.password || credentials?.passphrase)
+  const protection = writing || clearPassphrase ? await deps.credentials.prepareHostChange(profile.id, writing) : undefined
   try {
     await deps.hostChanges.run(protection ? [protection.file] : [], async () => {
       assertActive()
       if (credentials?.password) await deps.credentials.set(profile.id, "password", credentials.password)
       if (credentials?.passphrase) await deps.credentials.set(profile.id, "passphrase", credentials.passphrase)
+      else if (clearPassphrase) await deps.credentials.clear(profile.id, 'passphrase')
       assertActive()
       if (isRedactedHostProfile(profile)) await deps.hosts.saveRedacted(profile)
       else await deps.hosts.save(profile)
@@ -186,6 +196,7 @@ export function assertHostProfile(profile: HostSaveProfile | undefined): asserts
   if ("identityFile" in profile && profile.identityFile !== undefined && (typeof profile.identityFile !== "string" || profile.identityFile.length > 4_096)) {
     throw new Error("Invalid private key path")
   }
+  if (profile.keyId !== undefined && (!isNonBlankBoundedString(profile.keyId, 64) || profile.authMethod !== 'privateKey')) throw new Error('Invalid key reference')
   if (!validInitialDirectory(profile.initialDirectory)) throw new Error('Invalid initial directory')
   if (profile.charset !== undefined && !isHostCharsetValue(profile.charset)) {
     throw new Error("Invalid host charset")
@@ -211,7 +222,7 @@ export function assertHostProfile(profile: HostSaveProfile | undefined): asserts
     const identityFile = "identityFile" in profile ? profile.identityFile : undefined
     const hasPath = isNonBlankBoundedString(identityFile, 4_096)
     const hasRetainedPath = isRedactedHostProfile(profile) && profile.hasIdentityFile
-    if (!hasPath && !hasRetainedPath) throw new Error("Private key path is required")
+    if (!profile.keyId && !hasPath && !hasRetainedPath) throw new Error("Private key path is required")
   } else if (profile.authMethod === "privateKey") {
     throw new Error("Public key login must be enabled for private key authentication")
   }

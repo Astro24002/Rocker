@@ -231,6 +231,7 @@ export const zhCN = {
   "settings.tab.general": "通用",
   "settings.tab.terminal": "终端",
   "settings.tab.connection": "连接",
+  "settings.tab.credentials": "凭证",
   "settings.tab.data": "数据与安全",
   "settings.tab.diagnostics": "诊断",
   "settings.group.font": "字体与滚动历史",

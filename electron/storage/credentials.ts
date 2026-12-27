@@ -44,6 +44,8 @@ export interface CredentialProtectionStatus {
   vaultState: "not-configured" | "locked" | "unlocked"
 }
 
+type VaultKind = CredentialKind | 'identityPassphrase'
+
 export class CredentialVault {
   private mode?: CredentialProtectionMode
   private vaultPassword?: string
@@ -56,19 +58,27 @@ export class CredentialVault {
     private readonly vaultStore?: EncryptedVaultStore
   ) {}
 
-  public get(hostId: string, kind: CredentialKind): Promise<string | undefined> {
+  public has(hostId: string, kind: VaultKind): Promise<boolean> {
+    return this.run(async () => {
+      const key = this.key(hostId, kind)
+      if (await this.currentMode() === 'vault') return this.requireUnlockedVault()[key] !== undefined
+      return await this.read(key) !== undefined
+    })
+  }
+
+  public get(hostId: string, kind: VaultKind): Promise<string | undefined> {
     return this.run(async () => {
       const key = this.key(hostId, kind)
       if (await this.currentMode() === "vault") return this.requireUnlockedVault()[key]
       const stored = await this.read(key)
       // An identity file can be used without a saved passphrase or a desktop keyring.
-      if (kind === "passphrase" && stored === undefined) return undefined
+      if (kind !== "password" && stored === undefined) return undefined
       this.assertKeychainAvailable()
       return stored === undefined ? undefined : this.cipher.decrypt(stored)
     })
   }
 
-  public set(hostId: string, kind: CredentialKind, value: string): Promise<void> {
+  public set(hostId: string, kind: VaultKind, value: string): Promise<void> {
     return this.run(async () => {
       const key = this.key(hostId, kind)
       if (await this.currentMode() === "vault") {
@@ -87,7 +97,7 @@ export class CredentialVault {
     })
   }
 
-  public clear(hostId: string, kind: CredentialKind): Promise<void> {
+  public clear(hostId: string, kind: VaultKind): Promise<void> {
     return this.run(async () => {
       const key = this.key(hostId, kind)
       if (await this.currentMode() === "vault") {
@@ -223,7 +233,7 @@ export class CredentialVault {
     })
   }
 
-  private key(hostId: string, kind: CredentialKind): string {
+  private key(hostId: string, kind: VaultKind): string {
     return `${hostId}:${kind}`
   }
 

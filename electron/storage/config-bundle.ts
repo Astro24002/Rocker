@@ -636,6 +636,7 @@ function normalizeHosts(value: unknown): HostProfile[] {
   for (const item of value) {
     const host = normalizeHostProfile(item)
     if (!host) throw new Error("Configuration hosts are invalid")
+    delete host.keyId // Key registrations belong to the originating installation.
     if (ids.has(host.id)) throw new Error("Configuration hosts are invalid")
     ids.add(host.id)
     hosts.push(host)
