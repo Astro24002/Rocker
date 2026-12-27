@@ -20,6 +20,8 @@
 
 [规则列表](../src/features/ports/forwarding-list.ts)在主机与文本匹配后按实际远程端口分桶。各区间统计规则总数和 forwarding 数，选定区间后再计算状态数并应用状态筛选。探测服务继续对照该主机全部配置去重。切换筛选只变更视图，不触发扫描、重新认证或监听变更。
 
+主机详情的[远程服务弹窗](../src/features/ports/ServicePicker.tsx)按主机、规范化远程地址和端口匹配完整规则集。搜索和显示全部只影响弹窗。多个本地端点指向同一服务时分别绑定各自的规则和运行实例。弹窗复用窗口的 usePortDiscovery、ForwardingSwitch 和现有编辑器，关闭时仅清理视图状态。详见[探测设计](design/specs/2026-12-27-pf-service-discovery.md)。
+
 [文字开关](../src/features/ports/ForwardingRow.tsx)复用窗口内的 [useForwarding](../src/features/ports/use-forwarding.ts) 事件和并发保护。启动和重试引用配置 ID，停止与恢复引用运行实例 ID。编辑入口移至远程端口，复制命令复用已保存配置的参数校验。总览仍按进入或刷新时的顺序展示最近三条，保留孤立配置的清理入口。无 IPC 和存储变更。详见[详情设计](design/specs/2026-12-27-pf-detail.md)。
 
 ## Windows 标题栏与多屏窗口（主干未发布）

@@ -81,16 +81,18 @@ interface Props {
   copy(value: string, command?: boolean): void
 }
 
-export function ForwardingRow({ detail, row, host, index, count, busy, failure, edit, act, copy, sshAvailable }: Props) {
+type SwitchProps = Pick<Props, "row" | "host" | "busy" | "sshAvailable" | "act">
+
+function isPending(row: ForwardingProfileView, busy: boolean) {
+  return busy || status(row) === "stopping" || status(row) === "starting"
+}
+
+export function ForwardingSwitch({ row, host, busy, sshAvailable, act, detail = true }: SwitchProps & { detail?: boolean }) {
   const { t } = useI18n()
-  const { profile } = row
   const state = status(row)
-  const { localAddress, localPort, remoteAddress, remotePort } = endpoints(row)
-  const address = formatAddress(localAddress, localPort)
-  const target = formatAddress(remoteAddress, remotePort)
   const active = state === "forwarding"
   const suspended = state === "suspended"
-  const disabled = busy || state === "stopping" || state === "starting"
+  const disabled = isPending(row, busy)
   const toggle = active ? t(detail ? "ports.stopForwarding" : "ports.pauseForwarding")
     : suspended ? t("ports.resumeForwarding") : t(detail && state === "error" ? "ports.retryForwarding" : "ports.startForwarding")
   const switchProps = {
@@ -100,6 +102,24 @@ export function ForwardingRow({ detail, row, host, index, count, busy, failure, 
     onClick: () => act(active ? "stop" : suspended ? "resume" : "start")
   }
   const label = t(statusKey(state))
+  if (!detail) return <button className="power" role="switch" {...switchProps} aria-label={`${toggle} ${row.profile.name}`}><span/></button>
+  return <button className="pf-text-switch" role="switch" {...switchProps} aria-busy={disabled}
+    aria-label={`${row.profile.name} · ${label} · ${toggle}`}>
+    <span>{label}</span>
+    <i aria-hidden>{disabled ? <LoaderCircle size={12}/> : state === "error" && <RotateCw size={12}/>}</i>
+  </button>
+}
+
+export function ForwardingRow({ detail, row, host, index, count, busy, failure, edit, act, copy, sshAvailable }: Props) {
+  const { t } = useI18n()
+  const { profile } = row
+  const state = status(row)
+  const { localAddress, localPort, remoteAddress, remotePort } = endpoints(row)
+  const address = formatAddress(localAddress, localPort)
+  const target = formatAddress(remoteAddress, remotePort)
+  const label = t(statusKey(state))
+  const disabled = isPending(row, busy)
+  const suspended = state === "suspended"
   const local = <button className="local-port" aria-label={`${t("ports.copyAddress")} ${address}`} title={address} onClick={() => copy(address)}>
     <Copy size={14} /><code><span>{address.slice(0, -String(localPort).length)}</span>{localPort}</code>
   </button>
@@ -111,16 +131,11 @@ export function ForwardingRow({ detail, row, host, index, count, busy, failure, 
       <code>{remotePort}</code><span>{profile.name}</span>
       {detail && <Pencil aria-hidden size={13}/>}
     </button>
-    {detail ? <button className="pf-text-switch" role="switch" {...switchProps} aria-busy={disabled}
-      aria-label={`${profile.name} · ${label} · ${toggle}`}>
-      <span>{label}</span>
-      <i aria-hidden>{disabled ? <LoaderCircle size={12}/> : state === "error" && <RotateCw size={12}/>}</i>
-    </button> : <>
+    {!detail &&
       <div className="route-state">{(state === "error" || failure) && host ? <button disabled={disabled} onClick={edit} title={t("ports.log")}>
-        <CircleAlert size={14}/>{label}</button> : label}</div>
-      <button className="power" role="switch" {...switchProps} aria-label={`${toggle} ${profile.name}`}><span/></button>
-      <OverviewMenu {...{ row, host, busy, disabled, suspended, edit, act, copy }}/>
-    </>}
+        <CircleAlert size={14}/>{label}</button> : label}</div>}
+    <ForwardingSwitch {...{ row, host, busy, sshAvailable, act, detail }}/>
+    {!detail && <OverviewMenu {...{ row, host, busy, disabled, suspended, edit, act, copy }}/>}
     {failure && !host && <span role="alert" className="inline-error">{failure}</span>}
   </div>
 }

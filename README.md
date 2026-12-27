@@ -48,6 +48,8 @@ Combine search with one status and one remote port range. Each range shows the n
 
 Use the text switch to start, stop, resume or retry a forward. Select the remote port or rule name to edit, inspect the log, copy the saved SSH command or delete the rule. Deleting a running rule also stops its listener. Select the local port to copy its address.
 
+Select **Scan remote services** to search by port or service name. Each scan dialog initially shows only services without a saved rule. Select **New** to review a prefilled rule before saving. Enable **Show all ports** to control existing forwards with the same text switches. Closing the dialog leaves forwards running.
+
 ## Windows title bar on main (unreleased)
 
 Double-click the empty title bar to maximize on the display under the pointer. The maximize button uses the display containing the largest part of the window. The pointer breaks a tie. Both respect the taskbar.
