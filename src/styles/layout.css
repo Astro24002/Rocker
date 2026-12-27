@@ -87,6 +87,10 @@
   background: var(--danger);
 }
 
+.workspace[data-active-view="terminal"] > .window-chrome {
+  background: var(--terminal-bg);
+}
+
 .workspace[data-active-view="sftp"] > .window-chrome {
   color: var(--sftp-workspace-muted);
   background: var(--sftp-workspace-canvas);

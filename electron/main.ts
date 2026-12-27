@@ -64,7 +64,12 @@ let quitPrompt: Promise<void> | undefined
 let pendingFocus = false
 const startupFailureContext: StartupFailureContext = { phase: "data-directory" }
 const windowMaximizer = process.platform === "win32"
-  ? new WorkAreaMaximizer((bounds) => screen.getDisplayMatching(bounds).workArea)
+  ? new WorkAreaMaximizer({
+      getAllDisplays: () => screen.getAllDisplays(),
+      getDisplayMatching: bounds => screen.getDisplayMatching(bounds),
+      getDisplayNearestPoint: point => screen.getDisplayNearestPoint(point),
+      getCursorScreenPoint: () => screen.getCursorScreenPoint()
+    })
   : undefined
 
 app.setName("Rocker")

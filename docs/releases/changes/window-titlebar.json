@@ -1,0 +1,25 @@
+{
+  "summary": "Windows 标题栏双击按鼠标选屏，最大化按钮按面积选屏，保持最大化尺寸拖动并在跨屏松手后适配工作区。标题栏背景跟随当前视图。",
+  "code": [
+    "electron/main.ts",
+    "electron/windows/work-area-maximizer.ts",
+    "scripts/verify-electron-local.mjs",
+    "src/app/App.tsx",
+    "src/components/WindowChrome.tsx",
+    "src/styles/forest.css",
+    "src/styles/layout.css"
+  ],
+  "docs": [
+    "README.md",
+    "README.zh-CN.md",
+    "docs/architecture.md"
+  ],
+  "tests": [
+    "electron/windows/work-area-maximizer.test.ts",
+    "src/app/App.test.tsx",
+    "src/components/WindowChrome.test.tsx",
+    "src/styles/ui-quality.test.ts"
+  ],
+  "verification": "修复前主进程新增用例 4 项失败，标题栏未继承主机主题。npm run check:sync 和 npm run verify 通过，1471 项通过（含 14 项窗口管理测试），独立压测 1 项跳过，12 份历史存储样本通过。中英文 Chromium 1360、768、375px 标题栏和键盘检查通过，三种主题下终端与附属 SFTP 的背景分别与标题栏一致。Linux 上 node scripts/verify-openssh-local.mjs --agent --electron 通过，含真实 PTY、SFTP、PF 及窗口隔离，ROCKER_TITLE_BAR=PASS。",
+  "risk": "Windows 原生双击、混合 DPI 多屏拖动、任务栏及拔屏须实机复核。macOS 和 Linux 沿用原生手势。存储格式未改变。"
+}

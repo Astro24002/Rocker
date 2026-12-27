@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { getRockerBridge } from "../app/bridge"
 import { useI18n } from "../i18n"
 
-export function WindowChrome({ children }: { children?: ReactNode }) {
+export function WindowChrome({ children, themeId }: { children?: ReactNode; themeId?: string }) {
   const bridge = useMemo(() => getRockerBridge(), [])
   const { t } = useI18n()
   const [maximized, setMaximized] = useState(false)
@@ -34,7 +34,7 @@ export function WindowChrome({ children }: { children?: ReactNode }) {
       const next = await Promise.resolve(bridge.app.isMaximized?.() ?? !maximized)
       setMaximized(Boolean(next))
     } catch {
-      setMaximized((current) => !current)
+      // Keep the last confirmed state if the native window rejected the request.
     }
   }
 
@@ -58,7 +58,7 @@ export function WindowChrome({ children }: { children?: ReactNode }) {
   )
 
   return (
-    <header className="window-chrome" data-maximized={String(maximized)} data-platform={platform}>
+    <header className="window-chrome" data-theme={themeId} data-maximized={String(maximized)} data-platform={platform}>
       {isMac ? controls : null}
       <div aria-hidden="true" className="window-drag-region" />
       {children && <div className="window-controls window-view-switch">{children}</div>}

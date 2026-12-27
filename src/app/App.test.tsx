@@ -538,6 +538,21 @@ describe("desktop workspace shell", () => {
     expect(await screen.findByText("Terminal path unavailable. Opened login home.")).toBeVisible()
   })
 
+  it("matches the title bar to the active terminal and attached files without leaking the host theme to Hosts", async () => {
+    const snapshot = bootstrapSnapshot([host], workspaceSnapshot(host.id))
+    snapshot.settings.value = { ...snapshot.settings.value!, hostThemeOverrides: { [host.id]: "paper" } }
+    bridge.bootstrap.load.mockResolvedValue(snapshot)
+    render(<App />)
+    await waitFor(() => expect(workspace().sessions[0]?.state).toBe("connected"))
+    const chrome = document.querySelector(".workspace > .window-chrome")
+    expect(chrome).toHaveAttribute("data-theme", "paper")
+    fireEvent.click(screen.getByRole("button", { name: "Open SFTP" }))
+    await screen.findByRole("button", { name: "Show Terminal" })
+    expect(chrome).toHaveAttribute("data-theme", "paper")
+    fireEvent.click(screen.getByRole("button", { name: "Hosts" }))
+    expect(chrome).not.toHaveAttribute("data-theme")
+  })
+
   it("switches views without reopening SFTP and samples the PTY directory again only after explicit close", async () => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
     terminalHarness.controller.remoteDirectory.mockReturnValueOnce("/opt/rocker").mockReturnValueOnce("/var/log")

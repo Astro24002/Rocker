@@ -318,7 +318,7 @@ function Workspace() {
       />
       <main className="workspace" data-active-view={sftpVisible ? "sftp" : activeNav}>
           <WorkspaceResizeHandle width={sidebarWidth} onWidthChange={changeSidebarWidth} />
-          <WindowChrome>
+          <WindowChrome themeId={activeSession && viewAction ? themeForHost(activeSession.hostId) : undefined}>
             {activeSession && viewAction && <>
               <button type="button" aria-label={t(viewAction.label)} title={t(viewAction.label)}
                 disabled={!isCommandEnabled(viewAction.id, commandContext)} onClick={() => invokeSessionCommand(viewAction.id, activeSession)}>

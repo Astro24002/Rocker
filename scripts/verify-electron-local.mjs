@@ -421,12 +421,17 @@ export async function verifyElectron({ repository, directory, username, port, fi
     })
     const terminalBounds = await bounds('.terminal-surface[data-visible="true"] .xterm')
     const stageBounds = await bounds('.workspace-stage')
+    const matchesTitleBar = selector => page.locator(selector).evaluate(node =>
+      getComputedStyle(node).backgroundColor === getComputedStyle(document.querySelector('.workspace > .window-chrome')).backgroundColor)
+    assert.equal(await matchesTitleBar('.terminal-surface[data-visible="true"] .xterm-viewport'), true)
     assert.equal(await page.locator('.terminal-surface[data-visible="true"] .xterm-viewport').evaluate(node =>
       getComputedStyle(node).backgroundColor === getComputedStyle(document.querySelector('.session-activate-button[aria-current="page"]')).backgroundColor), true)
     const location = page.locator('[data-pane="remote"]:visible .sftp-pane-breadcrumb [aria-current="location"]')
     await button("Open SFTP").click()
     await location.filter({ hasText: /^tmp$/ }).waitFor()
     const filesBounds = await bounds('.sftp-workspace-page:visible')
+    assert.equal(await matchesTitleBar('.sftp-workspace-shell:visible'), true)
+    console.log('ROCKER_TITLE_BAR=PASS terminal,session-sftp')
     console.log('ROCKER_VIEW_BOUNDS', { stageBounds, terminalBounds, filesBounds })
     assert.deepEqual(terminalBounds, stageBounds)
     assert.deepEqual(filesBounds, stageBounds)

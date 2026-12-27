@@ -16,6 +16,12 @@
 
 仅显式设置绝对路径时探测 Unix shell。支持 `/bin` 或 `/usr/bin` 下的 sh、bash、dash、ash、ksh、zsh，要求 `/bin/sh` 和带 PTY 的 exec。路径按 UTF-8 字节编码成八进制数据，在远端进入目录后启动交互 shell，不向前台进程注入按键。此方式不是 login shell，启动文件可能再次改变目录。探测或 exec 请求被拒走普通 shell，目录不存在或无权限则保留服务器默认目录。附属 SFTP 仍探测实际目录。
 
+## Windows 标题栏与多屏窗口（主干未发布）
+
+[窗口管理器](../electron/windows/work-area-maximizer.ts)按 BrowserWindow 保存普通窗口边界、原工作区和当前目标屏幕。Windows 标题栏保留原生拖动区。仅在 WM_NCLBUTTONDBLCLK 命中 HTCAPTION 时采样鼠标所在屏幕，待原生消息处理后切换一次，避免重复处理同次 maximize。按钮沿用现有窗口 IPC，按 Electron 逻辑坐标计算显示器与窗口的相交面积，以目标 workArea 设置边界。
+
+原生拖动完成后才重新选屏。跨屏还原使用初始快照，避免往返小屏时反复缩小。显示器拔除或工作区变更时检查标题栏可达性。关闭窗口时取消待处理回调。存储仍使用普通窗口边界，无需迁移。标题栏颜色随终端或附属 SFTP 的主机主题变化，功能页继承工作区颜色。详见[多屏交互设计](design/specs/2026-12-27-rocker-window-titlebar.md)。
+
 ## 从一次操作追到主进程
 
 以同一主机打开第二个终端为例。侧栏需要新的会话项，远端需要新的 PTY，但不一定需要第二条 SSH 传输连接。
