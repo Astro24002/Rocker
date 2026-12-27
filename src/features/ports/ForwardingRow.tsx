@@ -1,4 +1,4 @@
-import { Check, ChevronDown, CircleAlert, Copy, Ellipsis, Pencil, Share2, Square, Trash2 } from "lucide-react"
+import { Check, ChevronDown, CircleAlert, Copy, Ellipsis, LoaderCircle, Pencil, RotateCw, Share2, Square, Trash2 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import type { ForwardingProfileView, HostProfile } from "../../app/types"
 import { useI18n } from "../../i18n"
@@ -68,6 +68,7 @@ function Cable({ index, count }: { index: number; count: number }) {
 export type RuleAction = "start" | "stop" | "resume" | "remove"
 
 interface Props {
+  detail: boolean
   row: ForwardingProfileView
   host?: HostProfile
   index: number
@@ -80,18 +81,55 @@ interface Props {
   copy(value: string, command?: boolean): void
 }
 
-export function ForwardingRow({ row, host, index, count, busy, failure, edit, act, copy, sshAvailable }: Props) {
+export function ForwardingRow({ detail, row, host, index, count, busy, failure, edit, act, copy, sshAvailable }: Props) {
   const { t } = useI18n()
   const { profile } = row
   const state = status(row)
   const { localAddress, localPort, remoteAddress, remotePort } = endpoints(row)
   const address = formatAddress(localAddress, localPort)
   const target = formatAddress(remoteAddress, remotePort)
-  const command = host && forwardingSshCommand(profile, host)
   const active = state === "forwarding"
   const suspended = state === "suspended"
   const disabled = busy || state === "stopping" || state === "starting"
-  const toggle = active ? t("ports.pauseForwarding") : suspended ? t("ports.resumeForwarding") : t("ports.startForwarding")
+  const toggle = active ? t(detail ? "ports.stopForwarding" : "ports.pauseForwarding")
+    : suspended ? t("ports.resumeForwarding") : t(detail && state === "error" ? "ports.retryForwarding" : "ports.startForwarding")
+  const switchProps = {
+    disabled: disabled || ((!host || !sshAvailable) && !active),
+    "aria-checked": active,
+    title: toggle,
+    onClick: () => act(active ? "stop" : suspended ? "resume" : "start")
+  }
+  const label = t(statusKey(state))
+  const local = <button className="local-port" aria-label={`${t("ports.copyAddress")} ${address}`} title={address} onClick={() => copy(address)}>
+    <Copy size={14} /><code><span>{address.slice(0, -String(localPort).length)}</span>{localPort}</code>
+  </button>
+  return <div className="wire" data-state={state} role="group" aria-label={`${host?.name ?? profile.hostId}, ${profile.name}`}>
+    {local}<Cable index={index} count={count}/>
+    <button className="destination" disabled={!host || disabled} onClick={edit} title={`${profile.name} · ${target}`}
+      aria-label={detail ? `${remotePort} ${profile.name}` : undefined}
+      aria-description={detail ? t("ports.editTitle") : undefined}>
+      <code>{remotePort}</code><span>{profile.name}</span>
+      {detail && <Pencil aria-hidden size={13}/>}
+    </button>
+    {detail ? <button className="pf-text-switch" role="switch" {...switchProps} aria-busy={disabled}
+      aria-label={`${profile.name} · ${label} · ${toggle}`}>
+      <span>{label}</span>
+      <i aria-hidden>{disabled ? <LoaderCircle size={12}/> : state === "error" && <RotateCw size={12}/>}</i>
+    </button> : <>
+      <div className="route-state">{(state === "error" || failure) && host ? <button disabled={disabled} onClick={edit} title={t("ports.log")}>
+        <CircleAlert size={14}/>{label}</button> : label}</div>
+      <button className="power" role="switch" {...switchProps} aria-label={`${toggle} ${profile.name}`}><span/></button>
+      <OverviewMenu {...{ row, host, busy, disabled, suspended, edit, act, copy }}/>
+    </>}
+    {failure && !host && <span role="alert" className="inline-error">{failure}</span>}
+  </div>
+}
+
+function OverviewMenu({ row, host, busy, disabled, suspended, edit, act, copy }:
+  Pick<Props, "row" | "host" | "busy" | "edit" | "act" | "copy"> & { disabled: boolean; suspended: boolean }) {
+  const { t } = useI18n()
+  const { profile } = row
+  const command = host && forwardingSshCommand(profile, host)
   const [menu, setMenu] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const popover = useRef<HTMLDivElement>(null)
@@ -107,19 +145,7 @@ export function ForwardingRow({ row, host, index, count, busy, failure, edit, ac
     setMenu(false)
     trigger.current?.focus()
   }
-  const local = <button className="local-port" aria-label={`${t("ports.copyAddress")} ${address}`} title={address} onClick={() => copy(address)}>
-    <Copy size={14} /><code><span>{address.slice(0, -String(localPort).length)}</span>{localPort}</code>
-  </button>
-  return <div className="wire" data-state={state} role="group" aria-label={`${host?.name ?? profile.hostId}, ${profile.name}`}>
-    {local}<Cable index={index} count={count}/>
-    <button className="destination" disabled={!host || disabled} onClick={edit} title={`${profile.name} · ${target}`}>
-      <code>{remotePort}</code><span>{profile.name}</span>
-    </button>
-    <div className="route-state">{(state === "error" || failure) && host ? <button disabled={disabled} onClick={edit} title={t("ports.log")}>
-      <CircleAlert size={14}/>{t(statusKey(state))}</button> : t(statusKey(state))}</div>
-    <button className="power" role="switch" disabled={disabled || ((!host || !sshAvailable) && !active)} aria-checked={active} aria-label={`${toggle} ${profile.name}`}
-      title={toggle} onClick={() => act(active ? "stop" : suspended ? "resume" : "start")}><span/></button>
-    <div className="wire-menu" ref={popover} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false) }}
+  return <div className="wire-menu" ref={popover} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false) }}
       onKeyDown={e => { if (e.key === "Escape") dismiss() }}>
       <button ref={trigger} aria-expanded={menu} aria-label={`${t("ports.actions")} ${profile.name}`} onClick={() => setMenu(!menu)}><Ellipsis size={18}/></button>
       {menu && <div className="wire-popup" data-above={(trigger.current?.getBoundingClientRect().bottom ?? 0) > window.innerHeight - 190}>
@@ -128,7 +154,5 @@ export function ForwardingRow({ row, host, index, count, busy, failure, edit, ac
         {suspended && <button disabled={busy} onClick={() => { dismiss(); act("stop") }}><Square size={14}/>{t("ports.stopForwarding")}</button>}
         <button disabled={disabled} onClick={() => { dismiss(); act("remove") }}><Trash2 size={14}/>{t("ports.removeProfile")}</button>
       </div>}
-    </div>
-    {failure && !host && <span role="alert" className="inline-error">{failure}</span>}
   </div>
 }

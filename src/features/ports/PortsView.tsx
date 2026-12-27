@@ -50,10 +50,11 @@ type Editor = { row?: ForwardingProfileView; service?: DiscoveredPort; owner?: H
 
 export function PortsView(props: Props) {
   const { host } = props
+  const { locale } = useI18n()
   const [overview, setOverview] = useState(initialQuery)
   const scrollTop = useRef(0)
   const previousHost = useRef(host?.id)
-  return <section className="pf-screen" data-mode={host ? "host" : "global"}>
+  return <section className="pf-screen" lang={locale} data-mode={host ? "host" : "global"}>
     <ForwardingPage {...props} key={host ? `host:${host.id}` : "overview"} initial={host ? initialQuery : overview}
       top={host ? 0 : scrollTop.current} restoreHostFocus={!!host && !!previousHost.current}
       remember={(query, top) => {
@@ -76,7 +77,7 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
   const create = useRef<HTMLButtonElement>(null)
   const alive = useRef(false)
   const { rows, order, refresh, loading, busy, logs, perform } = forwarding
-  const { groups, counts, filtering, available } = useMemo(() => forwardingList(rows, hosts, query, host, discovery.services, order),
+  const { groups, counts, ranges, filtering, available } = useMemo(() => forwardingList(rows, hosts, query, host, discovery.services, order),
     [rows, hosts, query, host, discovery.services, order])
   const placeholder = t(host ? "ports.searchHost" : "ports.searchAll")
   useLayoutEffect(() => {
@@ -123,14 +124,29 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
       else if (action === "resume" && runtime) await bridge.ports.resume(runtime.id)
       else if (action === "stop" && runtime) await bridge.ports.stop(runtime.id)
     }, action === "remove" || saved ? "profiles" : "runtime")
-    if (ok && action === "remove" && alive.current) create.current?.focus()
+    if (!ok || !alive.current) return
+    if (action === "remove" && !host) {
+      create.current?.focus()
+    } else if ((action === "remove" || action === "stop") && editor?.row?.profile.id === profile.id) {
+      setEditor(undefined)
+      if (action === "remove") requestAnimationFrame(() => create.current?.focus())
+    }
   }
   function renderRows(group: Group) {
-    return group.rules.map((row, index) => <ForwardingRow key={row.profile.id} row={row} host={group.host}
+    return group.rules.map((row, index) => <ForwardingRow key={row.profile.id} row={row} host={group.host} detail={!!host}
       index={index} count={group.rules.length} busy={busy.has(row.profile.id)} failure={logs.get(row.profile.id)} sshAvailable={sshAvailable} copy={copy}
       edit={() => setEditor({ row, owner: group.host })} act={action => void act(row, action)}/>)
   }
   const scanError = host && discovery.error
+  const scanLabel = t(discovery.busy === "connecting" ? "ports.connecting" : "ports.scan")
+  const statusFilters = <div className={host ? undefined : "bay-filter"} role="group" aria-label={t("ports.status")}>
+    {filters.map(key => <button key={key} data-state={key} aria-pressed={query.status === key}
+      onClick={() => setQuery({ ...query, status: host && query.status === key ? "all" : key })}>
+      {key !== "all" && <i aria-hidden/>}{key === "all" ? t("ports.all") : t(statusKey(key))}<b>{counts[key]}</b>
+    </button>)}
+  </div>
+  const editing = host && editor?.row
+  const current = editing && rows.find(row => row.profile.id === editing.profile.id)
   return <div className="patchbay" ref={scroll}>
     <div className="bay-inner">
       <header className="bay-toolbar">
@@ -140,15 +156,25 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
         <button className="tone" title={t("ports.refreshOverview")} aria-label={t("ports.refreshOverview")} onClick={() => void refresh(host ? "profiles" : "overview")}><RefreshCw size={16}/></button>
         <button className="create" ref={create} disabled={!hosts.length} onClick={() => setEditor({ owner: host })}><Plus size={17}/>{t("ports.new")}</button>
       </header>
-      <div className="bay-filter" role="group" aria-label={t("ports.status")}>
-        {filters.map(key => <button key={key} data-state={key} aria-pressed={query.status === key}
-          onClick={() => setQuery({ ...query, status: key })}>
-          {key !== "all" && <i aria-hidden/>}{key === "all" ? t("ports.all") : t(statusKey(key))}<b>{counts[key]}</b>
-        </button>)}
-        {host && <button className="scan" disabled={!sshAvailable || !!discovery.busy} onClick={discovery.scan}>
-          <RefreshCw size={14} className={discovery.busy ? "is-spinning" : ""}/>{t(discovery.busy === "connecting" ? "ports.connecting" : "ports.scan")}
-        </button>}
-      </div>
+      {host ? <div className="pf-filters-line">
+        <div className="history-filters">
+          {statusFilters}
+          <div role="group" aria-label={t("ports.remoteRange")}>
+            {ranges.map(({ min, label, total, active }) => {
+              const selected = (query.range ?? 0) === min
+              const hint = t("ports.rangeCounts").replace("{range}", label || t("ports.all"))
+                .replace("{active}", String(active)).replace("{total}", String(total))
+              return <button key={min} aria-pressed={selected} title={hint} aria-label={hint}
+                onClick={() => setQuery({ ...query, range: selected || !min ? undefined : min })}>
+                {label || t("ports.all")} <b data-live={active > 0}>{active}</b>
+              </button>
+            })}
+          </div>
+        </div>
+        <button className="scan" title={scanLabel} aria-label={scanLabel} disabled={!sshAvailable || !!discovery.busy} onClick={discovery.scan}>
+          <RefreshCw size={14} className={discovery.busy ? "is-spinning" : ""}/><span>{scanLabel}</span>
+        </button>
+      </div> : statusFilters}
       {missingHost && <div role="alert" className="inline-error">{t("ports.hostUnavailable")}</div>}
       {forwarding.error && <div role="alert" className="inline-error">{forwarding.error}</div>}
       {scanError && <div role="alert" className="inline-error">{scanError}</div>}
@@ -169,7 +195,12 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
       </section>}
     </div>
     {editor && <ForwardingEditor hosts={hosts} host={editor.owner} editing={editor.row?.profile} service={editor.service} sshAvailable={sshAvailable}
-      bindAddress={bindAddress ?? "127.0.0.1"} log={editor.row && (logs.get(editor.row.profile.id) ?? editor.row.runtime?.error)} close={() => setEditor(undefined)}
+      manage={editing && {
+        busy: busy.has(editing.profile.id),
+        remove: () => void act(editing, "remove"),
+        stop: current?.runtime?.status === "suspended" ? () => void act(current, "stop") : undefined
+      }}
+      bindAddress={bindAddress ?? "127.0.0.1"} log={editor.row && (logs.get(editor.row.profile.id) ?? (current ?? editor.row).runtime?.error)} close={() => setEditor(undefined)}
       save={async (owner, request, start) => {
         const profile = editor.row ? await bridge.ports.updateProfile(editor.row.profile.id, request)
           : await bridge.ports.createProfile(owner.id, request)

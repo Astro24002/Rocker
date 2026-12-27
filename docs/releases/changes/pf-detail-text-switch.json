@@ -1,0 +1,23 @@
+{
+  "summary": "主机 PF 详情按状态和远程端口区间组合筛选，统计运行数量。文字开关合并状态与启停，编辑弹窗提供 SSH 命令复制与删除确认，总览保持原样。",
+  "code": [
+    "src/features/ports/ForwardingEditor.tsx",
+    "src/features/ports/ForwardingRow.tsx",
+    "src/features/ports/PortsView.tsx",
+    "src/features/ports/forwarding-list.ts",
+    "src/features/ports/forwarding.css",
+    "src/i18n/en.ts",
+    "src/i18n/zh-CN.ts",
+    "scripts/verify-electron-local.mjs"
+  ],
+  "docs": [
+    "README.md",
+    "README.zh-CN.md",
+    "docs/architecture.md"
+  ],
+  "tests": [
+    "src/features/ports/PortsView.test.tsx"
+  ],
+  "verification": "原实现运行新验收用例有 8 项失败。npm run check:sync、npm run verify 通过，1475 项测试通过，1 项独立压测跳过，12 份历史存储样本通过。中英文 Chromium 在 1360、1040、768px 检查文字开关，复测编辑和删除确认、100 条规则组合筛选。node scripts/verify-openssh-local.mjs --agent --electron 通过，含真实监听端口释放、空格重启、计数与 HTTP 回环。",
+  "risk": "详情一次展示全部匹配规则，窄屏需横向滚动筛选行。Windows/macOS 实机与授权外部主机待验。无数据迁移，未发布。"
+}

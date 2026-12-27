@@ -464,6 +464,20 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await page.getByLabel("Local port", { exact: true }).fill(String(localPort))
     await button("Save and start").click()
     await page.locator('.pf-screen .wire[data-state="forwarding"]').waitFor()
+    const textSwitch = page.locator(".pf-text-switch:enabled")
+    const rangeCount = page.getByRole("group", { name: "Remote port range" }).locator("b").first()
+    assert.equal(await textSwitch.innerText(), "Forwarding")
+    assert.equal(await rangeCount.innerText(), "1")
+    await textSwitch.click()
+    await page.locator('.pf-text-switch:enabled[aria-checked="false"]').waitFor()
+    assert.equal(await textSwitch.innerText(), "Stopped")
+    assert.equal(await rangeCount.innerText(), "0")
+    reservation.listen(localPort, "127.0.0.1")
+    await once(reservation, "listening")
+    await new Promise(resolve => reservation.close(resolve))
+    await textSwitch.press("Space")
+    await page.locator('.pf-text-switch:enabled[aria-checked="true"]').waitFor()
+    assert.equal(await rangeCount.innerText(), "1")
     const [rule] = await page.evaluate(id => window.rocker.ports.listForHost(id), profile.id)
     assert.equal(rule.runtime.status, "forwarding")
     assert.equal(rule.runtime.localPort, localPort)
@@ -475,6 +489,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
       assert.equal(await result.text(), "rocker-loopback")
     }
     await checkForward()
+    console.log("ROCKER_PF_TEXT_SWITCH=PASS release-port,keyboard-restart,live-count,loopback")
     await page.locator('.pf-parent').click()
     await waitForBridge(() => page.evaluate(async () =>
       (await window.rocker.history.list()).filter(item => item.kind === 'pf' && item.endedAt).length >= 2
