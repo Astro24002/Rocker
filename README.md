@@ -42,6 +42,12 @@ Add a named key in **Settings → Credentials**, then choose **Set a key** on a 
 
 Eight dots indicate a saved password, regardless of its length. The eye shows it for up to ten seconds in the active window. Viewing alone does not change it. The Favorites filter and sort order persist across restarts.
 
+## Host forwarding details on main (unreleased)
+
+Combine search with one status and one remote port range. Each range shows the number of active forwards matching the search, even when you select **Stopped**. Hover for the total. Select the same filter again to clear it. All matching rules appear in remote port order.
+
+Use the text switch to start, stop, resume or retry a forward. Select the remote port or rule name to edit, inspect the log, copy the saved SSH command or delete the rule. Deleting a running rule also stops its listener. Select the local port to copy its address.
+
 ## Windows title bar on main (unreleased)
 
 Double-click the empty title bar to maximize on the display under the pointer. The maximize button uses the display containing the largest part of the window. The pointer breaks a tie. Both respect the taskbar.

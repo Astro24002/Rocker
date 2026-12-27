@@ -17,6 +17,7 @@
 
 | 主题 | 设计依据 | 实施或验证 |
 | --- | --- | --- |
+| PF 主机详情 | [区间筛选与文字开关](specs/2026-12-27-pf-detail.md) | [实施与验收](plans/2026-12-27-pf-detail.md)，主干未发布 |
 | Windows 标题栏与多屏窗口 | [手势和显示器选择](specs/2026-12-27-rocker-window-titlebar.md) | [实施与验收](plans/2026-12-27-rocker-window-titlebar.md)，主干未发布 |
 | Hosts 主机管理与 SSH 快速连接 | [已确认的交互与验收范围](specs/2026-12-26-rocker-hosts-quick-connect.md) | [实施与验收](plans/2026-12-26-rocker-hosts-quick-connect.md)，主干未发布 |
 | 进程与连接边界 | [架构升级](specs/2026-12-17-rocker-v0.8.2-architecture.md) | [本机验证](../releases/2026-12-17-v0.8.2-local-verification.md) |

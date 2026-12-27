@@ -1,17 +1,19 @@
-import { AlertTriangle, Play, X } from "lucide-react"
-import { useLayoutEffect, useRef, useState } from "react"
+import { AlertTriangle, Check, Copy, Play, Square, Trash2, X } from "lucide-react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import type { ForwardingProfile } from "../../../electron/storage/types"
 import type { DiscoveredPort, ForwardingProfileRequest, HostProfile } from "../../app/types"
 import { useI18n } from "../../i18n"
 import { IconButton } from "../../components/IconButton"
 import { formatPortError, normalizeRemoteAddress } from "./port-format"
 import { message } from "./use-forwarding"
+import { forwardingSshCommand } from "./forwarding-command"
 
 interface EditorProps {
   sshAvailable: boolean
   host?: HostProfile
   hosts: HostProfile[]
   editing?: ForwardingProfile
+  manage?: { busy: boolean; remove(): void; stop?: () => void }
   service?: DiscoveredPort
   bindAddress: ForwardingProfileRequest["localAddress"]
   log?: string
@@ -25,12 +27,31 @@ type HostForwardingFormState = Omit<ForwardingProfileRequest, "localPort" | "rem
   remotePort: string
 }
 
-export function ForwardingEditor({ host, hosts, editing, service, bindAddress, log, close, save, sshAvailable }: EditorProps) {
+export function ForwardingEditor({ host, hosts, editing, service, bindAddress, log, close, save, sshAvailable, manage }: EditorProps) {
   const { t } = useI18n()
   const dialog = useRef<HTMLDialogElement>(null)
   const [selected, setSelected] = useState("")
-  const [saving, setSaving] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const saving = submitting || !!manage?.busy
+  const command = manage && host && editing && forwardingSshCommand(editing, host)
+  const [copied, setCopied] = useState(false)
   const [error, setError] = useState<string>()
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 2000)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+  async function copyCommand() {
+    if (!command) return
+    try {
+      await navigator.clipboard.writeText(command)
+      setError(current => current === t("ports.shareFailed") ? undefined : current)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+      setError(t("ports.shareFailed"))
+    }
+  }
   const [form, setForm] = useState<HostForwardingFormState>(() => ({
     name: editing?.name ?? service?.process ?? (service ? t("ports.port") + " " + service.remotePort : ""),
     description: editing?.description ?? "",
@@ -85,12 +106,12 @@ export function ForwardingEditor({ host, hosts, editing, service, bindAddress, l
     if (!owner) return setError(t("ports.chooseHost"))
     const request = toRequest()
     if (!request || saving) return
-    setSaving(true)
+    setSubmitting(true)
     try {
       await save(owner, request, start)
     } catch (reason) {
       setError(formatPortError(message(reason), t))
-      setSaving(false)
+      setSubmitting(false)
     }
   }
 
@@ -99,6 +120,11 @@ export function ForwardingEditor({ host, hosts, editing, service, bindAddress, l
     <div className="forwarding-editor-header">
       <div><span className="view-eyebrow">{host?.name ?? t("ports.editorEyebrow")}</span>
         <h2 id="forwarding-editor-title">{editing ? t("ports.editTitle") : t("ports.newTitle")}</h2></div>
+      {manage && <button className="edit-copy" disabled={saving || !command} data-copied={copied}
+        title={command || t("ports.shareUnavailable")} onClick={() => void copyCommand()}>
+        {copied ? <Check size={15}/> : <Copy size={15}/>}
+        <span aria-live="polite">{t(copied ? "ports.shareCopied" : "ports.shareCommand")}</span>
+      </button>}
       <IconButton label={t("hosts.editor.close")} disabled={saving} onClick={close}><X size={14} /></IconButton>
     </div>
     <div className="forwarding-form">
@@ -115,10 +141,12 @@ export function ForwardingEditor({ host, hosts, editing, service, bindAddress, l
         <label><span>{t("ports.remotePort")}</span><input aria-label={t("ports.remotePort")} type="number" min={1} max={65535} value={form.remotePort} onChange={(event) => updateField("remotePort", event.target.value)} /></label>
       </div>
       {form.localAddress === "0.0.0.0" && <div className="forwarding-exposure-warning"><AlertTriangle size={15} /><span>{t("ports.exposureWarning")}</span></div>}
+      {manage?.stop && <button className="edit-stop" disabled={saving} onClick={manage.stop}><Square size={14}/>{t("ports.stopForwarding")}</button>}
       {editing && <div><strong>{t("ports.log")}</strong><div className="forwarding-detail-log" role="log">{log ? formatPortError(log, t) : t("ports.noLogEntries")}</div></div>}
       {error && <div className="inline-error" role="alert">{error}</div>}
     </div>
     <div className="forwarding-editor-actions">
+      {manage && <button className="edit-delete" disabled={saving} onClick={manage.remove}><Trash2 size={15}/>{t("ports.deleteProfile")}</button>}
       <button className="secondary-command" disabled={saving} onClick={() => void saveProfile(false)}>{t("ports.saveProfile")}</button>
       <button className="primary-command" disabled={saving || !sshAvailable} onClick={() => void saveProfile(true)}><Play size={14}/>{t("ports.saveAndStart")}</button>
     </div>

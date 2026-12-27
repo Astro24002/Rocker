@@ -16,6 +16,12 @@
 
 仅显式设置绝对路径时探测 Unix shell。支持 `/bin` 或 `/usr/bin` 下的 sh、bash、dash、ash、ksh、zsh，要求 `/bin/sh` 和带 PTY 的 exec。路径按 UTF-8 字节编码成八进制数据，在远端进入目录后启动交互 shell，不向前台进程注入按键。此方式不是 login shell，启动文件可能再次改变目录。探测或 exec 请求被拒走普通 shell，目录不存在或无权限则保留服务器默认目录。附属 SFTP 仍探测实际目录。
 
+## 主机端口转发详情（主干未发布）
+
+[规则列表](../src/features/ports/forwarding-list.ts)在主机与文本匹配后按实际远程端口分桶。各区间统计规则总数和 forwarding 数，选定区间后再计算状态数并应用状态筛选。探测服务继续对照该主机全部配置去重。切换筛选只变更视图，不触发扫描、重新认证或监听变更。
+
+[文字开关](../src/features/ports/ForwardingRow.tsx)复用窗口内的 [useForwarding](../src/features/ports/use-forwarding.ts) 事件和并发保护。启动和重试引用配置 ID，停止与恢复引用运行实例 ID。编辑入口移至远程端口，复制命令复用已保存配置的参数校验。总览仍按进入或刷新时的顺序展示最近三条，保留孤立配置的清理入口。无 IPC 和存储变更。详见[详情设计](design/specs/2026-12-27-pf-detail.md)。
+
 ## Windows 标题栏与多屏窗口（主干未发布）
 
 [窗口管理器](../electron/windows/work-area-maximizer.ts)按 BrowserWindow 保存普通窗口边界、原工作区和当前目标屏幕。Windows 标题栏保留原生拖动区。仅在 WM_NCLBUTTONDBLCLK 命中 HTCAPTION 时采样鼠标所在屏幕，待原生消息处理后切换一次，避免重复处理同次 maximize。按钮沿用现有窗口 IPC，按 Electron 逻辑坐标计算显示器与窗口的相交面积，以目标 workArea 设置边界。
