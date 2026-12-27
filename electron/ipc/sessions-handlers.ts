@@ -1,6 +1,7 @@
 import { sameRuntimeOwner, type RuntimeOwner } from "../runtime/owner"
 import { ipcChannels, type HostSaveRequest, type SessionLaunchRequest, type SessionOpenRequest } from "./bridge-contract"
 import { assertHostProfile, saveHost } from "./hosts-handlers"
+import { resolveIdentity } from './identity-handlers'
 import { hostNameKey, normalizeHostProfile } from "../storage/host-store"
 import { isValidSessionId, validateTerminalData } from "./validation"
 import type { IpcDependencies, RegisterRequest } from "./dependencies"
@@ -93,14 +94,20 @@ async function openFirstLogin(deps: IpcDependencies, owner: RuntimeOwner, reques
     return current && sameRuntimeOwner(current, owner) && deps.sessions.hostIdForSession(request.sessionId) === profile.id
   }
   // The initial PTY uses the in-memory draft. Never hold the mutation queue over SSH prompts.
-  const result = await deps.sessions.open({ ...request, owner, forceNewConnection: true }, login)
+  const resolved = profile.keyId ? await deps.mutations.run(() => resolveIdentity(deps, login)) : login
+  assertCurrentOwner(deps, owner)
+  const result = await deps.sessions.open({ ...request, owner, forceNewConnection: true }, resolved)
   try {
     await deps.mutations.run(async () => {
       const hosts = await deps.hosts.list()
       assertCurrentOwner(deps, owner)
       if (hosts.some(h => h.id === profile.id || hostNameKey(h.name) === hostNameKey(profile.name))) throw new Error("Host name already exists")
       if (result.state !== "connected" || !ownsLogin()) throw new Error("First login was cancelled")
-      await saveHost(deps, login, () => {
+      if (profile.keyId) {
+        const current = await resolveIdentity(deps, login)
+        if (current.credentials?.passphrase !== resolved.credentials?.passphrase) throw new Error('Key changed during login')
+      }
+      await saveHost(deps, resolved, () => {
         assertCurrentOwner(deps, owner)
         if (!ownsLogin()) throw new Error("First login was cancelled")
       })

@@ -59,6 +59,22 @@ export interface ConfigurationImportRequest {
   resolution: ConflictResolution
 }
 
+export interface IdentitySummary {
+  id: string
+  label: string
+  type: string
+  file: string
+  hosts: string[]
+}
+
+export interface IdentityLibrary {
+  list(): Promise<IdentitySummary[]>
+  save(input: { id?: string; label: string; path?: string; passphrase?: string }): Promise<void>
+  remove(id: string): Promise<void>
+  hasPassword(hostId: string): Promise<boolean>
+  revealPassword(hostId: string): Promise<string | undefined>
+}
+
 export type BootstrapHostProfile = Omit<HostProfile, "identityFile"> & {
   hasIdentityFile: boolean
 }
@@ -68,7 +84,7 @@ export type HostSaveProfile = HostProfile | BootstrapHostProfile
 // Only explicit key selection needs a path in the renderer. Preserve the flag on edits.
 export function toRendererHost(profile: HostSaveProfile): BootstrapHostProfile {
   const { identityFile, ...visible }: HostProfile = profile
-  return { ...visible, hasIdentityFile: Boolean(identityFile) || ("hasIdentityFile" in profile && profile.hasIdentityFile === true) }
+  return { ...visible, hasIdentityFile: Boolean(identityFile || profile.keyId) || ("hasIdentityFile" in profile && profile.hasIdentityFile === true) }
 }
 
 export interface HostSaveRequest {
@@ -154,6 +170,7 @@ export interface RockerBridge {
     isMaximized(): Promise<boolean>
     close(): Promise<void>
   }
+  identities?: IdentityLibrary
   hosts: {
     list(): Promise<BootstrapHostProfile[]>
     chooseIdentityFile(): Promise<string | undefined>
@@ -260,6 +277,11 @@ export const ipcChannels = {
   authPrompt: "rocker:authentication:prompt",
   authAnswer: "rocker:authentication:answer",
   hostsList: "rocker:hosts:list",
+  identitiesList: 'rocker:identities:list',
+  identitiesSave: 'rocker:identities:save',
+  identitiesRemove: 'rocker:identities:remove',
+  hostsHasPassword: 'rocker:hosts:has-password',
+  hostsRevealPassword: 'rocker:hosts:reveal-password',
   hostsChooseIdentityFile: "rocker:hosts:choose-identity-file",
   hostsSave: "rocker:hosts:save",
   hostsDuplicate: "rocker:hosts:duplicate",

@@ -4,7 +4,11 @@
 
 范围：v0.8.1 及其维护分支的核心结构。链接指向当前检出的源码，发行版差异以相应标签为准。
 
-## 主干 Hosts 变更（未发布）
+## v0.9.0 Hosts 预览
+
+[凭证设计](design/specs/2026-12-27-hosts-credentials.md)与[实施计划](design/plans/2026-12-27-hosts-credentials.md)：`rocker.json` 新增可选的 `identities` 与主机 `keyId`，旧版单机路径无需迁移。`identity-handlers.ts` 将本次系统文件选择结果绑定到窗口及其运行代次，在主进程校验私钥。列表仅返回名称、文件名、类型、引用主机和 ID。口令由 `CredentialVault` 以 `identityPassphrase` 保护，绑定和更新同时维护受保护的逐主机口令。写入沿用串行队列与主机事务日志，引用中禁止删除。配置包保留逐主机路径和原有凭据导出规则，移除本机 `keyId`。
+
+编辑页只查询是否存在已存密码。用户请求显示时，主进程校验聚焦主框架、主机和当前窗口所有权，渲染端独立保存短时显示值，忽略失焦、切换或超时后的响应。显示值与主动修改的输入分离，不回填到配置、日志或提交载荷。
 
 [Hosts 快速连接](design/specs/2026-12-26-rocker-hosts-quick-connect.md)只在本地提取目标。唯一匹配复用主机配置并打开新终端；未保存目标通过 `firstLogin` 在内存中认证，PTY 成功后进入原有主机写入事务。离线编辑仍走 `hosts.save`。主机新增可选 `initialDirectory`，缺省不改变行为，无强制迁移；旧版重新保存可能丢弃该字段。
 

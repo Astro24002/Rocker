@@ -469,7 +469,7 @@
   display: grid;
   overflow-y: auto;
   flex: 1;
-  grid-template-columns: minmax(0, 1fr) 390px;
+  grid-template-columns: minmax(0, 1fr) 350px;
   align-content: start;
   gap: 28px;
   padding: 24px 28px;
@@ -478,7 +478,7 @@
 .host-chaining { display:flex; justify-content:space-between; align-items:center; color:var(--text-muted); padding:10px; border-radius:9px; border:1px solid var(--line); background:transparent; }
 .host-modal .host-editor-section:not(details) { grid-column: auto; border: 0; padding: 0; }
 .host-modal .host-appearance.host-editor-section { border-left: 1px solid var(--line); padding-left: 29px; }
-.host-appearance .host-card-shell { width: min(360px, 100%); margin: 16px 0 24px; }
+.host-appearance .host-card-shell { width: min(320px, 100%); margin: 16px 0 24px; }
 .host-appearance .host-card { cursor: default; }
 .host-appearance #host-name { width: 100%; border: 0; border-bottom: 1px solid var(--accent); background: transparent; color: inherit; font-size: 14px; font-weight: 600; }
 .host-sample { margin-block: 16px; padding: 18px; border-radius: 10px; background: var(--terminal-bg); color: var(--terminal-fg); font: 13px/1.9 Consolas, monospace; }
