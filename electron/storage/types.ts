@@ -31,6 +31,7 @@ export interface HostProfile {
   authMethod: AuthMethod
   platform?: HostPlatform
   identityFile?: string
+  keyId?: string
   initialDirectory?: string
   group?: string
   publicKeyEnabled?: boolean
@@ -42,7 +43,15 @@ export interface HostProfile {
   notes: string
 }
 
+export interface StoredIdentity {
+  id: string
+  label: string
+  type: string
+  path: string
+}
+
 export interface StoredHostDocument {
+  identities?: StoredIdentity[]
   hosts: HostProfile[]
 }
 

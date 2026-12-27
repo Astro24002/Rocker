@@ -1,5 +1,8 @@
 import { Check, ChevronRight, FolderOpen, Pencil, Server, SquareTerminal, Star, X } from "lucide-react"
 import { useEffect, useRef, useState, type FormEvent, type ReactElement, type ReactNode } from "react"
+import { HostPassword, HostKeyField } from './HostLoginFields'
+import type { IdentityLibrary } from '../../../electron/ipc/bridge-contract'
+import './host-credentials.css'
 import { HostCardContent } from './HostList'
 import { matchingHosts, parseSshCommand } from './host-state'
 import type { BootstrapHostProfile, HostSaveProfile } from "../../../electron/ipc/bridge-contract"
@@ -10,6 +13,7 @@ import { useI18n } from "../../i18n"
 type HostEditorProfile = HostProfile | BootstrapHostProfile
 
 interface HostEditorProps {
+  identities?: IdentityLibrary
   open: boolean
   connectOnSave?: boolean
   profile?: HostEditorProfile
@@ -26,12 +30,13 @@ export function HostEditor({ open, ...props }: HostEditorProps): ReactElement | 
   return open ? <HostEditorForm key={props.profile?.id} {...props} /> : null
 }
 
-function HostEditorForm({ profile, connectOnSave, hosts, onClose, onSave, onChooseIdentityFile, themeOverride, themeDisabled }: Omit<HostEditorProps, "open">): ReactElement {
+function HostEditorForm({ identities, profile, connectOnSave, hosts, onClose, onSave, onChooseIdentityFile, themeOverride, themeDisabled }: Omit<HostEditorProps, "open">): ReactElement {
   const { t, locale } = useI18n()
   const zh = locale === "zh-CN"
   const [draft, setDraft] = useState<HostProfile>(() => draftFromProfile(profile))
   const [password, setPassword] = useState("")
-  const passwordInput = useRef<HTMLInputElement>(null)
+  const [keyId, setKeyId] = useState(profile?.keyId)
+  const [local, setLocal] = useState(!profile?.keyId && hasExistingKey(profile))
   const [passphrase, setPassphrase] = useState("")
   const [keyPath, setKeyPath] = useState("")
   const [keyRemoved, setKeyRemoved] = useState(false)
@@ -62,11 +67,12 @@ function HostEditorForm({ profile, connectOnSave, hosts, onClose, onSave, onChoo
     setDraft((current) => ({ ...current, [key]: value }))
   }
 
-  const keepKey = !keyRemoved && hasExistingKey(profile)
-  const useKey = keepKey || Boolean(keyPath.trim())
+  const keepKey = !keyRemoved && !profile?.keyId && hasExistingKey(profile)
+  const useKey = !!keyId || keepKey || Boolean(keyPath.trim())
   const authMethod = draft.authMethod === "agent" ? "agent" : useKey ? "privateKey" : "password"
 
   const changeKey = (path: string): void => {
+    setKeyId(undefined)
     setKeyPath(path)
     setPassphrase("")
     setKeySelectionError(false)
@@ -103,6 +109,8 @@ function HostEditorForm({ profile, connectOnSave, hosts, onClose, onSave, onChoo
     setNameConflict(false)
     setIsSaving(true)
     const saved = buildSaveProfile({ ...target, name, authMethod }, { keyPath, hasExistingKey: keepKey })
+    delete saved.keyId
+    if (keyId && authMethod === 'privateKey') saved.keyId = keyId
     const credentials = draft.ssh?.interactive === "only" ? {} : {
       ...(authMethod !== "agent" && password ? { password } : {}),
       ...(authMethod === "privateKey" && passphrase ? { passphrase } : {})
@@ -171,9 +179,16 @@ function HostEditorForm({ profile, connectOnSave, hosts, onClose, onSave, onChoo
                 </Field>
                 <small className="field-wide">{zh?'可直接粘贴':'Paste'} ssh user@host -p 22</small>
                 </div>}
-                {(!connectOnSave || !profile?.username) && <Field label={t("hosts.editor.username")} wide>
-                  <input required autoFocus={connectOnSave} maxLength={256} value={draft.username} onChange={(event) => update("username", event.target.value)} />
-                </Field>}
+                {(!connectOnSave || !profile?.username) && <div className="field-wide account-pair">
+                  <Field label={t('hosts.editor.username')}>
+                    <input required autoFocus={connectOnSave} maxLength={256} value={draft.username} onChange={event => update('username', event.target.value)} />
+                  </Field>
+                  {!connectOnSave && <Field label={zh ? '初始工作目录' : 'Initial directory'}>
+                    <input value={draft.initialDirectory ?? ''} maxLength={4096} pattern="/.*" title={zh ? '请输入绝对路径' : 'Use an absolute path'}
+                      placeholder={zh ? '留空使用服务器默认目录' : 'Server default if blank'}
+                      onChange={event => update('initialDirectory', event.target.value || undefined)}/>
+                  </Field>}
+                </div>}
                 {profile?.authMethod === "agent" && <label className="host-agent field-wide">
                   <input type="checkbox" checked={authMethod === "agent"} onChange={event => {
                     update("authMethod", event.target.checked ? "agent" : "password")
@@ -190,20 +205,18 @@ function HostEditorForm({ profile, connectOnSave, hosts, onClose, onSave, onChoo
                   </select>
                 </Field>}
                 {matches.length ? <small role="status" className="field-wide">{matches.length === 1 ? matches[0].name : zh?'匹配多个配置，请从卡片连接。':'Multiple matches. Connect from a host card.'}</small> : authMethod !== "agent" && draft.ssh?.interactive !== "only" && <>
-                  <Field label={t("hosts.editor.password")} wide>
-                    <input
-                      ref={passwordInput}
-                      aria-label={t("hosts.editor.password")}
-                      required={connectOnSave && !useKey}
-                      autoFocus={connectOnSave && !!profile?.username}
-                      placeholder={editing ? (zh?'留空保留已保存的密码':'Leave blank to keep a saved password') : undefined}
-                      type="password"
-                      value={password}
-                      onChange={event => { setPassword(event.target.value); setSaveError(false) }}
-                      autoComplete="new-password"
-                    />
-                  </Field>
-                  <Field label={t("hosts.editor.setKey")} wide={!useKey} labelFor="host-private-key" hint={keepKey && !keyPath.trim() ? t("hosts.editor.keyPreserve") : undefined}>
+                  <HostPassword library={identities} hostId={editing ? profile.id : undefined} value={password} saving={isSaving}
+                    required={connectOnSave && !useKey} autoFocus={connectOnSave && !!profile?.username}
+                    onChange={value => { setPassword(value); setSaveError(false) }}/>
+                  <HostKeyField library={identities} keyId={keyId} retained={keepKey} path={keyPath} disabled={isChoosingKey}
+                    onSelect={id => {
+                      setKeyRemoved(true)
+                      changeKey('')
+                      setKeyId(id)
+                      setLocal(false)
+                    }}
+                    onLocal={() => { setLocal(true) }}/>
+                  {local && <Field label={t('hosts.editor.setKey')} labelFor="host-private-key">
                     <div className="identity-file-input">
                       <input id="host-private-key" aria-label={t("hosts.editor.setKey")} maxLength={4096} value={keyPath} onChange={event => changeKey(event.target.value)} placeholder={keepKey ? t("hosts.editor.savedKey") : t("hosts.editor.keyPlaceholder")} />
                       <button
@@ -219,28 +232,20 @@ function HostEditorForm({ profile, connectOnSave, hosts, onClose, onSave, onChoo
                       {useKey && <IconButton label={t("hosts.editor.removeKey")} disabled={isChoosingKey} onClick={() => {
                         setKeyRemoved(true)
                         changeKey("")
-                        requestAnimationFrame(() => passwordInput.current?.focus())
+                        setLocal(false)
+                        requestAnimationFrame(() => document.getElementById('host-password')?.focus())
                       }}><X size={15} /></IconButton>}
                     </div>
                     {keySelectionError && <small className="field-error" id="host-key-picker-error" role="status">{t("hosts.editor.keyPickerError")}</small>}
-                  </Field>
-                  {useKey && <Field label={t("hosts.editor.passphrase")} hint={t("hosts.editor.passphraseHint")}>
-                    <input aria-label={t("hosts.editor.passphrase")} type="password" value={passphrase} onChange={(event) => { setPassphrase(event.target.value); setSaveError(false) }} autoComplete="new-password" />
                   </Field>}
-                  {useKey && <small className="field-wide">{zh?'优先使用私钥，改用密码前会询问你。':'Private key first. Rocker asks before using a password.'}</small>}
-                </>}
-                {!connectOnSave && <>
-                  <Field label={zh?'初始工作目录':'Initial directory'} wide>
-                    <input value={draft.initialDirectory ?? ''} maxLength={4096} pattern="/.*" title={zh?'请输入绝对路径':'Use an absolute path'}
-                      placeholder={zh?'留空使用服务器默认目录':'Use the server default if blank'}
-                      onChange={event => update('initialDirectory',event.target.value || undefined)}/>
-                  </Field>
-                  {!jumps.length && <button type="button" disabled className="host-chaining field-wide">{zh?'跳板机':'Host chaining'}<small>{zh?'功能正在开发中':'In development'}</small></button>}
+                  {local && <Field label={t('hosts.editor.passphrase')}>
+                    <input aria-label={t('hosts.editor.passphrase')} type="password" value={passphrase} onChange={event => { setPassphrase(event.target.value); setSaveError(false) }} autoComplete="new-password" />
+                  </Field>}
                 </>}
               </div>
             </section>
 
-            <details className="host-editor-section" open={profile?.ssh?.interactive === "only" || undefined}>
+            {(connectOnSave || profile?.ssh?.interactive || !!profile?.ssh?.jumpHostIds?.length) && <details className="host-editor-section" open={profile?.ssh?.interactive === "only" || undefined}>
               <summary><ChevronRight size={15} aria-hidden="true" />{t("hosts.editor.advanced")}</summary>
               <div className="host-editor-section-grid">
                 <Field label={zh ? "交互认证" : "Keyboard-interactive"} wide>
@@ -263,24 +268,8 @@ function HostEditorForm({ profile, connectOnSave, hosts, onClose, onSave, onChoo
                     </select>
                   </Field>
                 )}
-                <Field label={t("hosts.editor.platform")}>
-                  <select value={draft.platform ?? ""} onChange={(event) => update("platform", event.target.value ? event.target.value as NonNullable<HostProfile["platform"]> : undefined)}>
-                    <option value="">{t("hosts.editor.platformDefault")}</option>
-                    <option value="ubuntu">Ubuntu</option>
-                    <option value="debian">Debian</option>
-                    <option value="linux">Linux</option>
-                  </select>
-                </Field>
-                <Field label={t("hosts.editor.themeColor")}>
-                  <div className="theme-select-wrap"><span className={`theme-swatch theme-swatch-${draft.themeColor ?? "rocker"}`} aria-hidden="true" /><select aria-label={t("hosts.editor.themeColor")} value={draft.themeColor ?? "rocker"} onChange={(event) => update("themeColor", event.target.value as HostProfile["themeColor"])}>
-                    <option value="rocker">{t("hosts.editor.themeRocker")}</option>
-                    <option value="amber">{t("hosts.editor.themeAmber")}</option>
-                    <option value="ocean">{t("hosts.editor.themeOcean")}</option>
-                    <option value="slate">{t("hosts.editor.themeSlate")}</option>
-                  </select></div>
-                </Field>
               </div>
-            </details>
+            </details>}
             </div>
             {!connectOnSave && <section className="host-appearance host-editor-section">
               <h3><Server size={17}/>{zh?'主机卡片':'Host card'}</h3>

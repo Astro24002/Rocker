@@ -32,6 +32,13 @@ const bridge: RockerBridge = {
     isMaximized: () => ipcRenderer.invoke(ipcChannels.windowIsMaximized),
     close: () => ipcRenderer.invoke(ipcChannels.windowClose)
   },
+  identities: {
+    list: () => ipcRenderer.invoke(ipcChannels.identitiesList),
+    save: input => ipcRenderer.invoke(ipcChannels.identitiesSave, input),
+    remove: id => ipcRenderer.invoke(ipcChannels.identitiesRemove, id),
+    hasPassword: id => ipcRenderer.invoke(ipcChannels.hostsHasPassword, id),
+    revealPassword: id => ipcRenderer.invoke(ipcChannels.hostsRevealPassword, id)
+  },
   hosts: {
     list: () => ipcRenderer.invoke(ipcChannels.hostsList),
     chooseIdentityFile: () => ipcRenderer.invoke(ipcChannels.hostsChooseIdentityFile),
