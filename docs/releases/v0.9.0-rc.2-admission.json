@@ -1,0 +1,26 @@
+{
+  "version": "0.9.0-rc.2",
+  "blockers": [],
+  "review": {
+    "base": "763923d2e412d98b8652bc25d3c64a6047123038",
+    "scope": "2026-12-27 维护者确认“仅 RC2 批准例外，自动门禁通过后预发布”。从 RC1 更新 Hosts 凭证、卡片、收藏与排序。只适用于本次 RC2，不替代正式版验收。",
+    "regression": "Linux 源码 50e3fb5（移植至本发布线的 763923d），npm run check:sync、npm run verify 通过，1462 项测试通过、独立压测跳过，12 份历史存储样本通过。中英文 Chromium 已检查桌面与窄屏。node scripts/verify-openssh-local.mjs --agent --electron 已验证命名密钥首登（文件选择器使用测试桩）、真实 PTY、密码回退、SFTP、PF 及窗口隔离。",
+    "audit": "生产依赖 0 项，npm run audit:release 通过。打包链 tar@7.5.24 高危、minimatch 中危，另有 @electron/universal、app-builder-lib、dmg-builder、electron-builder、electron-builder-squirrel-windows 五项传递中危。仅用可信输入与隔离构建；直接公告由 npm audit --include=dev 及依赖树复核，限本次接受并披露，正式版重审。",
+    "soak": "仅 RC 标签推送执行 3 分钟 SSH 短测并核对日志。正式版 30 分钟长测未执行。"
+  },
+  "windows": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-27 维护者明确批准 v0.9.0-rc.2 本次未验事项按风险披露预发布，未作实测通过认定。",
+    "disclosure": "Windows 原生安装、升级回退、系统凭据、退出确认及两小时桌面混合负载未验收。历史空配置首启报错在 Linux 未复现，Windows 仍待核验。"
+  },
+  "macos": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-27 维护者明确批准 v0.9.0-rc.2 本次未验事项按风险披露预发布，未作实测通过认定。",
+    "disclosure": "macOS 原生安装、升级回退、系统凭据、退出确认及两小时桌面混合负载未验收；未使用 Developer ID 签名和公证。"
+  },
+  "externalHosts": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-27 维护者明确批准 v0.9.0-rc.2 本次未验事项按风险披露预发布，未作实测通过认定。",
+    "disclosure": "授权外部主机尚未验收，Linux 本机 OpenSSH 回环不能代表所有服务器和网络环境。"
+  }
+}

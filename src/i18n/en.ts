@@ -229,6 +229,7 @@ export const en = {
   "settings.tab.general": "General",
   "settings.tab.terminal": "Terminal",
   "settings.tab.connection": "Connection",
+  "settings.tab.credentials": "Credentials",
   "settings.tab.data": "Data & Security",
   "settings.tab.diagnostics": "Diagnostics",
   "settings.group.font": "Font and scrollback",

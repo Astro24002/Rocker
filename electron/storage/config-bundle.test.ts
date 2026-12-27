@@ -49,6 +49,15 @@ describe("configuration bundles", () => {
     expect(JSON.parse(new TextDecoder().decode(encrypted)).version).toBe(2)
     await expect(inspectBundle(encrypted, "migration password")).resolves.toMatchObject({ encrypted: true })
   })
+  it('exports a usable host file reference without a machine-local key ID', () => {
+    const source = snapshot()
+    source.hosts[0] = { ...source.hosts[0], authMethod: 'privateKey', publicKeyEnabled: true, identityFile: '/fixture/key', keyId: 'local-only' }
+    const template = exportTemplate(source)
+    expect(template.hosts[0].identityFile).toBe('/fixture/key')
+    expect(template.hosts[0]).not.toHaveProperty('keyId')
+    expect(source.hosts[0].keyId).toBe('local-only')
+  })
+
   it("exports a non-sensitive template without credentials or host keys", () => {
     const template = exportTemplate(snapshot())
 

@@ -116,7 +116,7 @@ function isThemeId(value: unknown): value is AppSettings["globalThemeId"] {
   return value === "forest" || value === "dracula" || value === "paper"
 }
 
-function isHostSort(value: unknown): value is AppSettings["hostSort"] {
+export function isHostSort(value: unknown): value is AppSettings["hostSort"] {
   return value === "name-asc" || value === "name-desc" || value === "recent" || value === "favorites"
 }
 

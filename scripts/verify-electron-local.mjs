@@ -595,14 +595,26 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await direct.getByPlaceholder("Find a host or ssh user@hostname").fill(`ssh ${username}@127.0.0.1 -p ${port}`)
     await direct.getByRole("button", { name: "Connect", exact: true }).click()
     assert.equal(await direct.getByLabel("Password", { exact: true }).isEnabled(), true)
-    await direct.getByLabel("Private key path").fill(plainIdentity)
+    // Only the OS chooser is stubbed. The main process parses the real loopback key.
+    await reopened.app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+    }, plainIdentity)
+    await direct.evaluate(async () => {
+      const path = await window.rocker.hosts.chooseIdentityFile()
+      await window.rocker.identities.save({ label: 'Loopback key', path })
+    })
+    await direct.getByRole('button', { name: 'Set a key' }).click()
+    await direct.getByRole('button', { name: /Loopback key/ }).click()
     assert.equal(await direct.getByLabel("Password", { exact: true }).isEnabled(), true)
     await direct.getByRole("button", { name: "Connect and save" }).click()
     await checkTerminal(direct, "FIRST_LOGIN")
     await waitForBridge(() => direct.evaluate(async port =>
       (await window.rocker.hosts.list()).some(h => h.name === `127.0.0.1:${port}`)
     , port), 'saved first-login host')
-    console.log("ROCKER_FIRST_LOGIN=PASS real-pty,saved-host,multi-window-quit-cancel")
+    const [key] = await direct.evaluate(() => window.rocker.identities.list())
+    assert.deepEqual(key.hosts, [`127.0.0.1:${port}`])
+    assert.equal('path' in key, false)
+    console.log("ROCKER_FIRST_LOGIN=PASS real-pty,saved-host,named-key,multi-window-quit-cancel")
   } finally {
     await reopened.app.close()
   }

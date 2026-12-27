@@ -6,8 +6,11 @@ import type { Locale } from "../../i18n"
 import { useI18n } from "../../i18n"
 import { ThemePreview } from "./ThemePreview"
 import { DataProtectionSettings } from "./DataProtectionSettings"
+import { IdentitySettings } from './IdentitySettings'
 
 interface SettingsViewProps {
+  identities?: RockerBridge['identities']
+  chooseIdentityFile?: RockerBridge['hosts']['chooseIdentityFile']
   trust?: ReactNode
   showTrust?: boolean
   onTrustChange?(show: boolean): void
@@ -30,11 +33,11 @@ type ExportStatus =
   | { kind: "cancelled" }
   | { kind: "error" }
 
-export function SettingsView({ trust, showTrust, onTrustChange, locale, disabled = false, terminalAppearanceDisabled = disabled, persistenceUnavailable = false, onLocaleChange, settings, onUpdate, onExportDiagnostics, bridge, onConfigurationImported }: SettingsViewProps) {
+export function SettingsView({ identities, chooseIdentityFile, trust, showTrust, onTrustChange, locale, disabled = false, terminalAppearanceDisabled = disabled, persistenceUnavailable = false, onLocaleChange, settings, onUpdate, onExportDiagnostics, bridge, onConfigurationImported }: SettingsViewProps) {
   const { t } = useI18n()
   const [exporting, setExporting] = useState(false)
   const [exportStatus, setExportStatus] = useState<ExportStatus>({ kind: "idle" })
-  const tabs = ["general", "terminal", "connection", ...(trust ? ["trust" as const] : []), "data", "diagnostics"] as const
+  const tabs = ["general", "terminal", "connection", ...(identities && chooseIdentityFile ? ['credentials' as const] : []), ...(trust ? ["trust" as const] : []), "data", "diagnostics"] as const
   const [section, setSection] = useState<typeof tabs[number]>("general")
   const tab = showTrust ? "trust" : section
   const setTab = (next: typeof tabs[number]) => {
@@ -69,6 +72,9 @@ export function SettingsView({ trust, showTrust, onTrustChange, locale, disabled
         }}>{item === "trust" ? t("nav.trust") : t(`settings.tab.${item}`)}</button>)}
       </div>
       <div className="settings-list">
+        {identities && chooseIdentityFile && <div role="tabpanel" id="settings-panel-credentials" aria-labelledby="settings-tab-credentials" hidden={tab !== 'credentials'}>
+          {tab === 'credentials' && <IdentitySettings library={identities} chooseFile={chooseIdentityFile} />}
+        </div>}
         {trust && <div role="tabpanel" id="settings-panel-trust" aria-labelledby="settings-tab-trust" hidden={!showTrust}>{showTrust && trust}</div>}
         <div role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general" hidden={tab !== "general"}>
         <h2 className="settings-group-title">{t("settings.appearance")}</h2>

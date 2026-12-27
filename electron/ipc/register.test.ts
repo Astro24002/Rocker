@@ -679,6 +679,18 @@ describe("registerIpcHandlers", () => {
     expect(harness.other.webContents.send).not.toHaveBeenCalled()
   })
 
+  it('persists both states of the Hosts filter and only known sort orders', async () => {
+    const harness = createHarness()
+    registerIpcHandlers(harness.dependencies)
+    for (const hostFavoritesOnly of [true, false]) {
+      const update = { hostFavoritesOnly, hostSort: 'name-desc' }
+      await invokeFrom(21, ipcChannels.settingsUpdate, update)
+      expect(harness.settings.update).toHaveBeenLastCalledWith(update)
+    }
+    await invokeFrom(21, ipcChannels.settingsUpdate, { hostFavoritesOnly: 'true', hostSort: 'unknown' })
+    expect(harness.settings.update).toHaveBeenLastCalledWith({})
+  })
+
   it("passes validated host themes and explicit resets to settings storage", async () => {
     const harness = createHarness()
     registerIpcHandlers(harness.dependencies)
@@ -1385,6 +1397,38 @@ describe("registerIpcHandlers", () => {
     expect(harness.hosts.save).not.toHaveBeenCalled()
     expect(harness.hosts.saveRedacted).not.toHaveBeenCalled()
     expect(harness.credentials.set).not.toHaveBeenCalled()
+  })
+
+  it('resolves registered keys in main, protects references and clears only the unlinked passphrase', async ({ onTestFinished }) => {
+    const directory = await mkdtemp(join(tmpdir(), 'rocker-key-library-'))
+    onTestFinished(() => rm(directory, { recursive: true, force: true }))
+    const store = new HostStore(join(directory, 'rocker.json'))
+    const harness = createHarness()
+    harness.dependencies.hosts = store
+    harness.credentials.get.mockResolvedValue('fixture')
+    registerIpcHandlers(harness.dependencies)
+    const profile = { id: 'host-a', name: 'A', host: 'localhost', port: 22, username: 'dev', favorite: false, notes: '' }
+    const key = { id: 'team', label: 'Team', path: '/fixture/private/id', type: 'RSA' }
+    await expect(invokeFrom(21, ipcChannels.identitiesSave, { label: 'Team', path: key.path })).rejects.toThrow('Choose a key file')
+    await store.saveIdentity(key)
+    await expect(store.saveIdentity({ ...key, id: 'other', label: 'team' })).rejects.toThrow('Duplicate')
+    const request = { profile: { ...profile, authMethod: 'privateKey', keyId: key.id } }
+    await invokeFrom(21, ipcChannels.hostsSave, request)
+    expect(harness.credentials.set).toHaveBeenCalledWith('host-a', 'passphrase', 'fixture')
+    expect(await store.list()).toMatchObject([{ identityFile: key.path, keyId: key.id }])
+    expect(await invokeFrom(21, ipcChannels.identitiesList)).toEqual([{ id: 'team', label: 'Team', type: 'RSA', file: 'id', hosts: ['A'] }])
+    await expect(invokeFrom(21, ipcChannels.identitiesRemove, key.id)).rejects.toThrow('in use')
+    const event = bootstrapEvent()
+    const reveal = electron.handlers.get(ipcChannels.hostsRevealPassword)!
+    Object.assign(event.sender, { isFocused: () => false })
+    await expect(reveal(event, profile.id)).rejects.toThrow('Inactive editor')
+    Object.assign(event.sender, { isFocused: () => true })
+    await expect(reveal(event, profile.id)).resolves.toBe('fixture')
+    await invokeFrom(21, ipcChannels.hostsSave, { profile: { ...profile, authMethod: 'password' } })
+    expect(harness.credentials.clear).toHaveBeenCalledWith(profile.id, 'passphrase')
+    expect(harness.credentials.clear).not.toHaveBeenCalledWith(profile.id, 'password')
+    await invokeFrom(21, ipcChannels.identitiesRemove, key.id)
+    await expect(invokeFrom(21, ipcChannels.hostsSave, request)).rejects.toThrow('unavailable')
   })
 
   it.for(["list", "favorite"])("redacts key paths on %s and retains the current key across edits", async (mode, { onTestFinished }) => {
