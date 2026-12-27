@@ -10,6 +10,7 @@ import { filters, forwardingList, initialQuery, type Query } from "./forwarding-
 import { statusKey } from "./port-format"
 import type { useForwarding, usePortDiscovery } from "./use-forwarding"
 import "./forwarding.css"
+import { ServicePicker } from "./ServicePicker"
 
 function HostMap({ group, show, children }: { group: Group; show?: (host: HostProfile) => void; children: ReactNode }) {
   const { t } = useI18n()
@@ -70,6 +71,7 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
   }) {
   const { t } = useI18n()
   const [query, setQuery] = useState(initial)
+  const [discovering, setDiscovering] = useState(false)
   const [editor, setEditor] = useState<Editor>()
   const [feedback, setFeedback] = useState<string>()
   const scroll = useRef<HTMLDivElement>(null)
@@ -77,8 +79,8 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
   const create = useRef<HTMLButtonElement>(null)
   const alive = useRef(false)
   const { rows, order, refresh, loading, busy, logs, perform } = forwarding
-  const { groups, counts, ranges, filtering, available } = useMemo(() => forwardingList(rows, hosts, query, host, discovery.services, order),
-    [rows, hosts, query, host, discovery.services, order])
+  const { groups, counts, ranges, filtering } = useMemo(() => forwardingList(rows, hosts, query, host, order),
+    [rows, hosts, query, host, order])
   const placeholder = t(host ? "ports.searchHost" : "ports.searchAll")
   useLayoutEffect(() => {
     alive.current = true
@@ -137,7 +139,7 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
       index={index} count={group.rules.length} busy={busy.has(row.profile.id)} failure={logs.get(row.profile.id)} sshAvailable={sshAvailable} copy={copy}
       edit={() => setEditor({ row, owner: group.host })} act={action => void act(row, action)}/>)
   }
-  const scanError = host && discovery.error
+  const scanError = host && !discovering && discovery.error
   const scanLabel = t(discovery.busy === "connecting" ? "ports.connecting" : "ports.scan")
   const statusFilters = <div className={host ? undefined : "bay-filter"} role="group" aria-label={t("ports.status")}>
     {filters.map(key => <button key={key} data-state={key} aria-pressed={query.status === key}
@@ -171,7 +173,7 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
             })}
           </div>
         </div>
-        <button className="scan" title={scanLabel} aria-label={scanLabel} disabled={!sshAvailable || !!discovery.busy} onClick={discovery.scan}>
+        <button className="scan" title={scanLabel} aria-label={scanLabel} disabled={!sshAvailable || !!discovery.busy} onClick={() => { setDiscovering(true); discovery.scan() }}>
           <RefreshCw size={14} className={discovery.busy ? "is-spinning" : ""}/><span>{scanLabel}</span>
         </button>
       </div> : statusFilters}
@@ -180,20 +182,17 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
       {scanError && <div role="alert" className="inline-error">{scanError}</div>}
       {feedback && <div role="status" className="pf-feedback">{feedback}</div>}
       {loading ? <div className="no-wires">{t("ports.loading")}</div> : !groups.length ? (
-        !available.length && !forwarding.error && <div className="no-wires">{filtering ? <>{t("ports.noMatches")} <button
+        !forwarding.error && <div className="no-wires">{filtering ? <>{t("ports.noMatches")} <button
           onClick={() => setQuery(initialQuery)}>{t("ports.clear")}</button></> :
           t(host ? "ports.hostEmptyTitle" : "ports.globalEmptyTitle")}</div>
       ) : host ? <HostMap group={groups[0]}>{renderRows(groups[0])}</HostMap> : (
         <div className="overview host-overview">{groups.map(group =>
           <HostMap key={group.id} group={group} show={show}>{renderRows(group)}</HostMap>)}</div>
       )}
-      {host && available.length > 0 && <section className="bay-discovery">
-        <h2>{t("ports.discoveredOn").replace("{host}", host.name)}</h2>
-        <div>{available.map(service => <button key={service.id} title={t("ports.forwardPort")} onClick={() => setEditor({ service, owner: host })}>
-          <code>{service.remotePort}</code>{service.process ?? t("ports.unknown")}<Plus size={16}/>
-        </button>)}</div>
-      </section>}
     </div>
+    {host && discovering && <ServicePicker host={host} forwarding={forwarding} discovery={discovery}
+      sshAvailable={sshAvailable} act={act} close={() => setDiscovering(false)}
+      forward={service => { setDiscovering(false); setEditor({ service, owner: host }) }}/>}
     {editor && <ForwardingEditor hosts={hosts} host={editor.owner} editing={editor.row?.profile} service={editor.service} sshAvailable={sshAvailable}
       manage={editing && {
         busy: busy.has(editing.profile.id),

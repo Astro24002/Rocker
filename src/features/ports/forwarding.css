@@ -27,7 +27,7 @@
 .app-shell .pf-screen :is(.bay-filter i, .power span),
 .app-shell .pf-screen .cables::before, .app-shell .pf-screen .cables::after { corner-shape: round; }
 
-@scope (.pf-screen) to (.pf-editor) {
+@scope (.pf-screen) to (.pf-editor, .service-picker) {
 .patchbay { height: 100%; }
 .patchbay :where(button, input) { font: inherit; color: inherit; background: none; padding: 0; border: none; }
 .patchbay :where(button) { display: inline-flex; align-items: center; border-radius: 8px; cursor: pointer; }
@@ -46,7 +46,7 @@ code { font-family: Consolas, monospace; }
   --node: 128px; --row: clamp(58px, 7.85vh, 84px);
 }
 .bay-inner { padding: 18px 24px 36px; }
-.bay-toolbar, .bay-toolbar label, .bay-filter, .bay-head span, .hub strong, .bay-discovery > div { display: flex; align-items: center; }
+.bay-toolbar, .bay-toolbar label, .bay-filter, .bay-head span, .hub strong { display: flex; align-items: center; }
 .bay-toolbar { gap: 10px; }
 .bay-toolbar h1 { font-size: 25px; margin-right: auto; }
 .bay-toolbar label, .create { height: 38px; background: var(--sheet); border: 1px solid var(--edge); border-radius: 10px; padding: 0 11px; gap: 8px; font-size: 13px; }
@@ -124,12 +124,8 @@ code { font-family: Consolas, monospace; }
 .wire-popup[data-above=true] { top: auto; bottom: 100%; }
 .wire-popup button { display: flex; width: 100%; padding: 8px; font-size: 13px; gap: 10px; }
 .wire-popup button:last-child { color: var(--error); }
-.bay-discovery, .no-wires { padding: 26px 4px; }
-.bay-discovery h2 { margin-bottom: 12px; }
-.bay-discovery > div { gap: 12px; flex-wrap: wrap; }
-.bay-discovery button { padding: 12px 16px; gap: 14px; background: var(--sheet); border: 1px solid var(--edge); border-radius: 12px; }
-.bay-discovery code { font-weight: 600; }
-.bay-discovery button svg, .no-wires button { color: var(--live); }
+.no-wires { padding: 26px 4px; }
+.no-wires button { color: var(--live); }
 .no-wires { text-align: center; }
 @container (max-width: 995px) {
   .patchbay { --local: 114px; --node: 110px; }
@@ -176,9 +172,6 @@ code { font-family: Consolas, monospace; }
   .bay-filter i { display: none; }
   .bay-toolbar h1 { font-size: 18px; }
   .bay-toolbar .create { order: 5; width: 100%; justify-content: center; }
-  .bay-discovery button { width: 100%; }
-  .bay-discovery svg { margin-left: auto; }
-  .bay-discovery h2 svg { margin-left: 0; }
 }
 
 .overview {
@@ -269,7 +262,7 @@ code { font-family: Consolas, monospace; }
 @container (max-width: 995px) { .local-port code span { display: none; } }
 }
 
-@scope (.pf-screen[data-mode=host]) to (.pf-editor) {
+@scope (.pf-screen[data-mode=host]) to (.pf-editor, .service-picker) {
   .bay-head span:last-child { justify-content: center; padding: 0; }
   .destination svg { visibility: hidden; margin-left: auto; margin-right: 5px; color: var(--muted); }
   .destination:is(:hover,:focus-visible) svg { visibility: visible; }

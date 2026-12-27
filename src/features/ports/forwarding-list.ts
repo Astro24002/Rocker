@@ -1,5 +1,4 @@
-import type { DiscoveredPort, ForwardingProfileView, HostProfile } from "../../app/types"
-import { normalizeRemoteAddress } from "./port-format"
+import type { ForwardingProfileView, HostProfile } from "../../app/types"
 
 export const filters = ["all", "forwarding", "stopped", "error"] as const
 const overviewLimit = 3
@@ -54,7 +53,7 @@ function orderedRows(rows: ForwardingProfileView[], order: string[]) {
   return ordered.concat([...remaining.values()])
 }
 
-export function forwardingList(rows: ForwardingProfileView[], hosts: HostProfile[], query: Query, host?: HostProfile, services: DiscoveredPort[] = [], order?: string[]) {
+export function forwardingList(rows: ForwardingProfileView[], hosts: HostProfile[], query: Query, host?: HostProfile, order?: string[]) {
   const text = query.text.trim().toLowerCase()
   const filtering = !!text || query.status !== "all" || !!(host && query.range)
   const matches = (...fields: (string | number | undefined)[]) => fields.some(field => String(field ?? "").toLowerCase().includes(text))
@@ -94,8 +93,5 @@ export function forwardingList(rows: ForwardingProfileView[], hosts: HostProfile
     id, host: inventory.get(id), total: totals.get(id) ?? rules.length,
     rules: host ? rules.sort(byRemotePort) : rules.slice(0, overviewLimit)
   }))
-  const available = host && query.status === "all" ? services.filter(service =>
-    matches(service.process, service.remotePort) && !scoped.some(({ profile }) =>
-      profile.remotePort === service.remotePort && profile.remoteAddress === normalizeRemoteAddress(service.remoteAddress))) : []
-  return { groups, counts, ranges, filtering, available }
+  return { groups, counts, ranges, filtering }
 }

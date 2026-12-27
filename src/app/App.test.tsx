@@ -966,6 +966,10 @@ describe("desktop workspace shell", () => {
     await waitFor(() => expect(scan).toBeEnabled())
     fireEvent.click(scan)
     await waitFor(() => expect(bridge.ports.scan).toHaveBeenCalledWith({ workspaceId: pfId }))
+    const picker = within(await screen.findByRole("dialog", { name: "Remote services / G11" }))
+    await picker.findByText("No remote services found")
+    fireEvent.click(picker.getByRole("button", { name: "Close" }))
+    expect(bridge.ports.closeWorkspace).not.toHaveBeenCalled()
     expect(bridge.ports.createProfile).not.toHaveBeenCalled()
     expect(bridge.ports.startProfile).not.toHaveBeenCalled()
 

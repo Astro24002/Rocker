@@ -1,0 +1,25 @@
+{
+  "summary": "主机 PF 详情改用独立的远程服务探测弹窗。默认隐藏已配置端口，可搜索、重新探测、预填新规则或显示全部并通过文字开关启停已有转发。",
+  "code": [
+    "src/features/ports/ForwardingRow.tsx",
+    "src/features/ports/PortsView.tsx",
+    "src/features/ports/ServicePicker.tsx",
+    "src/features/ports/forwarding-list.ts",
+    "src/features/ports/forwarding.css",
+    "src/features/ports/service-picker.css",
+    "src/i18n/en.ts",
+    "src/i18n/zh-CN.ts",
+    "scripts/verify-electron-local.mjs"
+  ],
+  "docs": [
+    "README.md",
+    "README.zh-CN.md",
+    "docs/architecture.md"
+  ],
+  "tests": [
+    "src/features/ports/PortsView.test.tsx",
+    "src/app/App.test.tsx"
+  ],
+  "verification": "旧实现 4 项弹窗验收用例失败，改动后定向复测通过。中英文 Chromium 已复核 1360、768、375px 的搜索、显示全部、启停和新建。首次全量进程中断，重跑 npm run check:sync、npm run verify 和 git diff --check 通过。1478 项通过，独立压测 1 项跳过，12 份历史存储样本通过。Linux 上 node scripts/verify-openssh-local.mjs --agent --electron 通过，覆盖无 PTY 探测、弹窗内停启、端口释放、键盘重启、计数与 HTTP 回环。",
+  "risk": "探测依赖远端服务枚举权限。Windows/macOS 实机及授权外部主机待验。无 IPC 或存储迁移。"
+}
