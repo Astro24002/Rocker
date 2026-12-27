@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it } from "vitest"
 import { I18nProvider } from "../i18n"
 import { WindowChrome } from "./WindowChrome"
@@ -54,6 +54,18 @@ describe("WindowChrome", () => {
     maximized = false
     fireEvent(window, new Event("resize"))
     await waitFor(() => expect(screen.getByRole("button", { name: "Maximize" })).toBeInTheDocument())
+  })
+
+  it("keeps the confirmed state when the native toggle fails", async () => {
+    installWindowBridge({
+      platform: "win32",
+      isMaximized: async () => false,
+      toggleMaximize: async () => { throw new Error("Unavailable") }
+    })
+    render(<I18nProvider><WindowChrome /></I18nProvider>)
+    const button = screen.getByRole("button", { name: "Maximize" })
+    await act(async () => { fireEvent.click(button) })
+    expect(button).toHaveAccessibleName("Maximize")
   })
 
   it("keeps macOS controls in a left traffic-light-compatible zone", async () => {

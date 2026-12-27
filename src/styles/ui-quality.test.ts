@@ -73,6 +73,9 @@ describe("UI quality stylesheet contract", () => {
   })
 
   it("matches the window chrome to SFTP only while that workspace is active", () => {
+    expect(layoutStyles).toMatch(/\.workspace\[data-active-view="terminal"\]\s*>\s*\.window-chrome\s*\{[^}]*background:\s*var\(--terminal-bg\);/)
+    expect(layoutStyles).toMatch(/\.window-drag-region\s*\{[^}]*-webkit-app-region:\s*drag;/)
+    expect(layoutStyles).toMatch(/\.window-controls\s*\{[^}]*-webkit-app-region:\s*no-drag;/)
     expect(layoutStyles).toMatch(/\.workspace\[data-active-view="sftp"\]\s*>\s*\.window-chrome\s*\{[^}]*background:\s*var\(--sftp-workspace-canvas\);/)
     expect(layoutStyles).toMatch(/\.workspace\[data-active-view="sftp"\]\s*>\s*\.window-chrome \.window-controls button\s*\{[^}]*color:\s*var\(--sftp-workspace-secondary\);/)
   })

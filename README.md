@@ -42,6 +42,12 @@ Add a named key in **Settings → Credentials**, then choose **Set a key** on a 
 
 Eight dots indicate a saved password, regardless of its length. The eye shows it for up to ten seconds in the active window. Viewing alone does not change it. The Favorites filter and sort order persist across restarts.
 
+## Windows title bar on main (unreleased)
+
+Double-click the empty title bar to maximize on the display under the pointer. The maximize button uses the display containing the largest part of the window. The pointer breaks a tie. Both respect the taskbar.
+
+Dragging a maximized window keeps its size. Release on another display to fit its work area. Double-click again or click Restore to return to the previous size and position. After a cross-display drag, the restored window uses the new display and fits within its work area.
+
 ## Local data and upgrades
 
 Rocker stores profiles, settings, trust records and history in `%APPDATA%\Rocker` on Windows or `~/Library/Application Support/Rocker` on macOS. Saved credentials use the configured protection mode. Rocker references private key files by path; keep the original files secure.
