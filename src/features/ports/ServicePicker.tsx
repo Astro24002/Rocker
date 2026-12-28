@@ -10,6 +10,7 @@ import "./service-picker.css"
 
 interface Props {
   host: HostProfile
+  initialTerm: string
   forwarding: ReturnType<typeof useForwarding>
   discovery: ReturnType<typeof usePortDiscovery>
   sshAvailable: boolean
@@ -34,18 +35,20 @@ function matchServices(services: DiscoveredPort[], rows: ForwardingProfileView[]
   })).sort((a, b) => a.service.remotePort - b.service.remotePort)
 }
 
-export function ServicePicker({ host, forwarding, discovery, sshAvailable, act, close, forward }: Props) {
+export function ServicePicker({ host, initialTerm, forwarding, discovery, sshAvailable, act, close, forward }: Props) {
   const { t } = useI18n()
   const [all, setAll] = useState(false)
-  const [term, setTerm] = useState("")
+  const [term, setTerm] = useState(initialTerm)
   const ref = useRef<HTMLDialogElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const checkbox = useRef<HTMLInputElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const dialog = ref.current!
     const opener = document.activeElement
     if (dialog.showModal) dialog.showModal()
     else dialog.open = true
-    dialog.querySelector("input")?.focus()
+    input.current?.focus()
     return () => {
       dialog.close?.()
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
@@ -59,9 +62,19 @@ export function ServicePicker({ host, forwarding, discovery, sshAvailable, act, 
   const query = term.trim().toLowerCase()
   const loading = !!discovery.busy || forwarding.loading
   const error = discovery.error || forwarding.error
-  const visible = loading || error ? [] : services.filter(({ service, rules }) =>
-    (all || !rules.length) && (String(service.remotePort).includes(query) ||
-      (service.process || t("ports.unknown")).toLowerCase().includes(query)))
+  const hits = loading || error ? [] : services.filter(({ service }) =>
+    String(service.remotePort).includes(query) || (service.process || t("ports.unknown")).toLowerCase().includes(query))
+  const visible = all ? hits : hits.filter(item => !item.rules.length)
+  const hidden = query ? hits.length - visible.length : 0
+  const hiddenLabel = visible.length
+    ? t(hidden === 1 ? "ports.configuredHidden" : "ports.configuredHiddenMany")
+    : t(hidden === 1 ? "ports.configuredFound" : "ports.configuredFoundMany")
+  const reveal = hidden > 0 && <button className="svc-reveal" onClick={() => {
+    setAll(true)
+    checkbox.current?.focus({ preventScroll: true })
+  }}>
+    {hiddenLabel.replace("{count}", String(hidden))} <span>{t("ports.showConfigured")}</span>
+  </button>
   const empty = t(!services.length ? "ports.noServices" : query ? "ports.noServiceMatch" : "ports.allConfigured")
   const search = t("ports.serviceSearch")
   const refresh = () => {
@@ -80,17 +93,21 @@ export function ServicePicker({ host, forwarding, discovery, sshAvailable, act, 
       <button aria-label={t("ports.closePicker")} title={t("ports.closePicker")} onClick={close}><X size={18}/></button>
     </header>
     <div className="service-filters">
-      <label className="svc-search"><Search size={16}/>
-        <input type="search" value={term} aria-label={search} placeholder={search} onChange={e => setTerm(e.target.value)}/>
-      </label>
-      <label className="svc-all"><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)}/>
+      <div className="svc-search"><Search size={16} aria-hidden/>
+        <input ref={input} type="search" value={term} aria-label={search} placeholder={search} onChange={e => setTerm(e.target.value)}/>
+        {term && <button className="svc-clear" title={t("ports.clearSearch")} onClick={() => {
+          setTerm("")
+          input.current?.focus({ preventScroll: true })
+        }}>{t("ports.clearTerm")}</button>}
+      </div>
+      <label className="svc-all"><input ref={checkbox} type="checkbox" checked={all} onChange={e => setAll(e.target.checked)}/>
         <span>{t("ports.showAll")}</span>
       </label>
     </div>
     <div className="svc-meta" role="status">
       {loading ? t("ports.scanning") : error ? t("ports.scanFailed") : <>
         <span>{t("ports.showing")} <b>{visible.length}</b> {t("ports.portCount").replace("{count}", String(services.length))}</span>
-        <span>{t("ports.configured").replace("{count}", String(configured))}</span>
+        {visible.length && reveal ? reveal : <span>{t("ports.configured").replace("{count}", String(configured))}</span>}
       </>}
     </div>
     <div className="svc-list" ref={scroll}>
@@ -113,7 +130,7 @@ export function ServicePicker({ host, forwarding, discovery, sshAvailable, act, 
           </div>}</td>
         </tr>)}</tbody>
       </table>
-      {!loading && !visible.length && <div className="svc-empty">{error || empty}</div>}
+      {!loading && !visible.length && <div className="svc-empty">{error || reveal || empty}</div>}
     </div>
   </dialog>
 }
