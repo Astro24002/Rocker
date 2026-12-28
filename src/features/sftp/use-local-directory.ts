@@ -14,9 +14,18 @@ export function useLocalDirectory(bridge: RockerBridge, enabled: boolean) {
   const [requestedPath, setRequestedPath] = useState<string>()
   const [localDirectory, setLocalDirectory] = useState<LocalDirectory>({ path: "", entries: [], loading: true })
   const [localRefreshNonce, setLocalRefreshNonce] = useState(0)
+  const [filter, setFilter] = useState("")
+  const [showHidden, setShowHidden] = useState(false)
 
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled) {
+      localRootPath.current = undefined
+      setRequestedPath(undefined)
+      setFilter("")
+      setShowHidden(false)
+      setLocalDirectory(current => current.path || current.error ? { path: "", entries: [], loading: true } : current)
+      return
+    }
     let active = true
     setLocalDirectory(current => ({ ...current, loading: true, error: undefined }))
     void bridge.sftp.listLocal(requestedPath ?? localRootPath.current).then(directory => {
@@ -36,5 +45,5 @@ export function useLocalDirectory(bridge: RockerBridge, enabled: boolean) {
     setLocalDirectory({ path, entries: [], loading: true })
   }
 
-  return { localRootPath, localDirectory, navigateLocal, setLocalRefreshNonce }
+  return { localRootPath, localDirectory, navigateLocal, setLocalRefreshNonce, filter, setFilter, showHidden, setShowHidden }
 }

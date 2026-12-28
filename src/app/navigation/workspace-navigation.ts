@@ -10,7 +10,7 @@ type WorkspaceUpdate = (current: TerminalWorkspaceState) => TerminalWorkspaceSta
 export type PaneSide = "left" | "right"
 export type PaneSource = "local" | "hosts" | { id: string }
 export type SftpPanes = Record<PaneSide, PaneSource>
-const initialPanes: SftpPanes = { left: "local", right: "hosts" }
+const initialPanes: SftpPanes = { left: "hosts", right: "hosts" }
 
 interface NavigationState {
   workspace: TerminalWorkspaceState
@@ -40,9 +40,8 @@ function selectedSession(workspace: TerminalWorkspaceState) {
 }
 
 function visiblePanes(state: NavigationState): SftpPanes {
-  if (state.destination === "sftp") return state.panes ?? initialPanes
   const session = selectedSession(state.workspace)
-  if (state.destination !== "session" || !isSftpSession(session) || session.detached) return initialPanes
+  if (state.destination !== "session" || !isSftpSession(session) || session.detached) return state.panes ?? initialPanes
   const panes = state.panes
   if (panes && Object.values(panes).some(source => typeof source === "object" && source.id === session.id)) return panes
   return { left: "local", right: { id: session.id } }
@@ -51,20 +50,21 @@ function visiblePanes(state: NavigationState): SftpPanes {
 function selectPane(state: NavigationState, action: Extract<NavigationAction, { type: "sftpPane" }>): NavigationState {
   const side = action.side ?? "right"
   const other = side === "left" ? "right" : "left"
-  const panes = action.side ? visiblePanes(state) : initialPanes
+  // Hosts and new-window launches explicitly request Local + the selected host.
+  const panes: SftpPanes = action.side ? visiblePanes(state) : { left: "local", right: "hosts" }
   const peer = panes[other]
   let workspace = state.workspace
   const input = action.source
+  if (peer === "local" && input === "local") return state
+  if (typeof peer === "object" && typeof input === "object" &&
+      workspace.sessions.some(entry => entry.id === peer.id && entry.hostId === input.hostId)) return state
   let source: PaneSource
   if (typeof input === "object") {
     const page = workspace.sessions.find(entry => isSftpSession(entry) && !entry.detached && entry.hostId === input.hostId)
     if (!page) workspace = openSession(workspace, { ...input, kind: "sftp" })
     source = { id: page?.id ?? input.id }
   } else source = input
-  // A window has one local browser and one independent page per host. Re-selecting
-  // the opposite endpoint swaps the panes without opening a second connection.
-  const swap = source === "local" && peer === "local" || typeof source === "object" && typeof peer === "object" && peer.id === source.id
-  const next = { ...panes, [side]: source, [other]: swap ? panes[side] : peer }
+  const next = { ...panes, [side]: source }
   const selected = typeof source === "object" ? source : next[other]
   if (typeof selected === "object") return { workspace: activateSession(workspace, selected.id), panes: next, destination: "session" }
   return { workspace, panes: next, destination: "sftp" }
@@ -83,7 +83,7 @@ export function navigationReducer(state: NavigationState, action: NavigationActi
     case "navigate": {
       if (action.destination !== "sftp") return { ...state, destination: action.destination }
       // Preserve a custom two-pane arrangement when returning from another tool.
-      if (state.panes && state.panes.left !== "local") {
+      if (state.panes) {
         const sources = Object.values(state.panes)
         const page = sources.find(source => typeof source === "object" && source.id === state.workspace.activeSessionId)
           ?? sources.find(source => typeof source === "object")
