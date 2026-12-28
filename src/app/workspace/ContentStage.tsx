@@ -16,7 +16,6 @@ interface ContentStageProps {
   panes: SftpPanes
   onFocusPane(session: SftpWorkspaceSession): void
   onChooseSource?(side: PaneSide, source: HostProfile | "local" | "hosts"): void
-  sftpActions(session: SftpWorkspaceSession): ReactNode
   onPatch(sessionId: string, patch: WorkspaceSessionPatch): void
   hostList: ReactNode
   terminal: ReactNode
@@ -24,7 +23,7 @@ interface ContentStageProps {
 }
 
 export function ContentStage({ stageRef, activeNav, workspace, hosts, bridge, themeForHost,
-  panes, onChooseSource, onFocusPane, sftpActions, onPatch, hostList, terminal, children }: ContentStageProps) {
+  panes, onChooseSource, onFocusPane, onPatch, hostList, terminal, children }: ContentStageProps) {
   const browsing = activeNav === "sftp" || activeNav === "host-sftp"
   const split = browsing && panes.left !== "local" && panes.right !== "local"
   const local = useLocalDirectory(bridge, panes.left === "local" || panes.right === "local")
@@ -57,7 +56,7 @@ export function ContentStage({ stageRef, activeNav, workspace, hosts, bridge, th
       data-theme={themeForHost(session.hostId)} hidden={!active}>
       <SftpWorkspacePage {...(side ? sourceProps(side) : { single: standalone })} active={active} attached={isSshSession(entry)} hosts={hosts}
         selectedSession={session} bridge={bridge} sharedLocal={standalone ? local : undefined}
-        actions={side && sftpActions(session)} onPatch={onPatch} />
+        onPatch={onPatch} />
     </div>
     if (side === "left") pages.unshift(page)
     else pages.push(page)

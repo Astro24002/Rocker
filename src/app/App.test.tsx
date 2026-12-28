@@ -136,6 +136,13 @@ function openPaletteShortcut(): void {
   act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "p", ctrlKey: true, shiftKey: true })))
 }
 
+async function runSessionCommand(label: string) {
+  openPaletteShortcut()
+  const input = screen.getByRole("searchbox", { name: "Search commands" })
+  fireEvent.change(input, { target: { value: label } })
+  await act(async () => { fireEvent.keyDown(input, { key: "Enter" }) })
+}
+
 function openSearchShortcut(): void {
   act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, shiftKey: true })))
 }
@@ -419,6 +426,72 @@ describe("desktop workspace shell", () => {
     expect(document.querySelectorAll(".session-activate-button")).toHaveLength(0)
   })
 
+  it("browses This PC without making a virtual location a download path or changing the remote", async () => {
+    bridge.app.platform = "win32"
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined))
+    bridge.sftp.listLocal.mockImplementation(async (path, view) => {
+      if (view === "computer") return { path: "", entries: [], locations: [
+        { kind: "downloads" as const, path: "Z:\\Inbox" }, { kind: "drive" as const, path: "D:\\", label: "Data" }
+      ] }
+      if (path === "Z:\\Inbox") throw new Error("Disconnected drive")
+      return { path: path ?? "C:\\Users\\Test\\Desktop", entries: path === "D:\\" ? [{ type: "directory" as const, name: "Projects", path: "D:\\Projects" }] : [] }
+    })
+    render(<App />)
+    await screen.findByRole("button", { name: "G11, SSH, root" })
+    openHostAction("G11, SSH, root", "Open SFTP")
+    const local = within(screen.getByRole("heading", { name: "Local" }).closest("section")!)
+    fireEvent.click(await local.findByRole("button", { name: "Desktop" }))
+    const input = local.getByRole("textbox") as HTMLInputElement
+    expect(input.value).toBe("C:\\Users\\Test\\Desktop")
+    expect(input.selectionEnd).toBe(input.value.length)
+    fireEvent.keyDown(input, { key: "Escape" })
+    expect(bridge.sftp.listLocal).toHaveBeenCalledTimes(1)
+    fireEvent.click(local.getByRole("button", { name: "This PC" }))
+    const downloads = await local.findByRole("button", { name: "Downloads" })
+    const dataTransfer = { getData: () => JSON.stringify({ workspaceId: bridge.sftp.open.mock.calls[0][0], path: "/a", name: "a", kind: "file" }) }
+    fireEvent.drop(downloads, { dataTransfer })
+    fireEvent.click(downloads)
+    await local.findByText("Disconnected drive")
+    fireEvent.drop(local.getByRole("rowgroup"), { dataTransfer })
+    expect(bridge.sftp.chooseDownload).not.toHaveBeenCalled()
+    fireEvent.click(local.getByRole("button", { name: "This PC" }))
+    await local.findByRole("button", { name: "Downloads" })
+    fireEvent.change(local.getByRole("searchbox"), { target: { value: "D:" } })
+    expect(local.queryByRole("button", { name: "Downloads" })).toBeNull()
+    fireEvent.click(local.getByRole("button", { name: /Data/ }))
+    const projects = await local.findByRole("row", { name: /Projects/ })
+    fireEvent.drop(local.getByRole("rowgroup"), { dataTransfer })
+    expect(bridge.sftp.chooseDownload).toHaveBeenCalledWith(bridge.sftp.open.mock.calls[0][0], "/a", "a", "D:\\")
+    fireEvent.doubleClick(projects)
+    fireEvent.click(await local.findByRole("button", { name: "Projects" }))
+    expect(local.getByRole("textbox")).toHaveValue("D:\\Projects")
+    fireEvent.keyDown(local.getByRole("textbox"), { key: "Escape" })
+    fireEvent.click(local.getByRole("button", { name: "D:" }))
+    await local.findByRole("row", { name: /Projects/ })
+    fireEvent.click(local.getByRole("button", { name: "Parent folder" }))
+    await local.findByRole("button", { name: "Downloads" })
+    expect(bridge.sftp.listLocal).toHaveBeenLastCalledWith(undefined, "computer")
+    expect(bridge.sftp.list).toHaveBeenCalledTimes(1)
+    expect(bridge.sftp.close).not.toHaveBeenCalled()
+  })
+
+  it("ignores a slow desktop response after opening This PC", async () => {
+    bridge.app.platform = "win32"
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined))
+    let finishDesktop!: () => void
+    bridge.sftp.listLocal.mockImplementationOnce(() => new Promise(resolve => {
+      finishDesktop = () => resolve({ path: "C:\\Desktop", entries: [] })
+    })).mockResolvedValueOnce({ path: "", entries: [], locations: [{ kind: "drive", path: "F:\\" }] })
+    render(<App />)
+    await screen.findByRole("button", { name: "G11, SSH, root" })
+    openHostAction("G11, SSH, root", "Open SFTP")
+    fireEvent.click(await screen.findByRole("button", { name: "This PC" }))
+    await screen.findByRole("button", { name: "F:" })
+    await act(async () => finishDesktop())
+    expect(screen.getByRole("button", { name: "F:" })).toBeVisible()
+    expect(screen.queryByRole("button", { name: "Desktop" })).toBeNull()
+  })
+
   it("searches standalone names literally and formats calendar dates without changing sort order", async () => {
     const year = new Date().getFullYear()
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined))
@@ -514,15 +587,19 @@ describe("desktop workspace shell", () => {
     expect(source("Right")).toHaveTextContent(other.name)
     expect(source("Left")).toHaveTextContent(host.name)
     expect(bridge.sftp.open).toHaveBeenCalledTimes(2)
-    const right = source("Right").closest(".sftp-file-pane") as HTMLElement
-    fireEvent.click(within(right).getByRole("button", { name: "Close SFTP" }))
+    expect(screen.queryByRole("button", { name: "Close SFTP" })).toBeNull()
+    expect(screen.queryByRole("checkbox", { name: "Verify SHA-256" })).toBeNull()
+    fireEvent.focus(source("Right"))
+    await runSessionCommand("Close session")
     await waitFor(() => expect(bridge.sftp.close).toHaveBeenCalledExactlyOnceWith(second))
     expect(source("Right")).toHaveTextContent(/Select a host/i)
     expect(source("Left")).toHaveTextContent(host.name)
     choose("Right", "Local")
     expect(screen.getByRole("heading", { name: "Local" })).toBeVisible()
-    fireEvent.click(screen.getByRole("button", { name: "Close local pane" }))
-    expect(source("Right")).toHaveTextContent(/Select a host/i)
+    expect(screen.queryByRole("button", { name: "Close local pane" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "This PC" })).toBeNull()
+    choose("Right", other.name)
+    expect(source("Right")).toHaveTextContent(other.name)
     expect(bridge.sftp.close).not.toHaveBeenCalledWith(first)
     expect(bridge.sessions.open).not.toHaveBeenCalled()
   })
@@ -777,7 +854,8 @@ describe("desktop workspace shell", () => {
     const etcRow = await screen.findByRole("row", { name: /etc/ })
     fireEvent.doubleClick(etcRow)
     await waitFor(() => expect(bridge.sftp.list).toHaveBeenLastCalledWith(expect.any(String), "/etc"))
-    fireEvent.click(screen.getByRole("button", { name: "Duplicate in a new window" }))
+    expect(screen.queryByRole("button", { name: "Duplicate in a new window" })).toBeNull()
+    await runSessionCommand("Duplicate in a new window")
     expect(bridge.sessions.duplicateInNewWindow).toHaveBeenLastCalledWith({
       hostId: host.id,
       kind: "sftp",
@@ -927,7 +1005,7 @@ describe("desktop workspace shell", () => {
     expect(await screen.findByRole("row", { name: /config\.txt/ })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "etc" })).toHaveAttribute("aria-current", "location")
 
-    fireEvent.click(screen.getByRole("button", { name: "Close SFTP" }))
+    await runSessionCommand("Close session")
     await screen.findByRole("button", { name: /^Right pane source: Select a host/i })
 
     act(() => sessionLaunchListener!({ hostId: host.id, kind: "pf", label: "G11 forward", profileId: "profile-1" }))
@@ -2652,7 +2730,7 @@ describe("desktop workspace shell", () => {
     expect(screen.getByTitle("Switch host")).toHaveTextContent("G11")
 
     openHostAction("G11, SSH, root", "Open SFTP")
-    fireEvent.click(screen.getByRole("button", { name: "Close SFTP" }))
+    await runSessionCommand("Close session")
     await screen.findByRole("button", { name: /Right pane source: Select a host/i })
     fireEvent.click(screen.getByRole("button", { name: "SSH G11" }))
     expect(workspace().activeSessionId).toBe(sshSessionId)
@@ -2701,7 +2779,7 @@ describe("desktop workspace shell", () => {
 
       await waitFor(() => expect(workspace().sessions).toHaveLength(1))
       openHostAction("G11, SSH, root", "Open SFTP")
-      fireEvent.click(await screen.findByRole("button", { name: "Close SFTP" }))
+      await runSessionCommand("Close session")
 
       await waitFor(() => expect(bridge.sftp.cancelTransfer).toHaveBeenCalledWith(transfer.id))
       await screen.findByRole("button", { name: /Right pane source: Select a host/i })
@@ -2870,7 +2948,7 @@ function createBridge() {
       openAddress: vi.fn(async () => undefined)
     },
     sftp: {
-      listLocal: vi.fn(async () => ({ path: "/home/test", entries: [] as SftpDirectoryEntry[] })),
+      listLocal: vi.fn<RockerBridge["sftp"]["listLocal"]>(async () => ({ path: "/home/test", entries: [] })),
       open: vi.fn(async (workspaceId: string, hostId: string) => ({ workspaceId, hostId, state: "ready" as const, path: "/" })),
       close: vi.fn(async () => undefined),
       list: vi.fn(async (workspaceId: string, path: string) => ({ workspaceId, path, entries: [] as SftpDirectoryEntry[] })),

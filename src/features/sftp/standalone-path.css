@@ -1,0 +1,47 @@
+.sftp-pane-breadcrumb.sftp-path > button { width:30px; height:30px; }
+.sftp-path .sftp-trail, .sftp-path input {
+  flex:1; min-width:0; white-space:nowrap; overflow:hidden; height:32px; font-size:15px; line-height:32px;
+  border-radius:6px; cursor:text; padding-inline:6px; color:var(--sftp-text-secondary); user-select:text;
+}
+.sftp-trail * { user-select:text; }
+.sftp-path input[readonly] { background:var(--field); color:var(--sftp-text); outline:2px solid var(--sftp-focus); outline-offset:-1px; border:0; }
+.sftp-trail .sftp-separator { color:var(--sftp-text-muted); padding:0 3px; }
+.sftp-trail [role=button] { cursor:pointer; padding:5px 4px; border-radius:5px; }
+.sftp-path [aria-current] { font-weight:600; color:var(--sftp-text); }
+.sftp-trail [aria-current] { cursor:text; }
+.sftp-trail [role=button]:hover { background:var(--sftp-hover); color:var(--sftp-text); }
+.sftp-trail [role=button]:focus-visible { outline:2px solid var(--sftp-focus); outline-offset:-1px; }
+.sftp-path ::selection { background:var(--sftp-focus); color:var(--sftp-pane); }
+.sftp-pane-breadcrumb.sftp-path > .sftp-this-pc {
+  display:flex; align-items:center; gap:7px; flex:none; width:auto; height:32px; padding:0 6px; font-size:15px; white-space:nowrap;
+}
+.sftp-this-pc svg { color:var(--sftp-folder); }
+.sftp-path > svg { color:var(--sftp-text-muted); flex:none; }
+.sftp-locations { grid-row:3/-1; overflow:auto; overscroll-behavior:contain; padding:0 14px 18px; scrollbar-width:thin; }
+.sftp-locations p { color:var(--sftp-text-muted); font-size:13px; text-align:center; margin:32px 0; }
+.sftp-location-group h3 { display:flex; align-items:center; gap:12px; margin:20px 6px 10px; font-size:13px; font-weight:600; color:var(--sftp-text-secondary); }
+.sftp-location-group h3::after { content:''; flex:1; height:1px; background:var(--sftp-line); }
+.sftp-location-group > div { display:grid; gap:4px; }
+.sftp-location-group[data-drives=false] > div { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.sftp-location-group button {
+  display:flex; align-items:center; gap:12px; text-align:left; padding:0 10px; min-height:46px; min-width:0;
+  background:transparent; color:var(--sftp-text); cursor:pointer; border:0; border-radius:7px; font-size:14px;
+}
+.sftp-location-group button .sftp-match { font-weight:500; overflow-wrap:anywhere; }
+.sftp-location-group button svg { color:var(--sftp-folder); flex:none; }
+.sftp-location-group[data-drives=true] button svg:last-child { margin-left:auto; color:var(--sftp-text-muted); }
+.sftp-location-group button:hover { background:var(--sftp-hover); }
+.sftp-location-group button:active { background:var(--sftp-selected); }
+.sftp-location-group button:focus-visible, .sftp-path .sftp-this-pc:focus-visible { outline:2px solid var(--sftp-focus); outline-offset:-2px; }
+.sftp-file-pane[data-pane=local] .source-trigger { gap:5px; padding-inline:6px; }
+@container (max-width:465px) {
+  .sftp-location-group[data-drives=false] > div { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sftp-locations { padding-inline:8px; }
+  .sftp-location-group button { gap:8px; padding-inline:7px; }
+}
+@container (max-width:310px) {
+  .sftp-location-group[data-drives=false] > div { grid-template-columns:1fr; }
+  .sftp-path .sftp-this-pc span, .sftp-location-group[data-drives=true] button svg:last-child { display:none; }
+  .sftp-path .sftp-trail { padding:0; }
+  .sftp-location-group h3 { margin:12px 4px 6px; gap:4px; }
+}

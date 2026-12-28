@@ -3,13 +3,20 @@ import { join, resolve } from "node:path"
 import { app, BrowserWindow, dialog } from "electron"
 import type { SftpDirectory } from "../sftp/types"
 import { isDownloadName } from "../sftp/download-name"
+import { windowsLocations } from "../sftp/windows-locations"
 import { ipcChannels } from "./bridge-contract"
 import type { IpcDependencies, RegisterRequest } from "./dependencies"
 import { assertCurrentOwner, assertOwnedSession, currentOwnerForWebContents, assertId, isPlainRecord, requireHost } from "./guards"
 
 export function registerSftpHandlers(dependencies: IpcDependencies, handle: RegisterRequest): void {
-  handle(ipcChannels.sftpListLocal, async (event, path: unknown) => {
-    currentOwnerForWebContents(dependencies, event.sender.id)
+  handle(ipcChannels.sftpListLocal, async (event, path: unknown, view: unknown) => {
+    const owner = currentOwnerForWebContents(dependencies, event.sender.id)
+    if (view !== undefined) {
+      if (view !== "computer" || path !== undefined || process.platform !== "win32") throw new Error("Invalid local view")
+      const listing = await windowsLocations(key => app.getPath(key))
+      assertCurrentOwner(dependencies, owner)
+      return listing
+    }
     if (path !== undefined && typeof path !== "string") throw new Error("Invalid local path")
     return listLocalDirectory(path)
   })
@@ -148,13 +155,17 @@ async function listLocalDirectory(requestedPath: string | undefined): Promise<Sf
   const entries = await readdir(directoryPath, { withFileTypes: true })
   const rows = await Promise.all(entries.map(async (entry) => {
     const path = join(directoryPath, entry.name)
-    const metadata = await lstat(path)
+    // Protected entries in a drive root can be visible but deny metadata access.
+    const metadata = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (["EACCES", "EPERM", "ENOENT"].includes(error.code ?? "")) return undefined
+      throw error
+    })
     return {
       name: entry.name,
       path,
       type: entry.isDirectory() ? "directory" as const : entry.isFile() ? "file" as const : entry.isSymbolicLink() ? "symlink" as const : "other" as const,
-      size: entry.isDirectory() ? undefined : metadata.size,
-      modifiedAt: metadata.mtime.toISOString()
+      size: entry.isDirectory() ? undefined : metadata?.size,
+      modifiedAt: metadata?.mtime.toISOString()
     }
   }))
   rows.sort((left, right) => {

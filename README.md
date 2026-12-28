@@ -48,6 +48,8 @@ Open SFTP from the sidebar and choose Local or a saved host in either pane. Neit
 
 Search by filename in each current directory. Matches appear in bold red. Press Esc or click × in the search field to clear it. Modified dates use local time: `Oct 21 09:28` this year and `Oct 21 2025` in other years. Hover for the full timestamp.
 
+Click an ancestor to navigate. Click the current folder or empty space in the path bar to select the full path for copying, then press Esc to return. On Windows, Local starts on the desktop. Choose **This PC** to search known folders and drives. Open a real folder or drive before dropping files. To close, rename or duplicate a remote session, focus its pane and use the command palette.
+
 ## Host forwarding details on main (unreleased)
 
 Combine search with one status and one remote port range. Each range counts all saved rules on this host. Searching, filtering, starting and stopping leave that count unchanged. Hover to see how many are forwarding. When filters hide matches, select a suggested range and status to see those rules without losing your search. For multiple groups, choose **Show all matches**. Matching rules appear in remote port order.
