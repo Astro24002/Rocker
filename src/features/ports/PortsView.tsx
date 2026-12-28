@@ -6,7 +6,7 @@ import { useI18n } from "../../i18n"
 import { ForwardingEditor } from "./ForwardingEditor"
 import { HostIcon } from "../../components/HostIcon"
 import { ForwardingRow, HostTitle, type RuleAction } from "./ForwardingRow"
-import { filters, forwardingList, initialQuery, type Query } from "./forwarding-list"
+import { filters, forwardingList, initialQuery, type HiddenMatch, type Query } from "./forwarding-list"
 import { statusKey } from "./port-format"
 import type { useForwarding, usePortDiscovery } from "./use-forwarding"
 import "./forwarding.css"
@@ -49,6 +49,27 @@ interface Props {
 type Group = ReturnType<typeof forwardingList>["groups"][number]
 type Editor = { row?: ForwardingProfileView; service?: DiscoveredPort; owner?: HostProfile }
 
+function HiddenMatches({ items, shown, reveal }: {
+  items: HiddenMatch[]; shown: number; reveal(item?: HiddenMatch): void
+}) {
+  const { t } = useI18n()
+  const count = items.reduce((sum, item) => sum + item.count, 0)
+  const summary = t(shown ? "ports.partialMatches" : count === 1 ? "ports.hiddenMatch" : "ports.hiddenMatches")
+    .replace("{shown}", String(shown)).replace("{count}", String(count))
+  return <section className="pf-match-note">
+    <div className="match-lead" role="status"><Search size={16} aria-hidden/><span>{summary}</span></div>
+    {items.length > 1 && <button className="match-clear" onClick={() => reveal()}>
+      {t("ports.showMatches")}<ChevronRight size={14} aria-hidden/>
+    </button>}
+    <div className="match-targets">
+      {items.map(item => <button key={`${item.min}-${item.state}`} className="match-target" onClick={() => reveal(item)}>
+        <span>{item.label}</span> <i data-state={item.state} aria-hidden/>{t(statusKey(item.state))}{" "}
+        {items.length > 1 && <b>{item.count}</b>}<ChevronRight size={14} aria-hidden/>
+      </button>)}
+    </div>
+  </section>
+}
+
 export function PortsView(props: Props) {
   const { host } = props
   const { locale } = useI18n()
@@ -79,7 +100,7 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
   const create = useRef<HTMLButtonElement>(null)
   const alive = useRef(false)
   const { rows, order, refresh, loading, busy, logs, perform } = forwarding
-  const { groups, counts, ranges, filtering } = useMemo(() => forwardingList(rows, hosts, query, host, order),
+  const { groups, counts, ranges, filtering, hiddenMatches } = useMemo(() => forwardingList(rows, hosts, query, host, order),
     [rows, hosts, query, host, order])
   const placeholder = t(host ? "ports.searchHost" : "ports.searchAll")
   useLayoutEffect(() => {
@@ -108,6 +129,12 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
   function show(next: HostProfile) {
     remember(query, scroll.current?.scrollTop ?? 0)
     onHost(next)
+  }
+  function reveal(item?: HiddenMatch) {
+    const state = item?.state
+    const status = state === "forwarding" || state === "stopped" || state === "error" ? state : "all"
+    setQuery({ text: query.text, range: item?.min, status })
+    search.current?.focus({ preventScroll: true })
   }
   async function copy(value: string, command = false) {
     try {
@@ -168,7 +195,7 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
                 .replace("{active}", String(active)).replace("{total}", String(total))
               return <button key={min} aria-pressed={selected} title={hint} aria-label={hint}
                 onClick={() => setQuery({ ...query, range: selected || !min ? undefined : min })}>
-                {label || t("ports.all")} <b data-live={active > 0}>{active}</b>
+                {label || t("ports.all")} <b data-count={total > 0}>{total}</b>
               </button>
             })}
           </div>
@@ -181,8 +208,11 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
       {forwarding.error && <div role="alert" className="inline-error">{forwarding.error}</div>}
       {scanError && <div role="alert" className="inline-error">{scanError}</div>}
       {feedback && <div role="status" className="pf-feedback">{feedback}</div>}
+      {!loading && !forwarding.error && hiddenMatches.length > 0 &&
+        <HiddenMatches items={hiddenMatches} shown={groups[0]?.rules.length ?? 0} reveal={reveal}/>}
       {loading ? <div className="no-wires">{t("ports.loading")}</div> : !groups.length ? (
-        !forwarding.error && <div className="no-wires">{filtering ? <>{t("ports.noMatches")} <button
+        !hiddenMatches.length && !forwarding.error && <div className="no-wires">{host && query.text.trim()
+          ? t("ports.noHostMatches") : filtering ? <>{t("ports.noMatches")} <button
           onClick={() => setQuery(initialQuery)}>{t("ports.clear")}</button></> :
           t(host ? "ports.hostEmptyTitle" : "ports.globalEmptyTitle")}</div>
       ) : host ? <HostMap group={groups[0]}>{renderRows(groups[0])}</HostMap> : (
@@ -190,7 +220,7 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
           <HostMap key={group.id} group={group} show={show}>{renderRows(group)}</HostMap>)}</div>
       )}
     </div>
-    {host && discovering && <ServicePicker host={host} forwarding={forwarding} discovery={discovery}
+    {host && discovering && <ServicePicker host={host} initialTerm={query.text} forwarding={forwarding} discovery={discovery}
       sshAvailable={sshAvailable} act={act} close={() => setDiscovering(false)}
       forward={service => { setDiscovering(false); setEditor({ service, owner: host }) }}/>}
     {editor && <ForwardingEditor hosts={hosts} host={editor.owner} editing={editor.row?.profile} service={editor.service} sshAvailable={sshAvailable}

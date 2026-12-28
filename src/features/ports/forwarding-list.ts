@@ -1,4 +1,4 @@
-import type { ForwardingProfileView, HostProfile } from "../../app/types"
+import type { ForwardingProfileView, HostProfile, PortStatus } from "../../app/types"
 
 export const filters = ["all", "forwarding", "stopped", "error"] as const
 const overviewLimit = 3
@@ -9,6 +9,13 @@ export interface Query {
   range?: number
 }
 export const initialQuery: Query = { text: "", status: "all" }
+
+export interface HiddenMatch {
+  min: number
+  label: string
+  state: PortStatus
+  count: number
+}
 
 export function endpoints({ runtime, profile }: ForwardingProfileView) {
   return runtime && ["forwarding", "suspended", "stopping", "starting"].includes(runtime.status) ? runtime : profile
@@ -64,15 +71,17 @@ export function forwardingList(rows: ForwardingProfileView[], hosts: HostProfile
   const ranges = [{ min: 0, label: "", active: 0, total: 0 },
     ...remoteRanges.map(([min, max]) => ({ min, label: `${min}–${max}`, active: 0, total: 0 }))]
   const byHost = new Map<string, ForwardingProfileView[]>()
+  const hidden = new Map<string, HiddenMatch>()
   for (const row of scoped) {
     const id = row.profile.hostId
     totals.set(id, (totals.get(id) ?? 0) + 1)
     const owner = inventory.get(id)
     const route = endpoints(row)
-    if (!matches(row.profile.name, route.localPort, route.remotePort) && (host || !matches(owner?.name, owner?.host))) continue
     const state = status(row)
+    const matchesStatus = query.status === "all" || state === query.status
+    const matchesRule = matches(row.profile.name, route.localPort, route.remotePort)
     if (host) {
-      // Count search matches before either filter. Status counts then follow the selected range.
+      // Range totals cover the host inventory. Status counts follow the search and selected range.
       const index = remoteRanges.findIndex(([min, max]) => route.remotePort >= min && route.remotePort <= max)
       if (index < 0) continue
       const range = ranges[index + 1]
@@ -80,11 +89,19 @@ export function forwardingList(rows: ForwardingProfileView[], hosts: HostProfile
         bucket.total++
         if (state === "forwarding") bucket.active++
       }
-      if (query.range && range.min !== query.range) continue
-    }
+      if (!matchesRule) continue
+      const outsideRange = query.range !== undefined && query.range !== range.min
+      if (text && (outsideRange || !matchesStatus)) {
+        const key = `${range.min}-${state}`
+        const item = hidden.get(key)
+        if (item) item.count++
+        else hidden.set(key, { min: range.min, label: range.label, state, count: 1 })
+      }
+      if (outsideRange) continue
+    } else if (!matchesRule && !matches(owner?.name, owner?.host)) continue
     counts.all++
     if (state === "forwarding" || state === "stopped" || state === "error") counts[state]++
-    if (query.status !== "all" && state !== query.status) continue
+    if (!matchesStatus) continue
     const group = byHost.get(id) ?? []
     group.push(row)
     byHost.set(id, group)
@@ -93,5 +110,6 @@ export function forwardingList(rows: ForwardingProfileView[], hosts: HostProfile
     id, host: inventory.get(id), total: totals.get(id) ?? rules.length,
     rules: host ? rules.sort(byRemotePort) : rules.slice(0, overviewLimit)
   }))
-  return { groups, counts, ranges, filtering }
+  const hiddenMatches = [...hidden.values()].sort((a, b) => a.min - b.min || a.state.localeCompare(b.state))
+  return { groups, counts, ranges, filtering, hiddenMatches }
 }
