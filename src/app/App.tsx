@@ -341,13 +341,16 @@ function Workspace() {
             stageRef={workspaceStageRef}
             activeNav={activeNav}
             workspace={workspace}
-            hosts={hosts}
+            hosts={capabilities.sshAvailable ? hosts : []}
             bridge={bridge}
             themeForHost={themeForHost}
             panes={navigation.panes}
             onFocusPane={activateExistingSession}
-            onChooseSource={capabilities.sshAvailable ? (side, source) => navigate({ type: "sftpPane", side,
-              source: typeof source === "string" ? source : { id: crypto.randomUUID(), hostId: source.id, label: source.name } }) : undefined}
+            onChooseSource={(side, source) => {
+              if (typeof source !== "string" && !capabilities.sshAvailable) return
+              navigate({ type: "sftpPane", side,
+                source: typeof source === "string" ? source : { id: crypto.randomUUID(), hostId: source.id, label: source.name } })
+            }}
             sftpActions={session => ([
               ["session.duplicate-window", "commands.duplicateWindow", ExternalLink],
               ["session.rename", "sidebar.rename", Pencil],

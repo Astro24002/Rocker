@@ -42,6 +42,12 @@ Add a named key in **Settings → Credentials**, then choose **Set a key** on a 
 
 Eight dots indicate a saved password, regardless of its length. The eye shows it for up to ten seconds in the active window. Viewing alone does not change it. The Favorites filter and sort order persist across restarts.
 
+## Standalone SFTP on main (unreleased)
+
+Open SFTP from the sidebar and choose Local or a saved host in either pane. Neither pane reads a directory until you choose a source. The other pane’s source stays visible but disabled. You can browse two different hosts side by side; copying directly between remote hosts is not supported yet. Opening SFTP from Hosts still pairs Local with that host. Terminal SFTP is unchanged.
+
+Search by filename in each current directory. Matches appear in bold red. Press Esc or click × in the search field to clear it. Modified dates use local time: `Oct 21 09:28` this year and `Oct 21 2025` in other years. Hover for the full timestamp.
+
 ## Host forwarding details on main (unreleased)
 
 Combine search with one status and one remote port range. Each range counts all saved rules on this host. Searching, filtering, starting and stopping leave that count unchanged. Hover to see how many are forwarding. When filters hide matches, select a suggested range and status to see those rules without losing your search. For multiple groups, choose **Show all matches**. Matching rules appear in remote port order.

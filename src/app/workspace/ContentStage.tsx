@@ -27,10 +27,15 @@ export function ContentStage({ stageRef, activeNav, workspace, hosts, bridge, th
   panes, onChooseSource, onFocusPane, sftpActions, onPatch, hostList, terminal, children }: ContentStageProps) {
   const browsing = activeNav === "sftp" || activeNav === "host-sftp"
   const split = browsing && panes.left !== "local" && panes.right !== "local"
-  const local = useLocalDirectory(bridge, browsing || workspace.sessions.some(entry => isSftpSession(entry) && !entry.detached))
+  const local = useLocalDirectory(bridge, panes.left === "local" || panes.right === "local")
   const sides = ["left", "right"] as const
   const pages: ReactNode[] = []
-  const sourceProps = (side: PaneSide) => ({ side, single: split, onChooseSource })
+  const sourceProps = (side: PaneSide) => {
+    const peer = panes[side === "left" ? "right" : "left"]
+    const peerHost = typeof peer === "object" ? workspace.sessions.find(entry => entry.id === peer.id)?.hostId : undefined
+    const blocked = peerHost ? `host:${peerHost}` : peer === "local" ? "local" : undefined
+    return { side, single: split, onChooseSource, blocked }
+  }
   if (browsing) for (const side of sides) {
     if (panes[side] !== "hosts") continue
     pages.push(<div key={`picker-${side}`} className="workspace-destination" data-destination="sftp">
@@ -50,7 +55,7 @@ export function ContentStage({ stageRef, activeNav, workspace, hosts, bridge, th
     const page = <div key={session.id} className="session-content-host" data-session-id={session.id}
       onFocusCapture={focusPane} onPointerDownCapture={focusPane}
       data-theme={themeForHost(session.hostId)} hidden={!active}>
-      <SftpWorkspacePage {...(side && sourceProps(side))} active={active} attached={isSshSession(entry)} hosts={hosts}
+      <SftpWorkspacePage {...(side ? sourceProps(side) : { single: standalone })} active={active} attached={isSshSession(entry)} hosts={hosts}
         selectedSession={session} bridge={bridge} sharedLocal={standalone ? local : undefined}
         actions={side && sftpActions(session)} onPatch={onPatch} />
     </div>

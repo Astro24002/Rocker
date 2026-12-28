@@ -11,6 +11,16 @@ function mixedWorkspace() {
 }
 
 describe("session navigation", () => {
+  it("rejects duplicate endpoints without swapping panes or allocating another workspace", () => {
+    const initial = { workspace: createTerminalWorkspaceState(), destination: "sftp" as const }
+    const local = navigationReducer(initial, { type: "sftpPane", side: "right", source: "local" })
+    expect(local.panes).toEqual({ left: "hosts", right: "local" })
+    expect(navigationReducer(local, { type: "sftpPane", side: "left", source: "local" })).toBe(local)
+    const source = { id: "one", hostId: "h", label: "G11" }
+    const remote = navigationReducer(local, { type: "sftpPane", side: "left", source })
+    expect(navigationReducer(remote, { type: "sftpPane", side: "right", source: { ...source, id: "two" } })).toBe(remote)
+    expect(navigationReducer(remote, { type: "close", id: "one" }).panes).toEqual(local.panes)
+  })
   it("preserves the original standalone file page when an attached one outlives its terminal", () => {
     const initial = { workspace: mixedWorkspace(), destination: "session" as const }
     const attached = navigationReducer(initial, { type: "files", ownerId: "ssh", id: "files", path: "/opt" })

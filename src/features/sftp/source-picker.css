@@ -26,13 +26,86 @@
   border-bottom:1px solid var(--sftp-line); margin-bottom:5px;}
 .source-search input {min-width:0; flex:1; font:inherit; font-size:13px; color:inherit; background:none; border:none; outline:none;}
 .source-search:focus-within svg {color:var(--accent)}
-.source-menu [role=listbox] {overflow-y:auto; max-height:min(336px,100vh - 240px); overscroll-behavior:contain;}
-.source-menu [role=option] {padding-block:7px;}
+.source-search:focus-within {outline:2px solid var(--accent);outline-offset:-1px;border-radius:7px;background:var(--sftp-pane);}
+.source-search input:focus-visible {outline:none;}
+.source-search input::placeholder {color:var(--sftp-text-muted);}
+.source-menu [role=listbox] {overflow-y:auto; max-height:min(336px,100vh - 240px); overscroll-behavior:contain; scrollbar-width:thin;}
+.source-menu [role=option] {padding-block:7px;min-height:40px;}
+.source-menu [role=option] > div {min-width:0;}
 .source-menu [role=option][data-first=true] {margin-top:8px;position:relative;}
 .source-menu [role=option][data-first=true]::before {content:"";position:absolute; top:-5px; left:8px; right:8px; border-top:1px solid var(--sftp-line);}
 .source-menu [role=option][data-highlight=true] {background:var(--sftp-selected);}
-.source-menu [role=option]:hover {background:var(--sftp-hover);}
+.source-menu [role=option]:not([aria-disabled=true]):hover {background:var(--sftp-hover);}
+.source-menu [aria-disabled=true] {opacity:.44;cursor:not-allowed;}
 .source-menu strong {font-weight:600;}
 .source-menu small {margin-top:3px;font-size:12px;}
 .source-menu p {margin:12px; font-size:13px; color:var(--sftp-text-secondary);}
 @container(max-width:460px) {.source-menu {left:8px;width:min(310px,100% - 16px);}}
+
+.sftp-file-pane.sftp-empty-source {grid-template-rows:1fr;grid-template-columns:1fr;place-items:center;}
+.sftp-empty-source .source-slot {width:min(182px,100% - 20px);}
+.sftp-empty-source .source-trigger {padding-inline:16px;min-height:44px;background:var(--workspace-raised);border-radius:10px;gap:12px;}
+.sftp-empty-source .source-trigger:is(:hover,[aria-expanded=true]) {background:var(--sftp-hover);border-color:var(--sftp-focus);}
+.sftp-empty-source .source-menu {top:calc(50% + 29px);left:50%;transform:translateX(-50%);}
+.sftp-empty-source .source-menu [role=listbox] {max-height:min(336px,50dvh - 160px);}
+@media(max-height:545px) {
+  .sftp-empty-source .source-menu {top:50%;transform:translate(-50%,-50%);}
+  .sftp-empty-source .source-menu [role=listbox] {max-height:calc(100dvh - 200px);}
+}
+
+.sftp-workspace-shell[data-standalone=true] {color-scheme:inherit;}
+[data-standalone=true] .sftp-file-pane:not(.sftp-empty-source) {grid-template-rows:auto 42px 38px minmax(0,1fr);}
+[data-standalone=true] .sftp-pane-titlebar {min-height:58px;}
+[data-standalone=true] .sftp-pane-titlebar .source-slot {flex:0 0 clamp(110px,32%,168px);}
+[data-standalone=true] .sftp-pane-controls {flex:1;min-width:0;gap:14px;justify-content:flex-end;}
+[data-standalone=true] .sftp-show-hidden-toggle {padding-inline:0;}
+.sftp-file-search {
+  display:flex;align-items:center;flex:0 1 156px;min-width:0;gap:6px;height:32px;padding:0 4px 0 8px;
+  background:var(--field);border:1px solid var(--sftp-line-strong);border-radius:7px;color:var(--sftp-text-muted);
+}
+.sftp-file-search:focus-within {border-color:var(--sftp-focus);box-shadow:0 0 0 1px var(--sftp-focus);color:var(--sftp-focus);}
+.sftp-file-search > svg {flex:none;pointer-events:none;}
+.sftp-file-search input[type=search] {
+  flex:1;min-width:0;width:0;height:100%;border:0;padding:0;outline:none;background:none;
+  color:var(--sftp-text);font-size:13px;font-weight:700;box-shadow:none;
+}
+.sftp-file-search input::placeholder {color:var(--sftp-text-muted);font-weight:400;opacity:1;}
+.sftp-file-search input::-webkit-search-cancel-button {display:none;}
+.sftp-file-search button {flex:none;display:grid;place-items:center;cursor:pointer;padding:0;width:24px;height:24px;border:0;border-radius:5px;background:none;color:var(--sftp-text-secondary);}
+.sftp-file-search button:hover {color:var(--sftp-text);background:var(--sftp-hover);}
+.sftp-match {font-weight:400;}
+.sftp-match strong {font-weight:800;color:light-dark(#ac2030,#ff8080);}
+.sftp-file-row[aria-selected=true] .sftp-match strong {color:light-dark(#951325,#ff9898);}
+.sftp-file-meta time {font-variant-numeric:tabular-nums;}
+.sftp-file-meta time span {white-space:nowrap;}
+@container(min-width:360px) {
+  [data-standalone=true] :is(.sftp-file-table-header,.sftp-file-row) {grid-template-columns:minmax(0,43fr) minmax(105px,24fr) minmax(0,16fr) minmax(0,17fr);}
+}
+@container(min-width:226px) and (max-width:359.99px) {
+  [data-standalone=true] :is(.sftp-file-table-header,.sftp-file-row) {grid-template-columns:minmax(0,43fr) minmax(64px,24fr) minmax(0,16fr) minmax(0,17fr);padding-inline:8px;}
+  .sftp-file-meta time span {display:block;}
+}
+@container(max-width:430px) {
+  [data-standalone=true] .sftp-show-hidden-toggle span {display:none;}
+  [data-standalone=true] .sftp-pane-controls {gap:7px;}
+}
+@container(max-width:320px) {
+  .sftp-pane-titlebar .source-trigger {gap:4px;padding-inline:5px;}
+  [data-standalone=true] .sftp-pane-titlebar .source-slot {flex-basis:92px;}
+  .sftp-file-search {gap:4px;padding-left:6px;}
+}
+@container(max-width:254px) {
+  [data-standalone=true] .sftp-pane-titlebar {display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:36px 36px;gap:6px;align-content:center;min-height:94px;}
+  .sftp-pane-titlebar .source-slot {width:100%;}
+  [data-standalone=true] .sftp-pane-controls {display:contents;}
+  [data-standalone=true] .sftp-show-hidden-toggle {grid-area:1/2;padding-inline:4px;}
+  .sftp-file-search {grid-area:2/1/3/3;width:min(100%,156px);justify-self:end;}
+  .sftp-pane-titlebar .source-menu {top:calc(50% + 1px);}
+}
+@container(max-width:225px) {
+  .sftp-file-pane .source-trigger > svg:first-child {display:none;}
+  .sftp-file-pane .source-trigger {grid-template-columns:minmax(0,1fr) 15px;gap:4px;padding:0 6px;font-size:13px;}
+  [data-standalone=true] :is(.sftp-file-table-header,.sftp-file-row) {grid-template-columns:1fr;}
+  [data-standalone=true] .sftp-file-table-header > :not(:first-child), [data-standalone=true] .sftp-file-row > :nth-child(n+3) {display:none;}
+  [data-standalone=true] .sftp-file-row > :nth-child(2) {padding-left:27px;padding-right:0;}
+}
