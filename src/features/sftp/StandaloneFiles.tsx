@@ -2,10 +2,10 @@ import { Search, X } from "lucide-react"
 import { useRef, type ReactNode } from "react"
 import { useI18n } from "../../i18n"
 
-export function FileSearch({ title, query, change }: { title: string; query: string; change(value: string): void }) {
+export function FileSearch({ title, query, change, locations }: { title: string; query: string; change(value: string): void; locations?: boolean }) {
   const { t } = useI18n()
   const field = useRef<HTMLInputElement>(null)
-  const label = t("workspace.sftp.searchFiles")
+  const label = t(locations ? "workspace.sftp.searchLocations" : "workspace.sftp.searchFiles")
   const clear = t("workspace.sftp.clearSearch")
   return <div className="sftp-file-search">
     <Search size={15} aria-hidden="true" />

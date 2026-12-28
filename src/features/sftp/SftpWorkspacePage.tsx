@@ -45,6 +45,7 @@ import { useI18n } from "../../i18n"
 import { useLocalDirectory } from "./use-local-directory"
 import { SourcePicker } from "./SourcePicker"
 import { FileSearch, MatchedName, ModifiedDate } from "./StandaloneFiles"
+import { Computer, StandalonePath } from "./StandalonePath"
 import type { SftpDirectoryEntry, SftpWorkspaceSession, WorkspaceSessionPatch } from "../terminal/session-state"
 
 interface SftpWorkspacePageProps {
@@ -53,7 +54,6 @@ interface SftpWorkspacePageProps {
   blocked?: string
   onChooseSource?(side: PaneSide, source: HostProfile | "local" | "hosts"): void
   sharedLocal?: ReturnType<typeof useLocalDirectory>
-  actions?: ReactNode
   attached?: boolean
   active?: boolean
   hosts: readonly HostProfile[]
@@ -114,7 +114,7 @@ interface RemoteDragPayload {
 
 interface FilePaneProps {
   sourcePicker?: ReactNode
-  localSearch?: Pick<ReturnType<typeof useLocalDirectory>, "filter" | "setFilter">
+  localBrowser?: ReturnType<typeof useLocalDirectory>
   control?: ReactNode
   id: string
   title: string
@@ -151,7 +151,7 @@ interface FilePaneProps {
   dropActive?: boolean
 }
 
-export function SftpWorkspacePage({ active = true, attached = false, sharedLocal, actions, hosts, selectedSession, bridge, onOpen, onPatch, samplePreview = false,
+export function SftpWorkspacePage({ active = true, attached = false, sharedLocal, hosts, selectedSession, bridge, onOpen, onPatch, samplePreview = false,
   side = "right", single = false, blocked, onChooseSource }: SftpWorkspacePageProps): ReactElement {
   const { t } = useI18n()
   const standalone = Boolean(sharedLocal)
@@ -173,6 +173,7 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
     conflict.decide(choice)
   }
   const [selectedLocalId, setSelectedLocalId] = useState<string>()
+  useEffect(() => { setSelectedLocalId(undefined) }, [localDirectory.path])
   const [selectedRemoteId, setSelectedRemoteId] = useState<string>()
   const [remoteShowHiddenFiles, setRemoteShowHiddenFiles] = useState(false)
   const [refreshNonce, setRefreshNonce] = useState(0)
@@ -204,7 +205,7 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
         : t("workspace.sftp.state.connecting")
   const remoteSubtitle = selectedSession
     ? fallbackHome === remotePath && !remoteUnavailable ? t("session.sftp.directoryUnavailable")
-      : [actions && selectedSession.label !== remoteTitle && selectedSession.label, t("workspace.sftp.protocolSsh"), selectedHost?.username, connectionState].filter(Boolean).join(" · ")
+      : [standalone && selectedSession.label !== remoteTitle && selectedSession.label, t("workspace.sftp.protocolSsh"), selectedHost?.username, connectionState].filter(Boolean).join(" · ")
     : t("workspace.sftp.selectHostSubtitle")
   const selectedRemoteEntry = selectedSession?.browser.entries.find((entry) => entry.path === selectedRemoteId)
   const selectedLocalEntry = localDirectory.entries.find((entry) => entry.path === selectedLocalId)
@@ -489,6 +490,7 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
   const handleLocalDrop = (event: DragEvent<HTMLDivElement>, targetDirectory = localDirectory.path): void => {
     event.preventDefault()
     setDropActivePane(undefined)
+    if (!targetDirectory || localDirectory.loading || localDirectory.error) return
     const remotePayload = readRemoteDragPayload(event)
     if (!selectedSession || remotePayload?.workspaceId !== selectedSession.id) {
       setActionError(t("session.sftp.dropUnsupported"))
@@ -671,7 +673,7 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
       label: t("session.sftp.download"),
       icon: <Download aria-hidden="true" size={14} />,
       disabled: selectedRemoteEntry?.type !== "file" && selectedRemoteEntry?.type !== "directory",
-      onSelect: () => void downloadEntry(selectedRemoteEntry, !single && selectedRemoteEntry?.type === "directory" && localDirectory.path ? localDirectory.path : undefined)
+      onSelect: () => void downloadEntry(selectedRemoteEntry, !single && selectedRemoteEntry?.type === "directory" && !localDirectory.error && !localDirectory.loading && localDirectory.path ? localDirectory.path : undefined)
     },
     ...(selectedRemoteEntry ? [{
       id: "properties",
@@ -679,7 +681,7 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
       icon: <Info aria-hidden="true" size={14} />,
       onSelect: () => setPropertiesEntry(selectedRemoteEntry)
     }] : [])
-  ] : [], [localDirectory.path, selectedRemoteEntry, selectedSession, single, t, verify])
+  ] : [], [localDirectory.path, localDirectory.error, localDirectory.loading, selectedRemoteEntry, selectedSession, single, t, verify])
 
   const remoteBreadcrumbs = selectedSession
     ? remotePath === "." ? [{ id: ".", label: "~" }] : pathBreadcrumbs(remotePath)
@@ -690,18 +692,18 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
     <span>{t("session.sftp.verify")}</span>
   </label>
   const localSide = side === "left" ? "right" : "left"
+  const root = sharedLocal?.root
+  const rootLabel = root?.kind === "drive" ? root.path.slice(0, 2) : t(`workspace.sftp.${root?.kind ?? "desktop"}`)
   const localPane = !single && <FilePane
         key={`local-${selectedSession?.id ?? "hosts"}`}
         id="local"
-        control={onChooseSource ? <>{verification}<button className="sftp-pane-control" type="button"
-          title={t("workspace.sftp.closeLocal")} aria-label={t("workspace.sftp.closeLocal")}
-          onClick={() => onChooseSource(localSide, "hosts")}><X size={16} aria-hidden="true" /></button></> : verification}
-        localSearch={sharedLocal}
+        control={standalone ? undefined : verification}
+        localBrowser={sharedLocal}
         sourcePicker={onChooseSource && <SourcePicker side={localSide} hosts={hosts} value="local" blocked={selectedSession && `host:${selectedSession.hostId}`} onChoose={onChooseSource} />}
         title={t("workspace.sftp.local")}
         subtitle={t("workspace.sftp.localSubtitle")}
         titleIcon={<span className="sftp-local-mark"><Laptop aria-hidden="true" size={15} /></span>}
-        breadcrumbs={localDirectory.path ? localPathBreadcrumbs(localDirectory.path, localRootPath.current, t("workspace.sftp.desktop")) : [{ id: "local", label: t("workspace.sftp.local") }]}
+        breadcrumbs={localDirectory.path ? localPathBreadcrumbs(localDirectory.path, localRootPath.current, rootLabel) : [{ id: "", label: t("workspace.sftp.local") }]}
         entries={localEntries}
         selectedEntryId={selectedLocalId}
         actions={localActions}
@@ -712,7 +714,7 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
         filterPlaceholder={t("workspace.sftp.filterPlaceholder")}
         loading={localDirectory.loading}
         error={localDirectory.error}
-        onBack={localDirectory.path && localRootPath.current && !sameLocalPath(localDirectory.path, localRootPath.current) ? () => navigateLocal(parentLocalPath(localDirectory.path)) : undefined}
+        onBack={localDirectory.path && localRootPath.current && !sameLocalPath(localDirectory.path, localRootPath.current) ? () => navigateLocal(parentLocalPath(localDirectory.path)) : sharedLocal?.openComputer}
         onBreadcrumbSelect={(item) => navigateLocal(item.id)}
         onEntrySelect={(entry) => setSelectedLocalId(entry.id)}
         onPaneContextMenu={() => setSelectedLocalId(undefined)}
@@ -743,11 +745,7 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
         key={`remote-${selectedSession?.id ?? "hosts"}`}
         id="remote"
         sourcePicker={onChooseSource && <SourcePicker fallback={remoteTitle} side={side} hosts={hosts} blocked={blocked} value={selectedSession ? `host:${selectedSession.hostId}` : "hosts"} onChoose={onChooseSource} />}
-        control={<>
-          {selectedSession?.browser.error && remotePath !== "." && <button className="sftp-pane-control" type="button" onClick={() => navigateRemote(".")}>{t("session.sftp.home")}</button>}
-          {single && verification}
-          {actions}
-        </>}
+        control={selectedSession?.browser.error && remotePath !== "." && <button className="sftp-pane-control" type="button" onClick={() => navigateRemote(".")}>{t("session.sftp.home")}</button>}
         title={remoteTitle}
         subtitle={remoteSubtitle}
         titleIcon={<span className="sftp-remote-mark"><Server aria-hidden="true" size={14} /></span>}
@@ -825,7 +823,7 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
 
 export function FilePane({
   sourcePicker,
-  localSearch,
+  localBrowser,
   control,
   id,
   title,
@@ -862,8 +860,8 @@ export function FilePane({
   const { t } = useI18n()
   const titleId = useId()
   const [ownFilter, setOwnFilter] = useState("")
-  const filter = localSearch?.filter ?? ownFilter
-  const setFilter = localSearch?.setFilter ?? setOwnFilter
+  const filter = localBrowser?.filter ?? ownFilter
+  const setFilter = localBrowser?.setFilter ?? setOwnFilter
   const [uncontrolledShowHiddenFiles, setUncontrolledShowHiddenFiles] = useState(false)
   const showHiddenFilesValue = showHiddenFiles ?? uncontrolledShowHiddenFiles
   const setShowHiddenFiles = onShowHiddenFilesChange ?? setUncontrolledShowHiddenFiles
@@ -947,6 +945,10 @@ export function FilePane({
     }
   }, [closeContextMenu, contextMenu, contextMenuEnabled])
 
+  if (localBrowser?.computer) return <section className="sftp-file-pane" data-pane={id} aria-label={title}>
+    <Computer title={title} browser={localBrowser} sourcePicker={sourcePicker} />
+  </section>
+
   return (
     <section className="sftp-file-pane" aria-labelledby={titleId} data-pane={id}>
       <PaneHeader
@@ -962,7 +964,9 @@ export function FilePane({
         onShowHiddenFilesChange={setShowHiddenFiles}
         showHiddenFilesControl={supportsHiddenFileFilter}
       />
-      <PaneBreadcrumb items={breadcrumbs} onBack={onBack} onSelect={onBreadcrumbSelect} control={control} />
+      {sourcePicker ? <StandalonePath title={title} items={breadcrumbs} onBack={onBack} onSelect={onBreadcrumbSelect}
+        onComputer={localBrowser?.openComputer} control={control} /> :
+        <PaneBreadcrumb items={breadcrumbs} onBack={onBack} onSelect={onBreadcrumbSelect} control={control} />}
       <FileTableHeader sort={sort} onSort={selectSortColumn} />
       <FileTableBody
         search={sourcePicker ? deferredFilter : undefined}

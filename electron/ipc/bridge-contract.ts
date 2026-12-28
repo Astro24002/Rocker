@@ -15,6 +15,7 @@ import type { CredentialProtectionStatus } from "../storage/credentials"
 import type { HostKeyAuditRecord as StoredHostKeyAuditRecord, StoredHostKeyRecord } from "../ssh/host-keys"
 import type {
   OwnedSftpRuntimeEvent,
+  LocalListing,
   SftpDirectory,
   SftpDownloadSelection,
   SftpTransferStartResult,
@@ -210,7 +211,7 @@ export interface RockerBridge {
     openAddress(forwardingId: string): Promise<void>
   }
   sftp: {
-    listLocal(path?: string): Promise<SftpDirectory>
+    listLocal(path?: string, view?: "computer"): Promise<LocalListing>
     open(workspaceId: string, hostId: string, terminal?: { sessionId: string; channelGeneration: number }): Promise<SftpWorkspaceInfo & { initialDirectory?: string }>
     close(workspaceId: string): Promise<void>
     list(workspaceId: string, path: string): Promise<SftpDirectory>

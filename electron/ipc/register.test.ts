@@ -468,6 +468,8 @@ describe("registerIpcHandlers", () => {
         ]
       })
       await expect(invokeFrom(21, ipcChannels.sftpListLocal, 42)).rejects.toThrow("Invalid local path")
+      await expect(invokeFrom(21, ipcChannels.sftpListLocal, directory, "computer")).rejects.toThrow("Invalid local")
+      await expect(invokeFrom(21, ipcChannels.sftpListLocal, undefined, "other")).rejects.toThrow("Invalid local")
       if (process.platform !== "win32") {
         const spaced = join(directory, "folder ")
         await mkdir(spaced)

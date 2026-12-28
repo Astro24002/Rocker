@@ -1,0 +1,14 @@
+{
+  "summary": "功能区 SFTP 地址栏可选中和复制，精简工具按钮。Windows 本地栏新增此电脑，可搜索系统常用文件夹和实际驱动器。SSH 附属文件页不变。",
+  "code": [
+    "electron/ipc/bridge-contract.ts", "electron/ipc/sftp-handlers.ts", "electron/preload.ts",
+    "electron/sftp/types.ts", "electron/sftp/windows-locations.ts", "scripts/verify-electron-local.mjs",
+    "src/app/App.tsx", "src/app/workspace/ContentStage.tsx", "src/features/sftp/SftpWorkspacePage.tsx",
+    "src/features/sftp/StandaloneFiles.tsx", "src/features/sftp/StandalonePath.tsx",
+    "src/features/sftp/standalone-path.css", "src/features/sftp/use-local-directory.ts", "src/i18n/en.ts", "src/i18n/zh-CN.ts"
+  ],
+  "docs": ["README.md", "README.zh-CN.md", "docs/architecture.md"],
+  "tests": ["electron/ipc/register.test.ts", "electron/sftp/windows-locations.test.ts", "src/app/App.test.tsx"],
+  "verification": "旧实现 3 项回归测试失败。npm run check:sync、npm run verify、git diff --check 通过，1487 项通过、独立长测跳过 1 项，含历史存储兼容验证。Linux 本机 node scripts/verify-openssh-local.mjs --agent --electron 回环中关闭右栏曾超时，脚本改为明确点击关闭命令并等待面板消失后连续两次通过。Chromium 示例数据核对中英文、1280/900/768 宽度、位置搜索、键盘、路径复制、跨段拖选与双栏隔离。",
+  "risk": "沿用本地目录 IPC，新增可选视图参数，无存储迁移。Windows 多卷、重定向目录、拔盘、受限设备及 macOS 实机、外部主机和独立长测未验。"
+}

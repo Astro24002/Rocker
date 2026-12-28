@@ -18,6 +18,15 @@ export interface SftpDirectory {
   entries: SftpDirectoryEntry[]
 }
 
+export type LocalLocation =
+  | { kind: "desktop" | "downloads" | "documents" | "pictures" | "music" | "videos"; path: string }
+  | { kind: "drive"; path: string; label?: string }
+
+export interface LocalListing extends SftpDirectory {
+  locations?: LocalLocation[]
+  drivesUnavailable?: boolean
+}
+
 export type SftpWorkspaceState = "ready" | "disconnected"
 
 export interface SftpWorkspaceInfo {
