@@ -173,7 +173,9 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
     conflict.decide(choice)
   }
   const [selectedLocalId, setSelectedLocalId] = useState<string>()
-  useEffect(() => { setSelectedLocalId(undefined) }, [localDirectory.path])
+  useEffect(() => {
+    if (sharedLocal?.computer) setSelectedLocalId(undefined)
+  }, [sharedLocal?.computer])
   const [selectedRemoteId, setSelectedRemoteId] = useState<string>()
   const [remoteShowHiddenFiles, setRemoteShowHiddenFiles] = useState(false)
   const [refreshNonce, setRefreshNonce] = useState(0)

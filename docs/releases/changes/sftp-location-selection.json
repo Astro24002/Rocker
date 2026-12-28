@@ -1,0 +1,8 @@
+{
+  "summary": "SFTP 本地目录首次显示时保留用户刚做的选择，仅进入此电脑时清理旧选中态。",
+  "code": ["src/features/sftp/SftpWorkspacePage.tsx"],
+  "docs": ["docs/architecture.md"],
+  "tests": ["src/app/App.test.tsx"],
+  "verification": "首轮 CI 52242145479 中 WorkspaceLandingViews 本地目录选择断言失败。保留原断言，新增盘根首行点击与返回此电脑再进入的断言，3 项针对性复测通过。Chromium 示例数据连续 6 次选择和重进盘根通过。npm run verify 通过，1487 项通过、独立长测跳过 1 项，含四项同步、构建和历史存储检查。",
+  "risk": "不修改 SSH、传输、路径解析或持久化。Windows 原生交互仍待实机验收。"
+}
