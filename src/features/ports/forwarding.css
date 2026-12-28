@@ -27,7 +27,7 @@
 .app-shell .pf-screen :is(.bay-filter i, .power span),
 .app-shell .pf-screen .cables::before, .app-shell .pf-screen .cables::after { corner-shape: round; }
 
-@scope (.pf-screen) to (.pf-editor) {
+@scope (.pf-screen) to (.pf-editor, .service-picker) {
 .patchbay { height: 100%; }
 .patchbay :where(button, input) { font: inherit; color: inherit; background: none; padding: 0; border: none; }
 .patchbay :where(button) { display: inline-flex; align-items: center; border-radius: 8px; cursor: pointer; }
@@ -41,12 +41,12 @@ code { font-family: Consolas, monospace; }
 .patchbay {
   background: var(--paper); color: var(--ink); overflow: auto; scrollbar-color: var(--off) transparent;
 
-  --local: 186px; --state: 110px; --actions: 48px 40px;
-  --track: var(--local) minmax(0,1fr) clamp(210px, 24cqi, 350px) var(--state) var(--actions);
+  --local: 186px; --state: 146px; --remote: clamp(210px, 24cqi, 350px);
+  --track: var(--local) minmax(0,1fr) var(--remote) var(--state);
   --node: 128px; --row: clamp(58px, 7.85vh, 84px);
 }
 .bay-inner { padding: 18px 24px 36px; }
-.bay-toolbar, .bay-toolbar label, .bay-filter, .bay-head span, .hub strong, .bay-discovery > div { display: flex; align-items: center; }
+.bay-toolbar, .bay-toolbar label, .bay-filter, .bay-head span, .hub strong { display: flex; align-items: center; }
 .bay-toolbar { gap: 10px; }
 .bay-toolbar h1 { font-size: 25px; margin-right: auto; }
 .bay-toolbar label, .create { height: 38px; background: var(--sheet); border: 1px solid var(--edge); border-radius: 10px; padding: 0 11px; gap: 8px; font-size: 13px; }
@@ -102,7 +102,7 @@ code { font-family: Consolas, monospace; }
 .hub strong > svg:last-child { color: var(--muted); }
 .hub code { color: var(--muted); font-size: 12px; }
 .hub:hover { border-color: var(--live); }
-.bundle { --hub-x: calc((100% + var(--local) - clamp(210px, 24cqi, 350px) - var(--state) - 88px) / 2); }
+.bundle { --hub-x: calc((100% + var(--local) - var(--remote) - var(--state)) / 2); }
 .wire:is(:hover,:focus-within) .cables path { stroke-width: 3.5; }
 .wire:is(:hover,:focus-within) :is(.destination,.local-port) { color: var(--signal); }
 .destination { text-align: left; min-width: 0; padding: 8px 6px 8px 22px; gap: 12px; }
@@ -124,15 +124,11 @@ code { font-family: Consolas, monospace; }
 .wire-popup[data-above=true] { top: auto; bottom: 100%; }
 .wire-popup button { display: flex; width: 100%; padding: 8px; font-size: 13px; gap: 10px; }
 .wire-popup button:last-child { color: var(--error); }
-.bay-discovery, .no-wires { padding: 26px 4px; }
-.bay-discovery h2 { margin-bottom: 12px; }
-.bay-discovery > div { gap: 12px; flex-wrap: wrap; }
-.bay-discovery button { padding: 12px 16px; gap: 14px; background: var(--sheet); border: 1px solid var(--edge); border-radius: 12px; }
-.bay-discovery code { font-weight: 600; }
-.bay-discovery button svg, .no-wires button { color: var(--live); }
+.no-wires { padding: 26px 4px; }
+.no-wires button { color: var(--live); }
 .no-wires { text-align: center; }
 @container (max-width: 995px) {
-  .patchbay { --local: 114px; --node: 110px; --state: 98px; }
+  .patchbay { --local: 114px; --node: 110px; }
   .local-port code span { display: none; }
   .bay-head span:first-child { padding-left: 12px; }
   .bay-head span:first-child svg { display: none; }
@@ -142,8 +138,7 @@ code { font-family: Consolas, monospace; }
   .bay-toolbar kbd { display: none; }
 }
 @container (max-width: 811px) {
-  .patchbay { --local: 90px; --node: 104px; --state: 86px; --track: var(--local) minmax(0,1fr) 152px var(--state) var(--actions); }
-  .bundle { --hub-x: calc((100% + var(--local) - 152px - var(--state) - 88px) / 2); }
+  .patchbay { --local: 90px; --node: 104px; --state: 136px; --remote: 152px; }
   .bay-toolbar { flex-wrap: wrap; }
   .bay-toolbar h1 { font-size: 21px; }
   .bay-head span:first-child { padding-left: 8px; }
@@ -177,9 +172,6 @@ code { font-family: Consolas, monospace; }
   .bay-filter i { display: none; }
   .bay-toolbar h1 { font-size: 18px; }
   .bay-toolbar .create { order: 5; width: 100%; justify-content: center; }
-  .bay-discovery button { width: 100%; }
-  .bay-discovery svg { margin-left: auto; }
-  .bay-discovery h2 svg { margin-left: 0; }
 }
 
 .overview {
@@ -264,12 +256,92 @@ code { font-family: Consolas, monospace; }
 .hub { align-items: center; padding-inline: 6px; }
 .bay-toolbar input { font-size: 13px; }
 .bay-toolbar .tone { padding: 0 10px; border: 1px solid var(--edge); height: 38px; background: var(--sheet); }
-.bay-filter .scan { margin-left: auto; }
 .wire-popup { width: max-content; }
-.bay-filter .scan, .wire-popup button { white-space: nowrap; }
+.wire-popup button { white-space: nowrap; }
 .local-port code span { display: inline-block; max-width: 11ch; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: middle; }
 @container (max-width: 995px) { .local-port code span { display: none; } }
 }
+
+@scope (.pf-screen[data-mode=host]) to (.pf-editor, .service-picker) {
+  .bay-head span:last-child { justify-content: center; padding: 0; }
+  .destination svg { visibility: hidden; margin-left: auto; margin-right: 5px; color: var(--muted); }
+  .destination:is(:hover,:focus-visible) svg { visibility: visible; }
+  .pf-filters-line { display: flex; align-items: center; gap: 12px; margin: 15px -3px; }
+  .pf-filters-line .history-filters { margin: 0; flex: 1 1 auto; min-width: 0; white-space: nowrap; }
+  .pf-filters-line .scan { gap: 7px; font-size: 13px; min-height: 32px; padding-inline: 10px; flex: none; white-space: nowrap; }
+  .pf-filters-line [data-live=true] { color: var(--success); }
+  .pf-filters-line [data-live=false] { color: var(--text-muted); }
+  .pf-filters-line [data-state=error] i { background: var(--danger); }
+  .pf-filters-line [data-state=stopped] i { background: none; border: 2px solid var(--text-muted); }
+  @container (max-width: 1390px) {
+    .pf-filters-line .history-filters button { padding-inline: 6px; gap: 5px; }
+    .pf-filters-line .history-filters [role=group]+[role=group]::before { margin-inline: 6px; }
+  }
+  @container (max-width: 1310px) {
+    .pf-filters-line .scan span { display: none; }
+    .pf-filters-line .scan { padding-inline: 9px; }
+    .pf-filters-line { gap: 6px; }
+    .pf-filters-line .history-filters button { padding-inline: 5px; }
+  }
+  @container (max-width: 811px) {
+    .pf-filters-line { margin-block: 9px; }
+    .destination svg { display: none; }
+  }
+  @container (max-width: 637px) {
+    .bundle .wire { grid-template-columns: 60px minmax(20px,1fr) minmax(64px,1.6fr) 134px; }
+    .pf-text-switch { grid-area: 1/4/3/5; }
+  }
+}
+
+.app-shell .pf-text-switch {
+  --travel: 58px;
+  --tip: var(--text-muted);
+  position: relative;
+  justify-self: center;
+  justify-content: center;
+  width: calc(var(--travel) + 28px);
+  height: 28px;
+  padding-left: 24px;
+  border-radius: 99px;
+  corner-shape: round;
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 550;
+  white-space: nowrap;
+  color: var(--signal);
+  background: color-mix(in srgb,var(--tip) 13%,var(--sheet));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--tip) 30%,transparent);
+}
+.app-shell .pf-text-switch:lang(en) { --travel: 84px; }
+.wire[data-state=error] .pf-text-switch { --tip: var(--danger); }
+.app-shell .pf-text-switch[aria-checked=true] {
+  --tip: var(--success);
+  padding: 0 24px 0 0;
+  background: color-mix(in srgb,var(--tip) 17%,var(--sheet));
+}
+.app-shell .pf-text-switch i {
+  position: absolute;
+  left: 5px;
+  display: grid;
+  place-items: center;
+  background: var(--tip);
+  color: var(--sheet);
+  height: 18px;
+  width: 18px;
+  border-radius: 50%;
+  corner-shape: round;
+  box-shadow: 0 1px 3px #0003;
+}
+.pf-text-switch[aria-checked=true] i { transform: translateX(var(--travel)); }
+.app-shell .pf-text-switch:enabled:is(:hover,:focus-visible) {
+  box-shadow: inset 0 0 0 1px var(--tip);
+  background: color-mix(in srgb,var(--tip) 22%,var(--sheet));
+}
+@media (prefers-reduced-motion:no-preference) {
+  .pf-text-switch i { transition: transform .18s ease; }
+  .pf-text-switch[aria-busy=true] svg { animation: pf-turn 1s linear infinite; }
+}
+@keyframes pf-turn { to { transform: rotate(360deg); } }
 
 dialog.pf-editor {
   margin: auto;
@@ -285,3 +357,17 @@ dialog.pf-editor::backdrop { background: var(--scrim); }
 .pf-editor .forwarding-editor-actions { flex-wrap: wrap; }
 .pf-editor .forwarding-form { flex: 0 1 auto; }
 .pf-editor .forwarding-form label { color: var(--text-secondary); }
+.pf-editor :is(.edit-copy,.edit-delete,.edit-stop) {
+  border: 0; background: transparent; font-size: 13px; font-weight: 500; display: inline-flex;
+  align-items: center; min-height: 34px; gap: 7px; border-radius: 8px; cursor: pointer;
+  color: var(--text-secondary); padding: 0 9px;
+}
+.pf-editor .edit-copy { margin-left: auto; }
+.pf-editor .edit-copy[data-copied=true] { color: var(--success); }
+.pf-editor .edit-delete { color: var(--danger); margin-right: auto; margin-left: -6px; }
+.pf-editor .edit-delete:hover { background: var(--danger-hover); }
+.pf-editor :is(.edit-copy,.edit-stop):hover { background: var(--workspace-hover); color: var(--text-primary); }
+.pf-editor .edit-copy:disabled { opacity: .5; cursor: default; }
+.pf-editor .edit-stop { align-self: start; }
+.pf-editor:has(.edit-delete) .forwarding-editor-actions { gap: 8px; }
+@media (max-width: 500px) { .pf-editor .forwarding-editor-header { flex-wrap: wrap; } }

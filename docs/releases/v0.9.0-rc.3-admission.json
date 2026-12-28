@@ -1,0 +1,26 @@
+{
+  "version": "0.9.0-rc.3",
+  "blockers": [],
+  "review": {
+    "base": "809eee372be431ad9b10924ac7abdc3d7190d400",
+    "scope": "2026-12-28 在说明待验与打包链风险后，维护者再次指示“发布 rc3”。仅本次预发布按披露的例外执行，自动门禁仍须通过。覆盖 Windows 标题栏与多屏、PF 详情筛选与文字开关、远程服务探测弹窗。",
+    "regression": "Linux 主干 8d894f5 与发布线 809eee3 的产品代码一致。主干首次全量运行中断，重跑 npm run check:sync、npm run verify 通过，1478 项测试通过、独立压测跳过，12 份历史存储样本通过。中英文 Chromium 1360、768、375px 检查通过。node scripts/verify-openssh-local.mjs --agent --electron 通过，含无终端探测、保存并启动、弹窗文字开关停启、真实端口释放和 HTTP 回环、PTY、SFTP 及窗口隔离。",
+    "audit": "生产依赖 0 项，npm run audit:release 通过。打包链 tar@7.5.24 高危、minimatch 中危，另有 @electron/universal、app-builder-lib、dmg-builder、electron-builder、electron-builder-squirrel-windows 五项传递中危。通过完整 npm audit 报告和 npm ls 复核。仅使用可信输入与隔离构建，正式版重审。",
+    "soak": "候选提交 6e87561 在 Linux 本机运行 180 秒，108 轮、108 次重连、0 次失败，最终资源回到基线。RC 标签推送独立执行 3 分钟 SSH 短测并检查日志。正式版 30 分钟长测未执行。"
+  },
+  "windows": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-28 维护者在待验风险告知后指示发布 RC3。Windows 实机验收保留待测，仅限本次预发布。",
+    "disclosure": "Windows 原生安装、升级回退、系统凭据、退出确认及两小时桌面混合负载未验收。历史空配置首启报错在 Linux 未复现，Windows 仍待核验。原生多屏拖动、混合 DPI、任务栏和拔屏行为待实机复核。"
+  },
+  "macos": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-28 维护者在待验风险告知后指示发布 RC3。macOS 实机及签名公证限制公开披露，仅限本次预发布。",
+    "disclosure": "macOS 原生安装、升级回退、系统凭据、退出确认及两小时桌面混合负载未验收。未使用 Developer ID 签名和公证。"
+  },
+  "externalHosts": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-28 维护者在待验风险告知后指示发布 RC3。外部主机验收保留待测，仅限本次预发布。",
+    "disclosure": "授权外部主机尚未验收，Linux 本机 OpenSSH 回环不能代表所有服务器和网络环境。"
+  }
+}

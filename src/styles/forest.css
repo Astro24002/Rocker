@@ -21,6 +21,7 @@
 
 /* Host theme overrides and xterm retain their own tokens. */
 .app-shell[data-theme="forest"] > .workspace:not([data-active-view="terminal"]),
+.workspace[data-active-view="sftp"] > .window-chrome[data-theme="forest"],
 .session-content-host[data-theme="forest"]:has(.sftp-workspace-shell),
 .app-shell.settings-window[data-theme="forest"] {
   color-scheme: dark;
