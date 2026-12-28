@@ -1,0 +1,27 @@
+{
+  "version": "0.9.0-rc.4",
+  "blockers": [],
+  "review": {
+    "base": "822970efcc7fd1a8fe19a52e4c863c47eb170563",
+    "scope": "从 v0.9.0-rc.3 纳入主干 83d77ab、44b4f23、0c3bcc9 和 605761a。对应主干 CI 52243019272 通过。首次版本号修改时同步检查缺少 RC4 说明，补齐后重新执行。",
+    "audit": "生产审计无告警；全量复核 tar@7.5.24 高危，minimatch 中危，@electron/universal、app-builder-lib、dmg-builder、electron-builder 和 electron-builder-squirrel-windows 五项传递中危。仅在隔离环境使用可信输入。",
+    "soak": "RC 标签工作流必须执行 3 分钟 SSH 短测；不能替代正式版 30 分钟长测。",
+    "decision": "2026-12-28 维护者明确批准“仅 RC4 批准例外，通过自动门禁后预发布”，公开披露实机待验、未签名公证和打包链风险。不得延续至其他版本。",
+    "regression": "Linux 候选工作树 npm run verify 通过，1487 项通过，独立长测跳过 1 项，历史存储兼容通过。node scripts/verify-openssh-local.mjs --agent --electron 通过，含 SFTP 双栏、路径、重试及 PF 计数、搜索、服务弹窗和 HTTP 回环。主干首次选中态失败及关闭脚本超时与复测证据见 sftp-location-selection、sftp-path 记录。"
+  },
+  "windows": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-28 维护者在逐项告知风险后仅为 v0.9.0-rc.4 批准预发布例外；Windows 原生及磁盘交互未验收。",
+    "disclosure": "Windows 原生安装、升级回退、系统凭据、退出确认及两小时桌面混合负载未验收。历史空配置首启报错在 Linux 未复现，Windows 仍待核验。原生多屏拖动、混合 DPI、任务栏、拔屏、盘符枚举、重定向目录及拔盘行为待实机复核。"
+  },
+  "macos": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-28 维护者在逐项告知风险后仅为 v0.9.0-rc.4 批准预发布例外；macOS 实机未验收，未签名公证。",
+    "disclosure": "macOS 原生安装、升级回退、系统凭据、退出确认及两小时桌面混合负载未验收。未使用 Developer ID 签名和公证。"
+  },
+  "externalHosts": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-28 维护者在逐项告知风险后仅为 v0.9.0-rc.4 批准预发布例外；授权外部主机仍待验收。",
+    "disclosure": "授权外部主机尚未验收，Linux 本机 OpenSSH 回环不能代表所有服务器和网络环境。"
+  }
+}
