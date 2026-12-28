@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ExternalLink, Network, Pencil, X } from "lucide-react"
+import { Network } from "lucide-react"
 import { RecoveryBanner } from "../components/RecoveryBanner"
 import { Sidebar } from "../components/Sidebar"
 import { WorkspaceResizeHandle } from "../components/WorkspaceResizeHandle"
@@ -341,23 +341,16 @@ function Workspace() {
             stageRef={workspaceStageRef}
             activeNav={activeNav}
             workspace={workspace}
-            hosts={hosts}
+            hosts={capabilities.sshAvailable ? hosts : []}
             bridge={bridge}
             themeForHost={themeForHost}
             panes={navigation.panes}
             onFocusPane={activateExistingSession}
-            onChooseSource={capabilities.sshAvailable ? (side, source) => navigate({ type: "sftpPane", side,
-              source: typeof source === "string" ? source : { id: crypto.randomUUID(), hostId: source.id, label: source.name } }) : undefined}
-            sftpActions={session => ([
-              ["session.duplicate-window", "commands.duplicateWindow", ExternalLink],
-              ["session.rename", "sidebar.rename", Pencil],
-              ["session.close", "commands.closeSftp", X]
-            ] as const).map(([id, label, Icon]) => (
-              <button key={id} type="button" className="sftp-pane-control" title={t(label)} aria-label={t(label)}
-                disabled={!isCommandEnabled(id, { ...commandContext, activeSession: session, connectionState: session.state })} onClick={() => invokeSessionCommand(id, session)}>
-                <Icon aria-hidden="true" size={16} />
-              </button>
-            ))}
+            onChooseSource={(side, source) => {
+              if (typeof source !== "string" && !capabilities.sshAvailable) return
+              navigate({ type: "sftpPane", side,
+                source: typeof source === "string" ? source : { id: crypto.randomUUID(), hostId: source.id, label: source.name } })
+            }}
             onPatch={patchWorkspaceSession}
             hostList={hostList}
             terminal={

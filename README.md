@@ -42,13 +42,23 @@ Add a named key in **Settings → Credentials**, then choose **Set a key** on a 
 
 Eight dots indicate a saved password, regardless of its length. The eye shows it for up to ten seconds in the active window. Viewing alone does not change it. The Favorites filter and sort order persist across restarts.
 
+## Standalone SFTP on main (unreleased)
+
+Open SFTP from the sidebar and choose Local or a saved host in either pane. Neither pane reads a directory until you choose a source. The other pane’s source stays visible but disabled. You can browse two different hosts side by side; copying directly between remote hosts is not supported yet. Opening SFTP from Hosts still pairs Local with that host. Terminal SFTP is unchanged.
+
+Search by filename in each current directory. Matches appear in bold red. Press Esc or click × in the search field to clear it. Modified dates use local time: `Oct 21 09:28` this year and `Oct 21 2025` in other years. Hover for the full timestamp.
+
+Click an ancestor to navigate. Click the current folder or empty space in the path bar to select the full path for copying, then press Esc to return. On Windows, Local starts on the desktop. Choose **This PC** to search known folders and drives. Open a real folder or drive before dropping files. To close, rename or duplicate a remote session, focus its pane and use the command palette.
+
 ## Host forwarding details on main (unreleased)
 
-Combine search with one status and one remote port range. Each range shows the number of active forwards matching the search, even when you select **Stopped**. Hover for the total. Select the same filter again to clear it. All matching rules appear in remote port order.
+Combine search with one status and one remote port range. Each range counts all saved rules on this host. Searching, filtering, starting and stopping leave that count unchanged. Hover to see how many are forwarding. When filters hide matches, select a suggested range and status to see those rules without losing your search. For multiple groups, choose **Show all matches**. Matching rules appear in remote port order.
 
 Use the text switch to start, stop, resume or retry a forward. Select the remote port or rule name to edit, inspect the log, copy the saved SSH command or delete the rule. Deleting a running rule also stops its listener. Select the local port to copy its address.
 
-Select **Scan remote services** to search by port or service name. Each scan dialog initially shows only services without a saved rule. Select **New** to review a prefilled rule before saving. Enable **Show all ports** to control existing forwards with the same text switches. Closing the dialog leaves forwards running.
+**Scan remote services** copies the search text from the host page. Range and status filters stay on that page. The dialog initially shows only services without a saved rule. Choose **New** to review a prefilled rule before saving. If a search matches configured ports, select **Show** in the hint or enable **Show all ports** to control existing forwards.
+
+**Clear** in the search field clears only the dialog text and keeps the checkbox setting. **Rescan** preserves both. Closing the dialog leaves the host page filters and running forwards intact.
 
 ## Windows title bar on main (unreleased)
 

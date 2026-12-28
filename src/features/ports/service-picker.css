@@ -5,27 +5,40 @@
 }
 .service-picker[open] { display: flex; flex-direction: column; }
 .service-picker::backdrop { background: var(--scrim); }
-.service-picker :is(header,button,label,.service-filters,.svc-meta) { display: flex; align-items: center; }
+.service-picker :is(header,button,label,.svc-search,.service-filters,.svc-meta) { display: flex; align-items: center; }
 .service-picker header { padding: 16px var(--inset); gap: 6px; border-bottom: 1px solid var(--line); flex: none; }
 .service-picker header>svg { color: var(--accent); margin-right: 5px; }
 .service-picker h2 { font-size: 18px; font-weight: 600; margin: 0 auto 0 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .service-picker h2 span { color: var(--text-muted); font-weight: 400; margin: 0 4px; }
 .service-picker button { color: var(--text-secondary); cursor: pointer; justify-content: center; border: 0; padding: 0; background: transparent; border-radius: 9px; gap: 5px; font-size: 13px; }
 .service-picker button:disabled { opacity: .5; cursor: wait; }
-.service-picker button:focus-visible,.service-picker label:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.service-picker button:focus-visible,.service-picker label:focus-within,.svc-search:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .service-picker header button { width: 32px; height: 32px; flex: none; }
 .service-picker header button:hover { color: var(--text-primary); background: var(--workspace-hover); }
 .service-filters { gap: 14px; margin: 20px var(--inset) 0; flex-wrap: wrap; }
-.service-picker label { border-radius: 10px; gap: 9px; padding: 0 12px; font-size: 14px; height: 40px; border: 1px solid var(--line-strong); }
+.service-picker :is(label,.svc-search) { border-radius: 10px; gap: 9px; padding: 0 12px; font-size: 14px; height: 40px; border: 1px solid var(--line-strong); }
 .service-picker .svc-search { flex: 1 1 195px; background: var(--workspace-bg); color: var(--text-muted); min-width: 0; }
+.service-picker .svc-search:has(.svc-clear) { padding-right: 5px; }
+.svc-search input::-webkit-search-cancel-button { display: none; }
+.svc-search .svc-clear {
+  flex: none; padding-inline: 12px; height: 28px; border-radius: 7px;
+  background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 650;
+}
+.svc-search .svc-clear:hover { filter: brightness(1.1); }
+.svc-search .svc-clear:active { filter: brightness(.92); }
 .svc-search input { border: none; outline: none; box-shadow: none; background: none; color: var(--text-primary); font: inherit; flex: 1; min-width: 0; width: 100%; padding: 0; }
 .service-picker .svc-all { color: var(--text-primary); cursor: pointer; font-weight: 600; background: color-mix(in srgb,var(--accent) 7%,var(--raised)); border-color: color-mix(in srgb,var(--accent) 45%,var(--line)); user-select: none; }
 .service-picker .svc-all:is(:hover,:has(:checked)) { border-color: var(--accent); background: color-mix(in srgb,var(--accent) 14%,var(--raised)); }
 .svc-all input { accent-color: var(--accent); margin: 0; cursor: pointer; width: 18px; height: 18px; appearance: auto; }
-.app-shell .service-picker label input:focus-visible { outline: 0; box-shadow: none; }
+.app-shell .service-picker input:focus-visible { outline: 0; box-shadow: none; }
 .service-picker .svc-all input { color-scheme: light; }
 .svc-meta { font-size: 13px; color: var(--text-secondary); padding: 12px var(--inset) 16px; min-height: 46px; justify-content: space-between; }
 .svc-meta b { font-weight: 600; color: var(--text-primary); }
+.svc-meta:has(.svc-reveal) { flex-wrap: wrap; gap: 4px 12px; min-height: 48px; padding-block: 10px; }
+.service-picker .svc-reveal { gap: 9px; font-size: inherit; line-height: 24px; }
+.svc-reveal span { color: var(--accent); font-weight: 600; }
+.svc-reveal:hover span { text-decoration: underline; text-underline-offset: 3px; }
+.svc-empty .svc-reveal { margin: 0 auto; flex-wrap: wrap; }
 .svc-list { height: min(326px,54vh); min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; overscroll-behavior: contain; }
 .service-picker table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; text-align: left; }
 .service-picker :is(th,td) { padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; vertical-align: middle; }

@@ -1,0 +1,23 @@
+{
+  "summary": "主机 PF 区间显示已配置数量，搜索可定位到筛选外的区间及状态。探测远程服务继承关键词，提示已配置端口，搜索框内可清空并保留勾选。",
+  "code": [
+    "src/features/ports/forwarding-list.ts",
+    "src/features/ports/PortsView.tsx",
+    "src/features/ports/ServicePicker.tsx",
+    "src/features/ports/forwarding.css",
+    "src/features/ports/service-picker.css",
+    "src/i18n/en.ts",
+    "src/i18n/zh-CN.ts",
+    "scripts/verify-electron-local.mjs"
+  ],
+  "docs": [
+    "README.md",
+    "README.zh-CN.md",
+    "docs/architecture.md"
+  ],
+  "tests": [
+    "src/features/ports/PortsView.test.tsx"
+  ],
+  "verification": "旧版 6 项回归用例失败，修改后 31 项 PF 测试通过。中英文 Chromium 使用客户端组件及示例数据验证搜索、提示、清空与重新探测。首次同步检查发现记录中误列设计文档，修正后 npm run check:sync、npm run verify、git diff --check 通过。1481 项通过，独立压测跳过 1 项，历史存储验证通过。Linux 本机 node scripts/verify-openssh-local.mjs --agent --electron 通过，覆盖配置与运行计数、筛选定位、探测继承与清空、端口释放及 HTTP 回环。",
+  "risk": "仅主机 PF 详情和远程服务弹窗。未增加 IPC、存储字段或后台探测。Windows/macOS 实机和授权外部主机未验。"
+}
