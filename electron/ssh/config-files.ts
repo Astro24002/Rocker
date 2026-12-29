@@ -4,7 +4,8 @@ import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { ConfigImportError, type Directive, matches, maxConfigBytes, tokenize } from "./config-import"
 
-async function readConfig(path: string): Promise<string> {
+export async function readConfig(path: string): Promise<string> {
+  if (!(await stat(path)).isFile()) throw new ConfigImportError(1, 'size')
   const file = await open(path, "r")
   try {
     const stat = await file.stat()
@@ -17,7 +18,8 @@ async function readConfig(path: string): Promise<string> {
       offset += bytesRead
     }
     if (offset !== stat.size) throw new Error("SSH config changed")
-    return data.toString("utf8", 0, offset)
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(data.subarray(0, offset)) }
+    catch { throw new ConfigImportError(1, 'encoding') }
   } finally {
     await file.close()
   }

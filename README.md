@@ -42,6 +42,24 @@ Add a named key in **Settings → Credentials**, then choose **Set a key** on a 
 
 Eight dots indicate a saved password, regardless of its length. The eye shows it for up to ten seconds in the active window. Viewing alone does not change it. The Favorites filter and sort order persist across restarts.
 
+## Import Hosts on main (unreleased)
+
+In **Hosts → Import Hosts**, choose one UTF-8 OpenSSH config, CSV or TSV file (up to 2 MiB and 256 hosts). Format detection uses the contents, not the extension. Changing the file replaces the preview. OpenSSH `Include` still resolves within the allowed directories.
+
+Tables require `Label` and `Hostname/IP` headers. Add `Username`, `Port` (default 22), `Protocol` (SSH only), `Notes`, `KeyPath`, `Password` and `Passphrase` as needed. Groups and tags are ignored. Use a local absolute key path or `~/`. Fix fields in the preview, choose a missing key, or rename duplicates individually or in bulk. Existing hosts are never overwritten. Only checked, valid rows are saved; no connection is made.
+
+Passwords and passphrases are excluded unless you opt in and confirm. Only use trusted files. The source file remains unchanged and may contain plaintext secrets. A key path check does not verify authentication.
+
+## SSH terminal on main (unreleased)
+
+Selecting text copies it. Right-click pastes; Shift + right-click opens the menu. To copy manually, turn off **Select text to copy & right-click to paste** under **Settings → Terminal** and confirm. Selected text, including sensitive output, can reach the system clipboard.
+
+When the remote program enables bracketed paste, Rocker passes a multiline block to xterm once, without adding Enter. The remote program controls editing and execution. Otherwise, even a trailing newline requires confirmation. Esc cancels. Clipboard escape sequences also trigger a warning.
+
+Shells use 1.20 line height. Apps that switch to the alternate screen use 1.0 until they switch back. Rocker prefers WebGL for continuous lines and blocks and falls back to DOM rendering without reconnecting. **Settings → Terminal** previews the font and size together. Choose 12–18px in 1px steps (default 13px). Older or imported sizes outside this range use the nearest limit. This does not change the sidebar.
+
+You can customize keyword colors and review the optional read-only OS detection script. The terminal type applies to new shells. **Settings → Connection** sets the SSH keepalive interval for new connections (15 seconds by default, 0 to disable).
+
 ## Standalone SFTP on main (unreleased)
 
 Open SFTP from the sidebar and choose Local or a saved host in either pane. Neither pane reads a directory until you choose a source. The other pane’s source stays visible but disabled. You can browse two different hosts side by side; copying directly between remote hosts is not supported yet. Opening SFTP from Hosts still pairs Local with that host. Terminal SFTP is unchanged.

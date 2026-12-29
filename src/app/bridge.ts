@@ -1,4 +1,5 @@
 import { toRendererHost, type RockerBridge } from "../../electron/ipc/bridge-contract"
+import { terminalDefaults, terminalFontSizeRange } from '../shared/terminal-settings'
 import type {
   AppBootstrapSnapshot,
   BootstrapHostProfile,
@@ -76,11 +77,12 @@ let mockSettings: AppSettings = {
   locale: "en",
   sidebarWidth: 220,
   terminalFont: "Consolas",
-  terminalFontSize: 13,
+  terminalFontSize: terminalFontSizeRange.default,
   scrollback: 10000,
   cursorStyle: "bar",
   cursorBlink: true,
-  terminalBell: true,
+  ...terminalDefaults,
+  terminalBell: false,
   connectionTimeout: 15,
   autoReconnect: true,
   reconnectMode: "limited",
@@ -149,7 +151,10 @@ function createBrowserPreviewBridge(): RockerBridge {
         return toRendererHost(updated)
       },
       remove: async (id) => { mockHosts = mockHosts.filter((host) => host.id !== id) },
-      importSshConfig: async () => [],
+      previewImport: async () => { throw new Error('Desktop only') },
+      chooseImportKey: async () => undefined,
+      commitImport: async () => { throw new Error('Desktop only') },
+      cancelImport: async () => undefined,
       testConnection: async (id) => {
         if (!mockHosts.some((host) => host.id === id)) return { status: "failed", reason: "configuration" }
         return { status: "reachable", latencyMs: 24 }

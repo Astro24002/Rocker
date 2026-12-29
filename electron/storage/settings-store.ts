@@ -1,4 +1,5 @@
 import { JsonStore } from "./json-store"
+import { clampTerminalFontSize, terminalDefaults, terminalFontSizeRange, terminalSettingsPatch } from '../../src/shared/terminal-settings'
 import { StorageBlockedError, type LoadResult, type StorageDiagnosticSink } from "./storage-result"
 import type { AppSettings } from "./types"
 import { normalizeSidebarWidth } from "../../src/shared/sidebar-width"
@@ -13,11 +14,12 @@ export const defaultSettings: AppSettings = {
   hostFavoritesOnly: false,
   connectionsTab: "history",
   terminalFont: "Consolas",
-  terminalFontSize: 13,
+  terminalFontSize: terminalFontSizeRange.default,
   scrollback: 10000,
   cursorStyle: "bar",
   cursorBlink: true,
-  terminalBell: true,
+  ...terminalDefaults,
+  terminalBell: false,
   connectionTimeout: 15,
   autoReconnect: true,
   reconnectMode: "limited",
@@ -68,11 +70,13 @@ export function normalizeSettings(value: unknown): AppSettings | undefined {
     hostFavoritesOnly: settings.hostFavoritesOnly === true,
     connectionsTab: settings.connectionsTab === "trust" ? "trust" : "history",
     terminalFont: typeof settings.terminalFont === "string" && settings.terminalFont.length <= 80 ? settings.terminalFont : defaultSettings.terminalFont,
-    terminalFontSize: clamp(settings.terminalFontSize ?? defaultSettings.terminalFontSize, 10, 24, 13),
+    terminalFontSize: clampTerminalFontSize(settings.terminalFontSize ?? defaultSettings.terminalFontSize),
     scrollback: isScrollback(settings.scrollback) ? settings.scrollback : defaultSettings.scrollback,
     cursorStyle: isCursorStyle(settings.cursorStyle) ? settings.cursorStyle : defaultSettings.cursorStyle,
     cursorBlink: settings.cursorBlink === false ? false : true,
-    terminalBell: settings.terminalBell === false ? false : true,
+    ...terminalDefaults,
+    ...terminalSettingsPatch(value),
+    terminalBell: settings.terminalBell === true,
     connectionTimeout: clamp(settings.connectionTimeout ?? defaultSettings.connectionTimeout, 5, 120, 15),
     autoReconnect: settings.autoReconnect !== false,
     reconnectMode: settings.reconnectMode === "continuous" ? "continuous" : "limited",

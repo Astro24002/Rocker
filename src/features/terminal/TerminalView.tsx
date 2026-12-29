@@ -7,9 +7,9 @@ import type { SshWorkspaceSession } from "./session-state"
 import { createTerminalSearchAdapter, TerminalSearchController } from "./terminal-search"
 import { readRockerTerminalTheme } from "./terminal-theme"
 import { TerminalController, type TerminalPreferences } from "./terminal-controller"
-
-type TerminalOptionsWithBell = ConstructorParameters<typeof Terminal>[0] & { bellStyle?: "sound" | "none" }
-type TerminalRuntimeOptions = TerminalOptionsWithBell & { bellStyle: "sound" | "none" }
+import { useTerminalPaste } from './use-terminal-paste'
+import { highlightViewport } from './terminal-highlights'
+import { attachTerminalGrid, shellLineHeight } from './terminal-grid'
 
 function terminalFontFamily(preferred: string): string {
   const family = preferred.trim()
@@ -19,9 +19,8 @@ function terminalFontFamily(preferred: string): string {
 export interface TerminalViewProps {
   session: SshWorkspaceSession
   visible: boolean
+  activeId?: string
   preferences: TerminalPreferences
-  confirmMultilinePaste: boolean
-  multilinePasteConfirmation?: string
   onInput(data: string): void
   onResize(dimensions: TerminalDimensions): void
   onAck(channelGeneration: number, sequence: number): void
@@ -35,10 +34,13 @@ export interface TerminalViewProps {
 export function TerminalView(props: TerminalViewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const terminalRef = useRef<Terminal | null>(null)
+  const resettingPaste = useRef(false)
   const controllerRef = useRef<TerminalController | null>(null)
   const propsRef = useRef(props)
   const frameRef = useRef<number | undefined>(undefined)
   const fitHiddenRef = useRef(false)
+  const {paste, dialog} = useTerminalPaste(terminalRef, props.session.id, props.session.channelGeneration,
+    props.visible && props.session.state === 'connected', props.activeId, props.preferences.locale ?? 'en', resettingPaste)
 
   propsRef.current = props
 
@@ -64,40 +66,52 @@ export function TerminalView(props: TerminalViewProps) {
     if (!container) return
 
     const terminal = new Terminal({
+      allowProposedApi: true,
+      drawBoldTextInBrightColors: propsRef.current.preferences.brightBold !== false,
       cursorBlink: propsRef.current.preferences.cursorBlink,
       cursorStyle: propsRef.current.preferences.cursorStyle,
       disableStdin: propsRef.current.session.state !== "connected",
       fontFamily: terminalFontFamily(propsRef.current.preferences.fontFamily),
       fontSize: propsRef.current.preferences.fontSize,
-      lineHeight: 1.25,
+      lineHeight: shellLineHeight,
+      customGlyphs: true,
       scrollback: propsRef.current.preferences.scrollback,
-      bellStyle: propsRef.current.preferences.terminalBell ? "sound" : "none",
       theme: readRockerTerminalTheme(container)
-    } as TerminalOptionsWithBell)
-    const terminalOptions = terminal.options as TerminalRuntimeOptions
+    })
+    const terminalOptions = terminal.options
     const fitAddon = new FitAddon()
     terminal.loadAddon(fitAddon)
     terminal.open(container)
+    const grid = attachTerminalGrid(terminal, scheduleFit)
+    resettingPaste.current = false
     const searchController = new TerminalSearchController(props.session.id, createTerminalSearchAdapter(terminal))
 
     const controller = new TerminalController(
       props.session.id,
       {
         write: (bytes, done) => terminal.write(bytes, done),
+        resetPasteMode: () => {
+          // Return a replacement shell to the normal buffer without clearing scrollback.
+          resettingPaste.current = true
+          terminal.write('\x1b[?47l\x1b[?2004l', () => { if (terminalRef.current === terminal) resettingPaste.current = false })
+        },
         focus: () => terminal.focus(),
         dispose: () => terminal.dispose(),
         setDisableStdin: (disabled) => { terminal.options.disableStdin = disabled },
         setPreferences: (preferences) => {
           terminalOptions.fontFamily = terminalFontFamily(preferences.fontFamily)
           terminalOptions.fontSize = preferences.fontSize
+          terminalOptions.drawBoldTextInBrightColors = preferences.brightBold !== false
           terminalOptions.scrollback = preferences.scrollback
           terminalOptions.cursorStyle = preferences.cursorStyle
           terminalOptions.cursorBlink = preferences.cursorBlink
-          terminalOptions.bellStyle = preferences.terminalBell ? "sound" : "none"
         }
       },
       {
-        fit: () => fitAddon.fit(),
+        fit: () => {
+          fitAddon.fit()
+          grid.checkCanvas()
+        },
         dimensions: () => {
           const dimensions = fitAddon.proposeDimensions()
           return dimensions ? { cols: dimensions.cols, rows: dimensions.rows } : undefined
@@ -126,11 +140,7 @@ export function TerminalView(props: TerminalViewProps) {
         const selection = terminal.getSelection()
         if (selection) return navigator.clipboard?.writeText(selection)
       },
-      paste: async () => {
-        const text = await navigator.clipboard?.readText()
-        if (!text) return
-        sendPastedText(text, propsRef.current.confirmMultilinePaste, propsRef.current.multilinePasteConfirmation, (data) => controller.sendInput(data))
-      },
+      paste,
       selectAll: () => terminal.selectAll(),
       clear: () => terminal.clear(),
       focus: () => controller.focus()
@@ -138,16 +148,47 @@ export function TerminalView(props: TerminalViewProps) {
     propsRef.current.onCommandSurface?.(props.session.id, commandSurface)
 
     const dataDisposable = terminal.onData((data) => controller.sendInput(data))
+    let audio: AudioContext | undefined
+    let lastBell = -Infinity
+    const bell = terminal.onBell(() => {
+      if (!propsRef.current.preferences.terminalBell || !window.AudioContext || performance.now() - lastBell < 200) return
+      lastBell = performance.now()
+      audio ??= new AudioContext()
+      const tone = audio.createOscillator()
+      const gain = audio.createGain()
+      gain.gain.setValueAtTime(0.07, audio.currentTime)
+      gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.1)
+      tone.connect(gain).connect(audio.destination)
+      tone.start()
+      tone.stop(audio.currentTime + 0.1)
+    })
+    let selecting = false
+    const beginSelection = (event: MouseEvent) => { selecting = event.button === 0 }
+    const finishSelection = (event: MouseEvent) => {
+      if (!selecting || event.button !== 0) return
+      selecting = false
+      // xterm finalizes its range in the document mouseup handler.
+      window.setTimeout(() => {
+        if (terminalRef.current !== terminal || !propsRef.current.visible || propsRef.current.preferences.copyOnSelect === false) return
+        void Promise.resolve(commandSurface.copy()).catch(() => undefined)
+      })
+    }
+    container.addEventListener('mousedown', beginSelection, true)
+    document.addEventListener('mouseup', finishSelection)
     terminal.attachCustomKeyEventHandler((event) => {
+      if (!event.altKey && event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'v') {
+        event.preventDefault()
+        if (event.type === 'keydown' && !event.repeat) void paste()
+        return false
+      }
       if (isCopyShortcut(event, terminal)) {
         event.preventDefault()
-        const selection = terminal.getSelection()
-        if (selection) void navigator.clipboard?.writeText(selection).catch(() => undefined)
+        if (!event.type || event.type === 'keydown') void Promise.resolve(commandSurface.copy()).catch(() => undefined)
         return false
       }
       if (!isInterruptKey(event, terminal)) return true
       event.preventDefault()
-      controller.sendInput("\u0003")
+      if (!event.type || event.type === 'keydown') controller.sendInput("\u0003")
       return false
     })
     const observer = typeof ResizeObserver === "undefined"
@@ -157,9 +198,14 @@ export function TerminalView(props: TerminalViewProps) {
     scheduleFit(true)
 
     return () => {
+      container.removeEventListener('mousedown', beginSelection, true)
+      document.removeEventListener('mouseup', finishSelection)
       observer?.disconnect()
+      grid.dispose()
       directoryHandler?.dispose()
       dataDisposable.dispose()
+      bell.dispose()
+      void audio?.close()
       if (frameRef.current !== undefined && frameRef.current !== 0 && typeof window.cancelAnimationFrame === "function") {
         window.cancelAnimationFrame(frameRef.current)
       }
@@ -173,7 +219,13 @@ export function TerminalView(props: TerminalViewProps) {
       if (terminalRef.current === terminal) terminalRef.current = null
       propsRef.current.onController(props.session.id, undefined)
     }
-  }, [props.session.id, scheduleFit])
+  }, [props.session.id, scheduleFit, paste])
+
+  useEffect(() => {
+    if (terminalRef.current && props.visible && props.preferences.highlightKeywords !== false) {
+      return highlightViewport(terminalRef.current, props.preferences.keywordColors)
+    }
+  }, [props.session.id, props.visible, props.preferences.highlightKeywords, props.preferences.keywordColors])
 
   useEffect(() => {
     const controller = controllerRef.current
@@ -202,7 +254,7 @@ export function TerminalView(props: TerminalViewProps) {
     event.preventDefault()
     event.stopPropagation()
     const text = event.clipboardData.getData("text/plain")
-    sendPastedText(text, propsRef.current.confirmMultilinePaste, propsRef.current.multilinePasteConfirmation, (data) => controllerRef.current?.sendInput(data))
+    void paste(text)
   }
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
@@ -212,7 +264,7 @@ export function TerminalView(props: TerminalViewProps) {
   }
 
   return (
-    <div
+    <><div
       aria-hidden={props.visible ? undefined : true}
       className="terminal-surface"
       data-active={props.visible}
@@ -223,14 +275,15 @@ export function TerminalView(props: TerminalViewProps) {
       onClick={() => controllerRef.current?.focus()}
       onContextMenu={(event) => {
         event.preventDefault()
-        props.onContextMenu?.(event.nativeEvent)
+        if (!event.shiftKey && props.preferences.copyOnSelect !== false) void paste()
+        else props.onContextMenu?.(event.nativeEvent)
       }}
       onKeyDown={handleKeyDown}
       onPasteCapture={handlePaste}
       ref={containerRef}
       style={props.visible ? undefined : hiddenSurfaceStyle}
       tabIndex={0}
-    />
+    />{dialog}</>
   )
 }
 
@@ -244,15 +297,6 @@ const hiddenSurfaceStyle = {
 function isCopyShortcut(event: globalThis.KeyboardEvent, terminal: Pick<Terminal, "hasSelection" | "getSelection">): boolean {
   if (!terminal.hasSelection() || event.altKey || event.key.toLowerCase() !== "c") return false
   return (event.ctrlKey && event.shiftKey && !event.metaKey) || (event.metaKey && !event.ctrlKey)
-}
-
-function sendPastedText(text: string, confirmMultilinePaste: boolean, confirmation: string | undefined, sendInput: (data: string) => void): void {
-  if (!text) return
-  if (text.includes("\n") && confirmMultilinePaste) {
-    const message = confirmation ?? "Paste multiple lines into the terminal?"
-    if (!window.confirm(message)) return
-  }
-  sendInput(text)
 }
 
 function isInterruptKey(event: globalThis.KeyboardEvent, terminal: Pick<Terminal, "hasSelection"> | null): boolean {

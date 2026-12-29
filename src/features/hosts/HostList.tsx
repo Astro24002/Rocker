@@ -7,6 +7,7 @@ import { useI18n } from "../../i18n"
 import { filterHosts, getHostPlatform, matchingHosts, parseSshCommand, sortHosts } from "./host-state"
 
 interface HostListProps {
+  detectedPlatforms?: ReadonlyMap<string, HostProfile['platform']>
   directSelection?: {id:string}
   hosts: HostProfile[]
   disabled?: boolean
@@ -38,6 +39,7 @@ const hostContextMenuWidth = 224
 const hostContextMenuHeight = 328
 
 export function HostList({
+  detectedPlatforms,
   hosts,
   directSelection,
   disabled = false,
@@ -300,7 +302,7 @@ export function HostList({
                     }
                   }}
                 >
-                  <HostCardContent host={host}/>
+                  <HostCardContent host={host.platform ? host : {...host, platform:detectedPlatforms?.get(host.id)}}/>
                 </button>
                 <div className="host-card-inline-actions">
                   <button aria-label={t("hosts.action.edit")} className="icon-button" title={t("hosts.action.edit")} type="button" disabled={disabled} onClick={(event) => { event.stopPropagation(); onEdit(host) }}><Pencil aria-hidden="true" size={14} /></button>

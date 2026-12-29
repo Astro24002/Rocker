@@ -41,13 +41,13 @@ describe("HostList", () => {
 
     const connect = screen.getByRole("button", { name: "Server A, SSH, root" })
     expect(screen.getByRole("button", { name: "Add Host" })).toBeDisabled()
-    expect(screen.getByRole("button", { name: "Import SSH config" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Import Hosts" })).toBeDisabled()
     expect(connect).toBeDisabled()
     expect(screen.queryByRole("menu")).not.toBeInTheDocument()
 
     fireEvent.click(connect)
     fireEvent.click(screen.getByRole("button", { name: "Add Host" }))
-    fireEvent.click(screen.getByRole("button", { name: "Import SSH config" }))
+    fireEvent.click(screen.getByRole("button", { name: "Import Hosts" }))
     fireEvent.contextMenu(connect, { clientX: 120, clientY: 80 })
 
     expect(onConnect).not.toHaveBeenCalled()

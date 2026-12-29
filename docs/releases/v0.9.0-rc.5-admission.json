@@ -1,0 +1,27 @@
+{
+  "version": "0.9.0-rc.5",
+  "blockers": [],
+  "review": {
+    "base": "f152bd0244745c9a6481afc82e4a336243c6585c",
+    "scope": "基于 RC4，纳入主干 fdf5f6f、e80d058、2575a4e。主干 CI 52464114716 成功；核对发布线与主干实现、测试一致。相对 RC4 新增 terminal-settings、import-hosts、terminal-grid 三份记录，整版相对 v0.8.1 共 34 份。",
+    "regression": "主干 2575a4e 在 Linux 本机 npm run verify 通过，1534 项通过、独立长测跳过，12 个历史版本存储往返通过。OpenSSH/Electron 回环覆盖真实 PTY 备用屏幕切换、粘贴保护及 TSV 导入；软件 WebGL 及 DOM 回退证据见 docs/design/plans/2026-12-29-terminal-grid.md。冻结版本仍需单独验证。",
+    "audit": "候选生产依赖审计 0。打包链 tar@7.5.24 高危，minimatch 中危，@electron/universal、app-builder-lib、dmg-builder、electron-builder、electron-builder-squirrel-windows 传递中危。仅在隔离环境使用可信输入，新增渲染依赖纳入全量审计。",
+    "soak": "RC 标签必须通过 3 分钟 SSH 短测，正式版仍须 30 分钟长测。",
+    "decision": "2026-12-29 维护者明确批准“仅 RC5 批准例外，门禁通过后预发布”。披露双平台及外部主机未验、macOS 未签名公证、硬件 WebGL 未验和打包链风险。不延续至其他版本。"
+  },
+  "windows": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-29 维护者仅为 RC5 批准 Windows 原生及硬件渲染待验例外。",
+    "disclosure": "Windows 原生安装、升级回退、系统凭据、退出确认、两小时桌面负载及硬件 WebGL 未验收。空配置首启、多屏混合 DPI、任务栏、拔屏、盘符、重定向目录、拔盘和文件选择仍待实机复核。"
+  },
+  "macos": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-29 维护者仅为 RC5 批准 macOS 原生及硬件渲染待验、未签名公证例外。",
+    "disclosure": "macOS 原生安装、升级回退、系统凭据、退出确认、两小时桌面负载、文件选择及硬件 WebGL 未验收。未使用 Developer ID 签名和公证。"
+  },
+  "externalHosts": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-29 维护者仅为 RC5 批准授权外部主机待验例外。",
+    "disclosure": "授权外部主机尚未验收。Linux 本机 OpenSSH 回环和浏览器软件 WebGL 不能代表所有远端程序、网络与显卡环境。"
+  }
+}

@@ -7,6 +7,7 @@ import { failureReason, normalizeConnectionFailure, cancelledFailure } from "./c
 import { ConnectionRequests, connectionIdentity } from "./connection-requests"
 import { ConnectionConfig, HandshakeBudget } from "./connection-config"
 import { removeEmitterListener } from "./emitter-listener"
+import { observePlatform } from './host-platform'
 
 const MAX_CONNECTION_TEST_TIMEOUT_MS = 30_000
 const MIN_CONNECTION_TEST_TIMEOUT_MS = 1_000
@@ -68,6 +69,7 @@ export class DirectTransport {
     )
     const client = this.createClient()
     record.client = client
+    observePlatform(client, resolved.platform)
     const timeoutMs = Math.min(boundedConnectionTestTimeout(resolved.readyTimeoutMs) * (1 + (resolved.hops?.length ?? 0)), remainingTimeoutMs)
     const startedAt = Date.now()
 

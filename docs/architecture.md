@@ -16,6 +16,21 @@
 
 仅显式设置绝对路径时探测 Unix shell。支持 `/bin` 或 `/usr/bin` 下的 sh、bash、dash、ash、ksh、zsh，要求 `/bin/sh` 和带 PTY 的 exec。路径按 UTF-8 字节编码成八进制数据，在远端进入目录后启动交互 shell，不向前台进程注入按键。此方式不是 login shell，启动文件可能再次改变目录。探测或 exec 请求被拒走普通 shell，目录不存在或无权限则保留服务器默认目录。附属 SFTP 仍探测实际目录。
 
+## Hosts 单文件导入（主干未发布）
+
+[导入弹窗](../src/features/hosts/ImportHosts.tsx)通过 [IPC](../electron/ipc/host-import-handlers.ts) 选择一个文件。主进程执行[格式识别与源数据解析](../electron/ssh/host-import.ts)，表格凭据、备注、完整私钥路径不进预览，缺失的密钥需通过系统选择器替换。窗口与渲染代次绑定预览令牌，预览期间只保留文件引用、选择的路径和摘要。更换成功、取消或提交使旧令牌失效。
+
+主进程在串行队列内重新读取文件（含 OpenSSH Include），核对文件和已存主机摘要，用[共享规则](../src/shared/host-import.ts)复验选中行。新 ID 仅引用本批所选跳板，不因名称相似绑定本地主机。批量写入走 `HostStore.appendReviewed`、`CredentialVault.importValues` 与 `HostMutationJournal`，不引入新数据格式，不触发认证和信任变更。见[设计](design/specs/2026-12-29-rocker-import-hosts.md)。
+
+## SSH 终端偏好（主干未发布）
+
+- [终端网格](../src/features/terminal/terminal-grid.ts)按 xterm 缓冲区类型切换行高。`@xterm/addon-webgl` 随渲染层打包，只负责绘制；激活失败、上下文丢失或画布缩放异常时原位回退 DOM。沿用同一个控制器、搜索、缓冲区和 PTY，行列变化由原有 FitAddon 和尺寸去重链路处理。详见[设计](design/specs/2026-12-29-terminal-grid.md)。
+
+- [共享偏好](../src/shared/terminal-settings.ts)定义字段、范围及只读脚本。设置 IPC 仅传合法更新，旧快照按字段补默认值，不重写旧光标或显式铃声。`confirmMultilinePaste` 仅为旧格式保留，不能关闭新保护。
+- [粘贴入口](../src/features/terminal/use-terminal-paste.tsx)在窗口失焦、可见性、活动会话或通道代次变化后丢弃旧请求。只通过当前 xterm 的 `paste` 进入原输入链路。换代清除旧的括号模式。用户确认前不向 PTY 写入，不记录剪贴板内容。
+- [高亮](../src/features/terminal/terminal-highlights.ts)只在可见普通缓冲区按帧装饰默认前景色单元，每视口最多 512 处。不修改输出、搜索索引或复制文本。跨物理行拆开的词不合并。
+- 主进程对新 SSH transport 设置保活，对新 PTY 声明 `TERM`，不替换 xterm 引擎。优先读取已有平台和 SSH 提示，允许探测且信息不足时才在同一连接另开只读 exec（1.5 秒、4096 字节），不向交互终端输入命令。按 Client 缓存，按会话代次发送平台枚举，不持久化原文。失败时不阻断登录。详见[设计](design/specs/2026-12-28-rocker-terminal-settings.md)。
+
 ## 功能区 SFTP（主干未发布）
 
 [窗口导航](../src/app/navigation/workspace-navigation.ts)用 `hosts` 表示空栏、`local` 表示本地、会话 ID 引用独立远程页。选择器与导航层都拒绝重复本地或同 Host ID。双栏只保存在窗口内；从 Hosts 或独立新窗口直达时指定本地和目标主机。

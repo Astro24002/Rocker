@@ -1,4 +1,4 @@
-import { confirmSshImport } from "./ssh-config-import"
+import { registerHostImport } from './host-import-handlers'
 import { registerIdentityHandlers, resolveIdentity } from './identity-handlers'
 import { assertNotReferenced } from "../ssh/route-plan"
 import { stat } from "node:fs/promises"
@@ -22,8 +22,7 @@ export function registerHostsHandlers(dependencies: IpcDependencies, handle: Reg
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
     await dependencies.mutations.run(async () => saveHost(dependencies, await resolveIdentity(dependencies, request), () => assertCurrentOwner(dependencies, owner)))
   })
-  handle(ipcChannels.hostsChooseIdentityFile, async (event): Promise<string | undefined> => {
-    const owner = currentOwnerForWebContents(dependencies, event.sender.id)
+  const chooseKey = async (sender: Electron.WebContents): Promise<string | undefined> => {
     const home = app.getPath("home")
     const sshDirectory = join(home, ".ssh")
     const directory = await stat(sshDirectory).catch(() => undefined)
@@ -32,14 +31,20 @@ export function registerHostsHandlers(dependencies: IpcDependencies, handle: Reg
       defaultPath: directory?.isDirectory() ? sshDirectory : home,
       properties: ["openFile"]
     }
-    const target = BrowserWindow.fromWebContents(event.sender)
+    const target = BrowserWindow.fromWebContents(sender)
     const result = target
       ? await dialog.showOpenDialog(target, options)
       : await dialog.showOpenDialog(options)
-    if (result.canceled || !result.filePaths[0]) return undefined
+    return !result.canceled && result.filePaths.length === 1 ? result.filePaths[0] : undefined
+  }
+  registerHostImport(dependencies, handle, chooseKey)
+  handle(ipcChannels.hostsChooseIdentityFile, async (event): Promise<string | undefined> => {
+    const owner = currentOwnerForWebContents(dependencies, event.sender.id)
+    const path = await chooseKey(event.sender)
+    if (!path) return undefined
     assertCurrentOwner(dependencies, owner)
-    rememberChoice(event.sender, owner, result.filePaths[0])
-    return result.filePaths[0]
+    rememberChoice(event.sender, owner, path)
+    return path
   })
   handle(ipcChannels.hostsDuplicate, async (_event, id: unknown) => {
     assertId(id, "host")
@@ -85,22 +90,6 @@ export function registerHostsHandlers(dependencies: IpcDependencies, handle: Reg
       }
       for (const profile of profiles) dependencies.forwarding.forgetProfileResult(profile.id)
     })
-  })
-  handle(ipcChannels.hostsImport, async (event) => {
-    const owner = currentOwnerForWebContents(dependencies, event.sender.id)
-    const options: OpenDialogOptions = {
-      title: "Import SSH config",
-      properties: ["openFile"],
-      defaultPath: ".ssh/config"
-    }
-    const target = BrowserWindow.fromWebContents(event.sender)
-    const result = target
-      ? await dialog.showOpenDialog(target, options)
-      : await dialog.showOpenDialog(options)
-    if (result.canceled || !result.filePaths[0]) return []
-    assertCurrentOwner(dependencies, owner)
-    const imported = await confirmSshImport(dependencies, owner, target, result.filePaths[0])
-    return imported.map(toRendererHost)
   })
   handle(ipcChannels.hostsTestConnection, async (event, id: unknown) => {
     assertId(id, "host")

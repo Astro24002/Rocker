@@ -43,7 +43,8 @@ export async function verifyElectron({ repository, directory, username, port, fi
   const launch = async () => {
     const app = await _electron.launch({
       executablePath: join(repository, "node_modules/electron/dist/electron"),
-      args: ["--ozone-platform=headless", "--disable-gpu", repository],
+      // The row, color and selection assertions below exercise the DOM fallback.
+      args: ["--ozone-platform=headless", "--disable-gpu", "--disable-webgl", repository],
       env: { ...process.env, SSH_AUTH_SOCK: agentSocket ?? "", XDG_CONFIG_HOME: config, XDG_CACHE_HOME: config, ELECTRON_RENDERER_URL: "" },
       timeout: 15000
     })
@@ -376,6 +377,51 @@ export async function verifyElectron({ repository, directory, username, port, fi
     console.log('ROCKER_INITIAL_DIRECTORY=PASS real-pty')
     const firstSsh = button("SSH Fixture")
     const terminalRows = page.locator('.terminal-surface[data-visible="true"] .xterm-rows')
+    const pasteBlock = text => page.locator('.terminal-surface[data-visible="true"] textarea.xterm-helper-textarea').evaluate((field, value) => {
+      const data = new DataTransfer()
+      data.setData('text/plain', value)
+      field.dispatchEvent(new ClipboardEvent('paste', { clipboardData:data, bubbles:true, cancelable:true }))
+    }, text)
+    const commandLine = async command => {
+      await page.keyboard.type(command)
+      await page.keyboard.press('Enter')
+    }
+    await commandLine('bash --noprofile --norc -i')
+    const rowHeight = () => terminalRows.locator(':scope > div').first().evaluate(row => row.getBoundingClientRect().height)
+    const shellHeight = await rowHeight()
+    await commandLine(`printf '\\033[?1049h\\033[HGRID_%s' ALT; read -r; printf '\\033[?1049lGRID_%s\\n' BACK`)
+    await terminalRows.filter({hasText:'GRID_ALT'}).waitFor()
+    const alternateHeight = await rowHeight()
+    assert.ok(alternateHeight > 0 && alternateHeight < shellHeight)
+    await page.keyboard.press('Enter')
+    await terminalRows.filter({hasText:'GRID_BACK'}).waitFor()
+    assert.equal(await rowHeight(), shellHeight)
+    assert.match(await terminalRows.textContent(), /INITIAL_local-desktop/)
+    console.log('ROCKER_GRID=PASS real-pty,dom,alternate,restore', {shellHeight,alternateHeight})
+    await commandLine(`bind 'set enable-bracketed-paste on'; printf 'MODE_%s\\n' ENABLED`)
+    await terminalRows.filter({hasText:'MODE_ENABLED'}).waitFor()
+    await pasteBlock("printf 'BLOCK_%s\\n' FIRST\r\n\n  printf 'BLOCK_%s\\n' SECOND\n")
+    await terminalRows.filter({hasText:'SECOND'}).waitFor()
+    assert.doesNotMatch(await terminalRows.textContent(), /BLOCK_FIRST|BLOCK_SECOND/)
+    await page.keyboard.press('Enter')
+    await terminalRows.filter({hasText:'BLOCK_SECOND'}).waitFor()
+    assert.equal((await terminalRows.textContent()).match(/BLOCK_FIRST/g)?.length, 1)
+    await commandLine(`bind 'set enable-bracketed-paste off'; printf 'MODE_%s\\n' DISABLED`)
+    await terminalRows.filter({hasText:'MODE_DISABLED'}).waitFor()
+    await pasteBlock('echo SHOULD_NOT_APPEAR\r')
+    const warning = page.locator('dialog.terminal-dialog')
+    await warning.waitFor()
+    assert.equal(await warning.getByRole('button', {name:'Cancel'}).evaluate(el => el.matches(':focus')), true)
+    await page.keyboard.press('Escape')
+    await warning.waitFor({state:'detached'})
+    await commandLine(`printf 'Error CHECK_%s\\n' SAFE`)
+    await terminalRows.filter({hasText:'CHECK_SAFE'}).waitFor()
+    assert.doesNotMatch(await terminalRows.textContent(), /SHOULD_NOT_APPEAR/)
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('.xterm-rows > div')).some(row =>
+      row.textContent.startsWith('Error CHECK_SAFE') && Array.from(row.children)
+        .filter(el => getComputedStyle(el).color === 'rgb(255, 119, 117)').map(el => el.textContent).join('') === 'Error'), undefined, {timeout:3000})
+    await commandLine('exit')
+    console.log('ROCKER_PASTE=PASS bash,bracketed-block,manual-submit,unbracketed-cancel,keyword-color')
     await page.keyboard.type("LS_COLORS=di=34:ex=32 ls --color=always -1d /bin/ls /etc; printf 'ROCKER_%s\\n' RESET", { delay: 10 })
     await page.keyboard.press("Enter")
     await terminalRows.filter({ hasText: "ROCKER_RESET" }).waitFor()
@@ -669,6 +715,28 @@ export async function verifyElectron({ repository, directory, username, port, fi
     const result = await reopened.page.evaluate(id => window.rocker.hosts.testConnection(id), profile.id)
     assert.equal(result.status, "reachable", result.reason)
     const direct = reopened.page
+    const inventory = join(directory, 'inventory.csv')
+    await writeFile(inventory, 'Label\tHostname/IP\tUsername\tPort\tPassword\nFixture\tnode.example\tops\t70000\timport-fixture-only')
+    await reopened.app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+    }, inventory)
+    await direct.getByRole('button', { name: 'Import Hosts' }).click()
+    await direct.getByRole('button', { name: 'Choose file' }).click()
+    await direct.getByText('TSV', { exact: true }).waitFor()
+    const importPort = direct.getByLabel('Port · Line 2')
+    await importPort.fill('2222')
+    await importPort.press('Enter')
+    await direct.getByRole('button', { name: /Rename all duplicates/ }).click()
+    await direct.getByLabel(/Include passwords/).check()
+    await direct.getByRole('button', { name: 'Import 1 host' }).click()
+    await direct.getByRole('button', { name: 'Confirm import' }).click()
+    await direct.getByRole('button', { name: 'Fixture (1), SSH, ops' }).waitFor()
+    const imported = await direct.evaluate(async () => (await window.rocker.hosts.list()).find(h => h.name === 'Fixture (1)'))
+    assert.equal(imported.port, 2222)
+    assert.equal(await direct.evaluate(id => window.rocker.identities.hasPassword(id), imported.id), true)
+    for (const file of ['rocker.json', 'vault.json']) assert.ok(!(await readFile(join(userData, file), 'utf8')).includes('import-fixture-only'))
+    await direct.evaluate(id => window.rocker.hosts.remove(id), imported.id)
+    console.log('ROCKER_HOST_IMPORT=PASS tsv,edit,rename,confirm,vault')
     // Keep the trusted endpoint but make the fixture account a new target.
     await direct.evaluate(async () => {
       for (const host of await window.rocker.hosts.list()) await window.rocker.hosts.save({ profile: { ...host, username:'other' } })

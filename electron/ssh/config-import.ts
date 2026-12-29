@@ -7,7 +7,7 @@ import { validateRoutes } from "./route-plan"
 export const maxConfigBytes = 2 * 1024 * 1024
 
 export class ConfigImportError extends Error {
-  constructor(readonly line: number, readonly code: "syntax" | "unsupported" | "port" | "size" | "identity" | "target" | "include" | "route") {
+  constructor(readonly line: number, readonly code: "syntax" | "unsupported" | "port" | "size" | "identity" | "target" | "include" | "route" | 'header' | 'quotes' | 'encoding' | 'count') {
     super("SSH config " + code + " at line " + line)
   }
 }

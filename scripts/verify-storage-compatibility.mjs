@@ -12,6 +12,14 @@ const references = ["v0.7.2", "v0.8.0", ...Array.from({ length: 9 }, (_, index) 
 const repository = resolve(".")
 const directory = await mkdtemp(join(tmpdir(), "rocker-storage-compatibility-"))
 const results = []
+const terminalDefaults = {
+  copyOnSelect: true, brightBold: true, terminalType: 'xterm-256color', highlightKeywords: true,
+  keywordColors: ['#ff7775','#f6ca59','#9ed56b','#65adff','#a598ff','#ee85b9'], detectHostOs: true, keepaliveSeconds: 15
+}
+const terminalEdits = { copyOnSelect: false, keepaliveSeconds: 0, terminalType: 'vt100', detectHostOs: false }
+function withTerminal(snapshot, edits = {}) {
+  return { ...snapshot, settings: { ...terminalDefaults, ...snapshot.settings, ...edits } }
+}
 try {
   for (const reference of references) {
     const commit = execFileSync("git", ["rev-parse", `${reference}^{commit}`], { cwd: repository, encoding: "utf8" }).trim()
@@ -30,14 +38,15 @@ try {
     const before = await previous.snapshot(data)
     assert.equal(before.workspace.windows[0].sessions.length, 3)
     const withSidebar = (snapshot, sidebarFontSize) => ({ ...snapshot, settings: { ...snapshot.settings, sidebarFontSize } })
-    assert.deepEqual(await current.snapshot(data), withSidebar(before, 14), `${reference}: default sidebar size preserves legacy configuration`)
+    assert.deepEqual(await current.snapshot(data), withTerminal(withSidebar(before, 14)), `${reference}: new defaults preserve legacy configuration`)
     const backup = join(directory, `${reference}-backup`)
     await cp(data, backup, { recursive: true })
-    await current.rewrite(data, true)
+    await current.rewrite(data, true, terminalEdits)
     const after = await current.snapshot(data)
     const expected = structuredClone(before)
     expected.hosts[0].notes += " (upgraded)"
-    expected.settings.terminalFontSize = 19
+    // The upgrade writes 19px; both readers must see the new upper limit.
+    expected.settings.terminalFontSize = 18
     expected.settings.locale = "en"
     expected.forwarding[0].name += " upgraded"
     expected.workspace.windows[0] = {
@@ -46,11 +55,11 @@ try {
       maximized: false,
       sessions: []
     }
-    assert.deepEqual(after, withSidebar(expected, 12), `${reference}: upgrade clears runtime sessions and preserves configuration`)
+    assert.deepEqual(after, withTerminal(withSidebar(expected, 12), terminalEdits), `${reference}: upgrade clears runtime sessions and preserves configuration`)
     const supportsSidebar = Object.hasOwn(before.settings, "sidebarFontSize")
     assert.deepEqual(await previous.snapshot(data), supportsSidebar ? withSidebar(expected, 12) : expected, `${reference}: old readers must read current writes`)
     await previous.rewrite(data, false)
-    assert.deepEqual(await current.snapshot(data), withSidebar(expected, supportsSidebar ? 12 : 14), `${reference}: old writes remain readable after rollback`)
+    assert.deepEqual(await current.snapshot(data), withTerminal(withSidebar(expected, supportsSidebar ? 12 : 14)), `${reference}: old writes remain readable after rollback`)
     assert.deepEqual(await previous.snapshot(backup), before, `${reference}: independent backup remains unchanged`)
     await current.verifyImportRecovery(data, false)
     await current.verifyImportRecovery(data, true)
@@ -111,7 +120,7 @@ function stores(directory) {
 export async function seed(directory, includeLocal) {
   const s = stores(directory)
   await s.hosts.save({ id: "host-a", name: "G11", host: "fixture.example.test", port: 2222, username: "root", authMethod: "privateKey", identityFile: "/fixture/id_ed25519", favorite: true, notes: "fixture notes", charset: "gb18030", themeColor: "amber" })
-  await s.settings.update({ locale: "zh-CN", terminalFont: "Consolas", terminalFontSize: 18, sidebarWidth: 260, globalThemeId: "paper", hostThemeOverrides: { "host-a": "dracula" }, hostSort: "recent", hostFavoritesOnly: true, connectionsTab: "trust", autoReconnect: false, connectionTimeout: 30 })
+  await s.settings.update({ locale: "zh-CN", terminalFont: "Consolas", terminalFontSize: 17, sidebarWidth: 260, globalThemeId: "paper", hostThemeOverrides: { "host-a": "dracula" }, hostSort: "recent", hostFavoritesOnly: true, connectionsTab: "trust", autoReconnect: false, connectionTimeout: 30 })
   await s.forwarding.save({ id: "pf-a", hostId: "host-a", name: "Web", description: "fixture rule", localAddress: "127.0.0.1", localPort: 18080, remoteAddress: "127.0.0.1", remotePort: 8080, autoStart: true, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" })
   await s.credentials.set("host-a:passphrase", "opaque-fixture-credential")
   await s.vault.set(await createVault("fixture-vault-password", { "host-a:password": "fixture-secret" }))
@@ -155,10 +164,10 @@ export async function snapshot(directory) {
   }
 }
 
-export async function rewrite(directory, coldStart) {
+export async function rewrite(directory, coldStart, terminalEdits = {}) {
   const s = stores(directory)
   for (const host of await s.hosts.list()) await s.hosts.save({ ...host, ...(coldStart ? { notes: host.notes + " (upgraded)" } : {}) })
-  await s.settings.update({ ...await s.settings.get(), ...(coldStart ? { terminalFontSize: 19, sidebarFontSize: 12, locale: "en" } : {}) })
+  await s.settings.update({ ...await s.settings.get(), ...terminalEdits, ...(coldStart ? { terminalFontSize: 19, sidebarFontSize: 12, locale: "en" } : {}) })
   for (const rule of await s.forwarding.list()) await s.forwarding.save({ ...rule, ...(coldStart ? { name: rule.name + " upgraded" } : {}) })
   await s.credentials.replace(await s.credentials.entries())
   await s.vault.set(await s.vault.get())
@@ -177,7 +186,7 @@ export async function verifyImportRecovery(directory, conflict) {
   const originalRules = await s.forwarding.list()
   const fingerprint = await s.trust.get(originalHost.host, originalHost.port)
   const importedHost = { ...originalHost, name: "Imported G11" }
-  const importedSettings = { ...originalSettings, terminalFontSize: 21 }
+  const importedSettings = { ...originalSettings, terminalFontSize: 16 }
   const importedRules = originalRules.map(rule => ({ ...rule, remotePort: 9090 }))
   const replacement = "b".repeat(64)
   const file = join(directory, "config-import.json")
@@ -191,6 +200,8 @@ export async function verifyImportRecovery(directory, conflict) {
   })
   await s.hosts.save(importedHost)
   await s.settings.update(importedSettings)
+  assert.notEqual(importedSettings.terminalFontSize, originalSettings.terminalFontSize)
+  assert.deepEqual(await s.settings.get(), importedSettings)
   await s.forwarding.replace(importedRules)
   await s.trust.replace(originalHost.host, originalHost.port, fingerprint, replacement)
   if (conflict) await s.hosts.save({ ...importedHost, notes: "User edit after interrupted import" })

@@ -1,4 +1,6 @@
 import type { Client } from "ssh2"
+import { detectPlatform } from './host-platform'
+import { platformScript, terminalDefaults, type TerminalSettings } from '../../src/shared/terminal-settings'
 import type { TerminalLogin } from './connection-contract'
 import { isRuntimeOwner, runtimeOwnerKey, sameRuntimeOwner, type RuntimeOwner } from "../runtime/owner"
 import {
@@ -45,6 +47,7 @@ export interface TerminalOpenRequest {
 }
 
 export interface TerminalSessionManagerOptions {
+  readPreferences?(): Promise<Partial<TerminalSettings>>
   savePassword?(owner: RuntimeOwner, change: NonNullable<TerminalLogin['passwordChange']>, current: () => boolean): Promise<void>
   connections: SshConnectionManager
   onEvent?: (event: OwnedTerminalSessionEvent) => void
@@ -464,6 +467,8 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
     const transportGeneration = this.options.connections.transportGenerationForConnection(connectionId)
     attempt.expectedTransportGeneration = transportGeneration
     const generation = attempt.expectedChannelGeneration
+    const preferences = await this.options.readPreferences?.().catch(() => undefined)
+    this.assertCurrentAttempt(record, attempt)
     let command: string | undefined
     if (record.initialDirectory && !notice) {
       const shell = await this.options.connections.execOnConnection(connectionId, 'test -x /bin/sh && printf "%s" "$SHELL"', {
@@ -508,7 +513,7 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
         return
       }
       try {
-        const pty = { term: 'xterm-256color', cols: record.request.cols, rows: record.request.rows }
+        const pty = { term: preferences?.terminalType ?? terminalDefaults.terminalType, cols: record.request.cols, rows: record.request.rows }
         const opened = (error: Error | undefined, openedChannel: import('ssh2').ClientChannel) => {
           if (!isCurrentShell()) {
             if (openedChannel) {
@@ -558,6 +563,15 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
     channel.on("close", () => this.handleChannelClose(record, generation, channel))
     record.state = "connected"
     this.emitState(record, "connected", undefined, notice)
+    if (preferences) {
+      const detected = detectPlatform(client, preferences.detectHostOs !== false, () =>
+        this.options.connections.execOnConnection(connectionId, platformScript, { timeoutMs: 1500, maxOutputBytes: 4096 }))
+      void detected?.then(platform => {
+        if (platform && this.isCurrentAttempt(record, attempt) && record.channel === channel && record.state === 'connected') {
+          this.emit(record, {kind:'platform', sessionId:record.request.sessionId, channelGeneration:generation, platform})
+        }
+      })
+    }
     this.resolveRecoveryWaiters(record)
     return this.info(record)
   }

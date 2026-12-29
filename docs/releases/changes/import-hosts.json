@@ -1,0 +1,37 @@
+{
+  "summary": "Hosts 一次导入一个 OpenSSH 配置、CSV 或 TSV，支持预览纠错、重名建议与批量改名撤销。勾选并二次确认才导入密码和密钥口令，导入不覆盖主机、不登录。",
+  "code": [
+    "electron/ipc/bridge-contract.ts",
+    "electron/ipc/host-import-handlers.ts",
+    "electron/ipc/hosts-handlers.ts",
+    "electron/ipc/ssh-config-import.ts",
+    "electron/preload.ts",
+    "electron/ssh/config-files.ts",
+    "electron/ssh/config-import.ts",
+    "electron/ssh/host-import.ts",
+    "electron/ssh/host-table.ts",
+    "electron/storage/host-store.ts",
+    "scripts/verify-electron-local.mjs",
+    "src/app/App.tsx",
+    "src/app/bridge.ts",
+    "src/features/hosts/ImportHosts.tsx",
+    "src/features/hosts/import-hosts.css",
+    "src/i18n/en.ts",
+    "src/i18n/zh-CN.ts",
+    "src/shared/host-import.ts"
+  ],
+  "docs": [
+    "README.md",
+    "README.zh-CN.md",
+    "docs/architecture.md"
+  ],
+  "tests": [
+    "electron/ipc/register.test.ts",
+    "electron/ssh/host-table.test.ts",
+    "src/app/App.test.tsx",
+    "src/features/hosts/HostList.test.tsx",
+    "src/features/hosts/ImportHosts.test.tsx"
+  ],
+  "verification": "旧入口对 CSV 和 TSV 均返回空结果，修复后两项通过。首次构建遇到打包器误识别字符串，调整后构建通过。npm run check:sync、npm run verify、git diff --check 通过：1521 通过，1 跳过，12 个历史版本存储往返通过。Linux 回环 node scripts/verify-openssh-local.mjs --agent --electron 验证 TSV 识别、修复、改名、确认和加密存储。中英文浏览器 1280×820、768×900、375×740、812×375 无横向溢出，Esc、确认焦点通过。",
+  "risk": "源文件可能含明文凭据，导入不会删除原文件。私钥仅检查文件存在，不验证登录。Linux Electron 替代系统文件选择动作；Windows/macOS 原生选择器、系统凭据及外部主机未验。无存储迁移。"
+}

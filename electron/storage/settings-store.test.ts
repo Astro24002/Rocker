@@ -9,6 +9,11 @@ const temporaryPaths: string[] = []
 afterEach(async () => Promise.all(temporaryPaths.splice(0).map((path) => rm(path, { recursive: true, force: true }))))
 
 describe("SettingsStore", () => {
+  it.each([[10, 12], [12, 12], [14.7, 15], [18, 18], [24, 18], [NaN, 13]])(
+    'normalizes legacy terminal size %s to %i without changing other preferences', (terminalFontSize, expected) => {
+      expect(normalizeSettings({ ...defaultSettings, terminalFontSize })).toEqual({ ...defaultSettings, terminalFontSize: expected })
+    })
+
   it("defaults new settings to Consolas and preserves an existing font preference", () => {
     expect(defaultSettings.terminalFont).toBe("Consolas")
     const normalized = normalizeSettings({
@@ -112,7 +117,22 @@ describe("SettingsStore", () => {
       terminalBell: 1
     })
 
-    expect(normalized).toMatchObject({ cursorStyle: "bar", cursorBlink: true, terminalBell: true })
+    expect(normalized).toMatchObject({ cursorStyle: "bar", cursorBlink: true, terminalBell: false })
+  })
+
+  it.each([true, false, undefined])('preserves explicit legacy values without disabling paste safety (%s)', confirmMultilinePaste => {
+    const saved = normalizeSettings({ ...defaultSettings, confirmMultilinePaste, cursorBlink:false, terminalBell:true,
+      keepaliveSeconds:0, terminalType:'vt100', brightBold:false, detectHostOs:false, copyOnSelect:false })
+    expect(saved).toMatchObject({cursorBlink:false, terminalBell:true, keepaliveSeconds:0, terminalType:'vt100',
+      brightBold:false, detectHostOs:false, copyOnSelect:false, confirmMultilinePaste:confirmMultilinePaste ?? true})
+    expect(normalizeSettings(saved)).toEqual(saved)
+  })
+
+  it('rejects malformed terminal fields independently', () => {
+    expect(normalizeSettings({...defaultSettings, keepaliveSeconds:-1, terminalType:'bad', keywordColors:['red'],
+      brightBold:'no', copyOnSelect:0, detectHostOs:0, highlightKeywords:false})).toMatchObject({keepaliveSeconds:15,
+      terminalType:'xterm-256color', keywordColors:defaultSettings.keywordColors, brightBold:true, copyOnSelect:true,
+      detectHostOs:true, highlightKeywords:false})
   })
 
   it("materializes optional appearance defaults when reading a legacy snapshot", async () => {
@@ -142,7 +162,7 @@ describe("SettingsStore", () => {
         scrollback: 10000,
         cursorStyle: "bar",
         cursorBlink: true,
-        terminalBell: true
+        terminalBell: false
       }
     })
   })

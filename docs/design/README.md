@@ -17,12 +17,15 @@
 
 | 主题 | 设计依据 | 实施或验证 |
 | --- | --- | --- |
+| SSH 终端设置 | [字体预览、复制与多行粘贴](specs/2026-12-28-rocker-terminal-settings.md) | [实施与验收](plans/2026-12-28-rocker-terminal-settings.md)，主干未发布，实机待验 |
+| 终端行高与字号 | [屏幕切换、WebGL 回退与字号范围](specs/2026-12-29-terminal-grid.md) | [实施与验收](plans/2026-12-29-terminal-grid.md)，主干未发布 |
 | 功能区 SFTP | [路径与 Windows 此电脑](specs/2026-12-28-sftp-path.md) | [实施与验收](plans/2026-12-28-sftp-path.md)，主干未发布 |
 | 功能区 SFTP | [独立选栏、检索与日期](specs/2026-12-28-sftp-standalone.md) | [实施与验收](plans/2026-12-28-sftp-standalone.md)，主干未发布 |
 | PF 搜索 | [配置计数、隐藏命中与弹窗搜索](specs/2026-12-28-pf-search.md) | [实施与验收](plans/2026-12-28-pf-search.md)，主干未发布 |
 | PF 远程服务 | [探测弹窗与状态列](specs/2026-12-27-pf-service-discovery.md) | [实施与验收](plans/2026-12-27-pf-service-discovery.md)，主干未发布 |
 | PF 主机详情 | [区间筛选与文字开关](specs/2026-12-27-pf-detail.md) | [实施与验收](plans/2026-12-27-pf-detail.md)，主干未发布 |
 | Windows 标题栏与多屏窗口 | [手势和显示器选择](specs/2026-12-27-rocker-window-titlebar.md) | [实施与验收](plans/2026-12-27-rocker-window-titlebar.md)，主干未发布 |
+| Hosts 单文件导入 | [导入与纠错](specs/2026-12-29-rocker-import-hosts.md) | [实施与验收](plans/2026-12-29-rocker-import-hosts.md)，主干未发布 |
 | Hosts 主机管理与 SSH 快速连接 | [已确认的交互与验收范围](specs/2026-12-26-rocker-hosts-quick-connect.md) | [实施与验收](plans/2026-12-26-rocker-hosts-quick-connect.md)，主干未发布 |
 | 进程与连接边界 | [架构升级](specs/2026-12-17-rocker-v0.8.2-architecture.md) | [本机验证](../releases/2026-12-17-v0.8.2-local-verification.md) |
 | SSH 与文件传输 | [可靠性](specs/2026-12-17-rocker-ssh-and-transfer-reliability.md) | [分批实施](plans/2026-12-17-rocker-ssh-and-transfer-delivery.md) |
