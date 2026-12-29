@@ -52,6 +52,8 @@ Passwords and passphrases are excluded unless you opt in and confirm. Only use t
 
 ## SSH terminal on main (unreleased)
 
+Rocker Forest uses a graphite workspace and soft green text on a neutral black terminal. The title bar and selected session match the terminal or its attached SFTP view. Host theme overrides and explicit colors from remote applications still take precedence.
+
 Selecting text copies it. Right-click pastes; Shift + right-click opens the menu. To copy manually, turn off **Select text to copy & right-click to paste** under **Settings → Terminal** and confirm. Selected text, including sensitive output, can reach the system clipboard.
 
 When the remote program enables bracketed paste, Rocker passes a multiline block to xterm once, without adding Enter. The remote program controls editing and execution. Otherwise, even a trailing newline requires confirmation. Esc cancels. Clipboard escape sequences also trigger a warning.
