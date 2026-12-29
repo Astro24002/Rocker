@@ -449,11 +449,29 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
     onPatch(selectedSession.id, { kind: "sftp", browser: { path, loading: true, entries: [], error: undefined } })
   }
 
+  const clearDropOnExit = (event: DragEvent<HTMLDivElement>): void => {
+    if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropActivePane(undefined)
+  }
+
+  const guardExternalDrop = (event: DragEvent<HTMLElement>): void => {
+    if (!hasExternalFiles(event.dataTransfer)) return
+    // Cancel Chromium's default file navigation even over Local and unconfigured panes.
+    event.preventDefault()
+    const target = event.target instanceof Element ? event.target : null
+    if (active && selectedSession?.state === "connected" && !remoteUnavailable &&
+      target?.closest('[data-pane="remote"] .sftp-file-table-body') &&
+      !target.closest('[data-entry-kind="folder"][data-moving=true]')) return
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = "none"
+    setDropActivePane(undefined)
+  }
+
   const handleRemoteDrop = (event: DragEvent<HTMLDivElement>, targetDirectory = remotePath): void => {
     event.preventDefault()
     setDropActivePane(undefined)
     if (remoteUnavailable) return
-    const remotePayload = readRemoteDragPayload(event)
+    const external = hasExternalFiles(event.dataTransfer)
+    const remotePayload = external ? undefined : readRemoteDragPayload(event)
     if (remotePayload) {
       if (remotePayload.workspaceId !== selectedSession?.id) {
         setActionError(t("session.sftp.differentHost"))
@@ -474,11 +492,7 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
         .catch((reason: unknown) => setActionError(reason instanceof Error ? reason.message : String(reason)))
       return
     }
-    const internalPath = event.dataTransfer.getData(localFileDragType)
-    const paths = [internalPath, ...Array.from(event.dataTransfer.files)
-      .map(localFilePath)
-      .filter((value): value is string => value !== undefined)]
-      .filter((value, index, values): value is string => value.length > 0 && values.indexOf(value) === index)
+    const paths = external ? externalPaths(event.dataTransfer, bridge) : [event.dataTransfer.getData(localFileDragType)].filter(Boolean)
     if (!selectedSession || paths.length === 0) {
       setActionError(t("session.sftp.dropUnsupported"))
       return
@@ -517,7 +531,7 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
     const hasLocalEntry = hasDataTransferType(event, localFileDragType) || hasDataTransferType(event, "Files")
     if (!hasRemoteEntry && !hasLocalEntry) return
     event.preventDefault()
-    event.dataTransfer.dropEffect = hasRemoteEntry ? "move" : "copy"
+    event.dataTransfer.dropEffect = hasLocalEntry ? "copy" : "move"
   }
 
   const handleLocalDragStart = (entry: FilePaneEntry, event: DragEvent<HTMLDivElement>): void => {
@@ -732,7 +746,7 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
           setDropActivePane("local")
         } : undefined}
         onDragOver={selectedSession ? handleLocalDragOver : undefined}
-        onDragLeave={(event) => { if (event.currentTarget === event.target) setDropActivePane(undefined) }}
+        onDragLeave={clearDropOnExit}
         onDrop={selectedSession ? handleLocalPaneDrop : undefined}
         dropActive={dropActivePane === "local"}
         onEntryOpen={(entry) => {
@@ -789,12 +803,14 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
           setDropActivePane("remote")
         } : undefined}
         onDragOver={selectedSession ? handleRemoteDragOver : undefined}
-        onDragLeave={(event) => { if (event.currentTarget === event.target) setDropActivePane(undefined) }}
+        onDragLeave={clearDropOnExit}
         onDrop={selectedSession ? handleRemotePaneDrop : undefined}
         dropActive={dropActivePane === "remote"}
       />
   return (
-    <section className="sftp-workspace-shell" data-standalone={standalone} data-attached={attached} aria-label={samplePreview ? `${t("workspace.sftp.preview")}, ${t("workspace.sftp.sampleData")}` : t("session.sftp.title")}>
+    <section className="sftp-workspace-shell" data-standalone={standalone} data-attached={attached}
+      onDragEnterCapture={guardExternalDrop} onDragOverCapture={guardExternalDrop} onDropCapture={guardExternalDrop}
+      aria-label={samplePreview ? `${t("workspace.sftp.preview")}, ${t("workspace.sftp.sampleData")}` : t("session.sftp.title")}>
       {conflict && <dialog className="sftp-conflict" ref={conflictDialog} aria-label={t("session.sftp.overwritePrompt")}
         onCancel={event => { event.preventDefault(); decide("skip") }}>
         <strong>{t("session.sftp.overwritePrompt")}</strong>
@@ -1609,9 +1625,23 @@ function joinSftpPath(directory: string, name: string): string {
   return `${base || "/"}/${name}`.replace(/^\/\//, "/")
 }
 
-function localFilePath(file: File): string | undefined {
-  const candidate = file as File & { path?: unknown }
-  return typeof candidate.path === "string" && candidate.path.trim().length > 0 ? candidate.path : undefined
+function hasExternalFiles(data: DataTransfer): boolean {
+  return Boolean(data.files?.length || data.types?.includes("Files"))
+}
+
+function externalPaths(data: DataTransfer, bridge: RockerBridge): string[] {
+  // The drag store is only readable during drop. Resolve the whole batch before queuing any file.
+  const paths = new Set<string>()
+  try {
+    for (const file of Array.from(data.files)) {
+      const path = bridge.sftp.getPathForFile?.(file)
+      if (!path?.trim()) return []
+      paths.add(path)
+    }
+  } catch {
+    return []
+  }
+  return [...paths]
 }
 
 function compareFileEntries(left: FilePaneEntry, right: FilePaneEntry, sort: FileSortState, t: ReturnType<typeof useI18n>["t"]): number {

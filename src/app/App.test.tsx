@@ -426,6 +426,33 @@ describe("desktop workspace shell", () => {
     expect(document.querySelectorAll(".session-activate-button")).toHaveLength(0)
   })
 
+  it("routes external drops to the actual standalone remote pane, independent of focus", async () => {
+    const other = { ...host, id: "host-b", name: "G12" }
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host, other], undefined))
+    bridge.sftp.list.mockImplementation(async workspaceId => ({ workspaceId, path: "/srv", entries: [
+      { type: "directory" as const, name: "target", path: "/srv/target" }
+    ] }))
+    render(<App />)
+    await screen.findByRole("button", { name: "G11, SSH, root" })
+    fireEvent.click(screen.getByRole("button", { name: "SFTP" }))
+    for (const [side, name] of [["Right", "G11"], ["Left", "G12"]]) {
+      fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${side} pane source:`) }))
+      fireEvent.click(screen.getByRole("option", { name: new RegExp(name) }))
+      const pane = screen.getByRole("heading", { name }).closest("section")!
+      await within(pane).findByRole("row", { name: /target/ })
+    }
+    const [[right], [left]] = bridge.sftp.open.mock.calls
+    const drop = (name: string) => {
+      const pane = screen.getByRole("heading", { name }).closest("section")!
+      fireEvent.drop(within(pane).getByRole("row", { name: /target/ }), { dataTransfer: {
+        types: ["Files"], files: [new File([], name)], getData: () => ""
+      } })
+    }
+    drop("G11")
+    drop("G12")
+    expect(bridge.sftp.chooseUpload.mock.calls).toEqual([[right, "/srv/target", "/external/G11"], [left, "/srv/target", "/external/G12"]])
+  })
+
   it("browses This PC without making a virtual location a download path or changing the remote", async () => {
     bridge.app.platform = "win32"
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined))
@@ -1084,8 +1111,8 @@ describe("desktop workspace shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Port Forwarding" }))
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true)
     try {
-      fireEvent.click(await screen.findByRole("button", { name: "Actions G11" }))
-      fireEvent.click(await screen.findByRole("button", { name: "Remove forwarding profile" }))
+      fireEvent.click(await screen.findByRole("button", { name: "3000 G11" }))
+      fireEvent.click(await screen.findByRole("button", { name: "Delete profile" }))
       await waitFor(() => expect(bridge.ports.removeProfile).toHaveBeenCalledWith("profile-1"))
       expect(workspace().sessions).toHaveLength(1)
       expect(workspace().activeSessionId).toBe(snapshot.activeSessionId)
@@ -2957,6 +2984,7 @@ function createBridge() {
       openAddress: vi.fn(async () => undefined)
     },
     sftp: {
+      getPathForFile: vi.fn((file: File) => `/external/${file.name}`),
       listLocal: vi.fn<RockerBridge["sftp"]["listLocal"]>(async () => ({ path: "/home/test", entries: [] })),
       open: vi.fn(async (workspaceId: string, hostId: string) => ({ workspaceId, hostId, state: "ready" as const, path: "/" })),
       close: vi.fn(async () => undefined),

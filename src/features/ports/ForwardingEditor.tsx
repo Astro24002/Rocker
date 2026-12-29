@@ -34,6 +34,7 @@ export function ForwardingEditor({ host, hosts, editing, service, bindAddress, l
   const [submitting, setSubmitting] = useState(false)
   const saving = submitting || !!manage?.busy
   const command = manage && host && editing && forwardingSshCommand(editing, host)
+  const orphan = !!editing && !host
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState<string>()
   useEffect(() => {
@@ -102,6 +103,7 @@ export function ForwardingEditor({ host, hosts, editing, service, bindAddress, l
   }
 
   async function saveProfile(start: boolean) {
+    if (orphan) return
     const owner = host ?? hosts.find(item => item.id === selected)
     if (!owner) return setError(t("ports.chooseHost"))
     const request = toRequest()
@@ -128,27 +130,29 @@ export function ForwardingEditor({ host, hosts, editing, service, bindAddress, l
       <IconButton label={t("hosts.editor.close")} disabled={saving} onClick={close}><X size={14} /></IconButton>
     </div>
     <div className="forwarding-form">
-      {!host && <label>{t("ports.host")}<select name="host" required value={selected} onChange={event => setSelected(event.target.value)}>
-        <option value="" disabled>{t("ports.chooseHost")}</option>
-        {hosts.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select></label>}
-      <label><span>{t("ports.profileName")}</span><input aria-label={t("ports.profileName")} value={form.name} onChange={(event) => updateField("name", event.target.value)} /></label>
-      <label><span>{t("ports.description")}</span><textarea aria-label={t("ports.description")} value={form.description} onChange={(event) => updateField("description", event.target.value)} /></label>
-      <div className="forwarding-form-grid">
-        <label><span>{t("ports.localAddress")}</span><select aria-label={t("ports.localAddress")} value={form.localAddress} onChange={(event) => updateField("localAddress", event.target.value as HostForwardingFormState["localAddress"])}><option value="127.0.0.1">127.0.0.1</option><option value="::1">::1</option><option value="0.0.0.0">0.0.0.0</option></select></label>
-        <label><span>{t("ports.localPortLabel")}</span><input aria-label={t("ports.localPortLabel")} type="number" min={1} max={65535} value={form.localPort} onChange={(event) => updateField("localPort", event.target.value)} /></label>
-        <label><span>{t("ports.remoteAddress")}</span><input aria-label={t("ports.remoteAddress")} value={form.remoteAddress} onChange={(event) => updateField("remoteAddress", event.target.value)} /></label>
-        <label><span>{t("ports.remotePort")}</span><input aria-label={t("ports.remotePort")} type="number" min={1} max={65535} value={form.remotePort} onChange={(event) => updateField("remotePort", event.target.value)} /></label>
-      </div>
-      {form.localAddress === "0.0.0.0" && <div className="forwarding-exposure-warning"><AlertTriangle size={15} /><span>{t("ports.exposureWarning")}</span></div>}
+      {orphan ? <p>{editing.name} · {t("ports.hostUnavailable")}</p> : <>
+        {!host && <label>{t("ports.host")}<select name="host" required value={selected} onChange={event => setSelected(event.target.value)}>
+          <option value="" disabled>{t("ports.chooseHost")}</option>
+          {hosts.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select></label>}
+        <label><span>{t("ports.profileName")}</span><input aria-label={t("ports.profileName")} value={form.name} onChange={(event) => updateField("name", event.target.value)} /></label>
+        <label><span>{t("ports.description")}</span><textarea aria-label={t("ports.description")} value={form.description} onChange={(event) => updateField("description", event.target.value)} /></label>
+        <div className="forwarding-form-grid">
+          <label><span>{t("ports.localAddress")}</span><select aria-label={t("ports.localAddress")} value={form.localAddress} onChange={(event) => updateField("localAddress", event.target.value as HostForwardingFormState["localAddress"])}><option value="127.0.0.1">127.0.0.1</option><option value="::1">::1</option><option value="0.0.0.0">0.0.0.0</option></select></label>
+          <label><span>{t("ports.localPortLabel")}</span><input aria-label={t("ports.localPortLabel")} type="number" min={1} max={65535} value={form.localPort} onChange={(event) => updateField("localPort", event.target.value)} /></label>
+          <label><span>{t("ports.remoteAddress")}</span><input aria-label={t("ports.remoteAddress")} value={form.remoteAddress} onChange={(event) => updateField("remoteAddress", event.target.value)} /></label>
+          <label><span>{t("ports.remotePort")}</span><input aria-label={t("ports.remotePort")} type="number" min={1} max={65535} value={form.remotePort} onChange={(event) => updateField("remotePort", event.target.value)} /></label>
+        </div>
+        {form.localAddress === "0.0.0.0" && <div className="forwarding-exposure-warning"><AlertTriangle size={15} /><span>{t("ports.exposureWarning")}</span></div>}
+      </>}
       {manage?.stop && <button className="edit-stop" disabled={saving} onClick={manage.stop}><Square size={14}/>{t("ports.stopForwarding")}</button>}
       {editing && <div><strong>{t("ports.log")}</strong><div className="forwarding-detail-log" role="log">{log ? formatPortError(log, t) : t("ports.noLogEntries")}</div></div>}
       {error && <div className="inline-error" role="alert">{error}</div>}
     </div>
     <div className="forwarding-editor-actions">
       {manage && <button className="edit-delete" disabled={saving} onClick={manage.remove}><Trash2 size={15}/>{t("ports.deleteProfile")}</button>}
-      <button className="secondary-command" disabled={saving} onClick={() => void saveProfile(false)}>{t("ports.saveProfile")}</button>
-      <button className="primary-command" disabled={saving || !sshAvailable} onClick={() => void saveProfile(true)}><Play size={14}/>{t("ports.saveAndStart")}</button>
+      <button className="secondary-command" disabled={saving || orphan} onClick={() => void saveProfile(false)}>{t("ports.saveProfile")}</button>
+      <button className="primary-command" disabled={saving || orphan || !sshAvailable} onClick={() => void saveProfile(true)}><Play size={14}/>{t("ports.saveAndStart")}</button>
     </div>
   </dialog>
 }
