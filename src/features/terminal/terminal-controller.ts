@@ -4,6 +4,11 @@ export type TerminalScrollback = 1000 | 5000 | 10000 | 25000 | 50000
 export type TerminalCursorStyle = "block" | "underline" | "bar"
 
 export interface TerminalPreferences {
+  locale?: 'en' | 'zh-CN'
+  copyOnSelect?: boolean
+  brightBold?: boolean
+  highlightKeywords?: boolean
+  keywordColors?: readonly string[]
   fontFamily: string
   fontSize: number
   scrollback: TerminalScrollback
@@ -17,6 +22,7 @@ export interface TerminalWriteAdapter {
   focus(): void
   dispose(): void
   setDisableStdin(disabled: boolean): void
+  resetPasteMode?(): void
   setPreferences(preferences: TerminalPreferences): void
 }
 
@@ -62,6 +68,7 @@ export class TerminalController {
 
   public setChannelGeneration(generation: number): void {
     if (this.disposed || !Number.isSafeInteger(generation) || generation < 0 || generation <= this.channelGeneration) return
+    if (this.channelGeneration > 0) this.terminal.resetPasteMode?.()
     this.channelGeneration = generation
     this.directory = undefined
     this.nextSequence = 1
@@ -193,5 +200,5 @@ function samePreferences(left: TerminalPreferences | undefined, right: TerminalP
     left.scrollback === right.scrollback &&
     left.cursorStyle === right.cursorStyle &&
     left.cursorBlink === right.cursorBlink &&
-    left.terminalBell === right.terminalBell
+    left.terminalBell === right.terminalBell && left.brightBold === right.brightBold
 }

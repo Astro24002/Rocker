@@ -1,4 +1,5 @@
 import { isHostSort, normalizeHostThemeOverrides } from "../storage/settings-store"
+import { terminalSettingsPatch } from '../../src/shared/terminal-settings'
 import type { AppSettings } from "../storage/types"
 import { ipcChannels } from "./bridge-contract"
 import type { IpcDependencies, RegisterRequest } from "./dependencies"
@@ -81,7 +82,7 @@ export function registerSettingsHandlers(dependencies: IpcDependencies, handle: 
 
 function normalizeSettingsUpdate(value: unknown): Partial<AppSettings> {
   if (!isRecord(value)) throw new Error("Invalid settings update")
-  const update: Partial<AppSettings> = {}
+  const update: Partial<AppSettings> = terminalSettingsPatch(value)
   if (isHostSort(value.hostSort)) update.hostSort = value.hostSort
   if (typeof value.hostFavoritesOnly === 'boolean') update.hostFavoritesOnly = value.hostFavoritesOnly
   if (value.locale === "en" || value.locale === "zh-CN") update.locale = value.locale

@@ -12,8 +12,6 @@ interface TerminalWorkspaceProps {
   workspaceVisible?: boolean
   overlay?: ReactNode
   preferences: TerminalPreferences
-  confirmMultilinePaste: boolean
-  multilinePasteConfirmation?: string
   onInput(sessionId: string, channelGeneration: number, data: string): void
   onResize(sessionId: string, channelGeneration: number, dimensions: TerminalDimensions): void
   onAck(sessionId: string, channelGeneration: number, sequence: number): void
@@ -51,11 +49,10 @@ export function TerminalWorkspace(props: TerminalWorkspaceProps) {
           <TerminalView
             key={session.id}
             session={session}
+            activeId={props.workspace.activeSessionId}
             visible={props.workspaceVisible !== false && visibleIds.has(session.id)}
             themeId={props.themeForHost?.(session.hostId)}
             preferences={props.preferences}
-            confirmMultilinePaste={props.confirmMultilinePaste}
-            multilinePasteConfirmation={props.multilinePasteConfirmation}
             onInput={(data) => props.onInput(session.id, session.channelGeneration, data)}
             onResize={(dimensions) => props.onResize(session.id, session.channelGeneration, dimensions)}
             onAck={(channelGeneration, sequence) => props.onAck(session.id, channelGeneration, sequence)}

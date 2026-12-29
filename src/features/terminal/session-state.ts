@@ -15,6 +15,7 @@ interface WorkspaceSessionBase {
 }
 
 export interface SshWorkspaceSession extends WorkspaceSessionBase {
+  detectedPlatform?: import('../../../electron/storage/types').HostPlatform
   /** Missing kind is the compatibility shape used by pre-unification workspace data. */
   kind?: "ssh"
   channelGeneration: number

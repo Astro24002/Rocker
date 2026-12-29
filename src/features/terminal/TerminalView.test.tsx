@@ -11,9 +11,12 @@ const xterm = vi.hoisted(() => {
   const terminals: FakeTerminal[] = []
 
   class FakeTerminal {
+    public modes = { bracketedPasteMode: false }
+    public paste = vi.fn((text: string) => this.emitData(this.modes.bracketedPasteMode ? `\x1b[200~${text}\x1b[201~` : text))
     public readonly options: Record<string, unknown>
     public readonly loadAddon = vi.fn()
     public readonly onWriteParsed = vi.fn(() => ({ dispose: vi.fn() }))
+    public readonly onBell = vi.fn((_listener: () => void) => ({ dispose: vi.fn() }))
     public readonly onResize = vi.fn(() => ({ dispose: vi.fn() }))
     public readonly open = vi.fn()
     public readonly focus = vi.fn()
@@ -112,18 +115,77 @@ describe("TerminalView", () => {
     vi.unstubAllGlobals()
   })
 
-  it("confirms a multi-line paste and lets unselected Ctrl+C reach the shell", () => {
+  it.each(['a\nb','a\rb','a\r\n','a\n','a\r'])("guards unbracketed paste %j independently of copy preferences", (text) => {
     const onInput = vi.fn()
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true)
-
     render(<TerminalView {...createProps({ onInput })} />)
     const surface = screen.getByTestId("terminal-surface")
-    fireEvent.paste(surface, { clipboardData: { getData: () => "a\nb" } })
+    const paste = () => fireEvent.paste(surface, { clipboardData: { getData: () => text } })
+    paste()
+    expect(onInput).not.toHaveBeenCalled()
+    expect(screen.getByText('Cancel')).toHaveFocus()
+    fireEvent.click(screen.getByText('Cancel'))
+    expect(onInput).not.toHaveBeenCalled()
+    paste()
+    fireEvent.click(screen.getByText('Paste anyway'))
     fireEvent.keyDown(surface, { key: "c", ctrlKey: true })
-
-    expect(confirm).toHaveBeenCalledWith("Paste multiple lines into the terminal?")
-    expect(onInput).toHaveBeenNthCalledWith(1, "a\nb")
+    expect(onInput).toHaveBeenNthCalledWith(1, text)
     expect(onInput).toHaveBeenNthCalledWith(2, "\u0003")
+  })
+
+  it('invalidates the open warning when the channel changes and blocks input while disconnected', () => {
+    const props = createProps()
+    const {rerender} = render(<TerminalView {...props}/>)
+    const paste = () => fireEvent.paste(screen.getByTestId('terminal-surface'), {clipboardData:{getData:()=> 'danger\n'}})
+    paste()
+    expect(screen.getByRole('dialog')).toBeVisible()
+    rerender(<TerminalView {...props} session={{...session,channelGeneration:session.channelGeneration+1}}/>)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(xterm.terminals[0].write).toHaveBeenCalledWith('\x1b[?2004l',expect.any(Function))
+    rerender(<TerminalView {...props} session={{...session,state:'disconnected'}}/>)
+    paste()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(props.onInput).not.toHaveBeenCalled()
+  })
+
+  it('guards escape sequences even when the application accepts bracketed paste', () => {
+    const props = createProps()
+    render(<TerminalView {...props}/>)
+    xterm.terminals[0].modes.bracketedPasteMode = true
+    fireEvent.paste(screen.getByTestId('terminal-surface'),{clipboardData:{getData:()=> '\x1b[201~\n'}})
+    expect(screen.getByRole('dialog')).toBeVisible()
+    expect(props.onInput).not.toHaveBeenCalled()
+  })
+
+  it('delegates exactly one unmodified block to xterm when bracketed mode is active', () => {
+    const onInput = vi.fn()
+    render(<TerminalView {...createProps({ onInput })} />)
+    const terminal = xterm.terminals[0]
+    terminal.modes.bracketedPasteMode = true
+    const text = 'a\n  b\n\nc\n'
+    fireEvent.paste(screen.getByTestId('terminal-surface'), {clipboardData:{getData:()=>text}})
+    expect(terminal.paste).toHaveBeenCalledExactlyOnceWith(text)
+    expect(onInput).toHaveBeenCalledExactlyOnceWith(`\x1b[200~${text}\x1b[201~`)
+  })
+
+  it('copies on a completed selection and drops a late right-click read across a view switch', async () => {
+    let resolve!: (text:string) => void
+    const pending = new Promise<string>(done => { resolve = done })
+    const clipboard = {writeText:vi.fn(),readText:vi.fn(()=>pending)}
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:clipboard})
+    const props = createProps()
+    const { rerender } = render(<TerminalView {...props}/>)
+    const el = screen.getByTestId('terminal-surface')
+    fireEvent.mouseDown(el,{button:0})
+    xterm.terminals[0].getSelection.mockReturnValue('selection')
+    fireEvent.mouseUp(el,{button:0})
+    await waitFor(()=>expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith('selection'))
+    fireEvent.contextMenu(el,{button:2})
+    expect(clipboard.readText).toHaveBeenCalledOnce()
+    rerender(<TerminalView {...props} visible={false}/>)
+    rerender(<TerminalView {...props}/>)
+    resolve('late')
+    await pending
+    expect(props.onInput).not.toHaveBeenCalled()
   })
 
   it("copies a selected terminal range with the platform shortcut", async () => {
@@ -192,7 +254,10 @@ describe("TerminalView", () => {
     expect(terminal.options.scrollback).toBe(25000)
     expect(terminal.options.cursorStyle).toBe("underline")
     expect(terminal.options.cursorBlink).toBe(false)
-    expect(terminal.options.bellStyle).toBe("none")
+    const audio = vi.fn()
+    vi.stubGlobal('AudioContext', audio)
+    terminal.onBell.mock.calls[0][0]()
+    expect(audio).not.toHaveBeenCalled()
     await waitFor(() => expect(fit.addons[0].fit).toHaveBeenCalled())
   })
 
@@ -252,7 +317,7 @@ describe("TerminalView", () => {
     const onInput = vi.fn()
     render(<TerminalView {...createProps({ onContextMenu, onInput })} />)
 
-    fireEvent.contextMenu(screen.getByTestId("terminal-surface"), { clientX: 120, clientY: 80 })
+    fireEvent.contextMenu(screen.getByTestId("terminal-surface"), { clientX: 120, clientY: 80, shiftKey: true })
 
     expect(onContextMenu).toHaveBeenCalledTimes(1)
     expect(onContextMenu).toHaveBeenCalledWith(expect.objectContaining({ clientX: 120, clientY: 80 }))
@@ -291,7 +356,6 @@ function createProps(overrides: Partial<ComponentProps<typeof TerminalView>> = {
       cursorBlink: true,
       terminalBell: true
     } satisfies TerminalPreferences,
-    confirmMultilinePaste: true,
     onInput: vi.fn(),
     onResize: vi.fn(),
     onAck: vi.fn(),

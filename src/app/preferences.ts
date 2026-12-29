@@ -1,4 +1,5 @@
 import type { AppSettings } from "./types"
+import { terminalDefaults } from '../shared/terminal-settings'
 import type { TerminalPreferences } from "../features/terminal/terminal-controller"
 
 export const defaultSettings: AppSettings = {
@@ -15,7 +16,8 @@ export const defaultSettings: AppSettings = {
   scrollback: 10000,
   cursorStyle: "bar",
   cursorBlink: true,
-  terminalBell: true,
+  ...terminalDefaults,
+  terminalBell: false,
   connectionTimeout: 15,
   autoReconnect: true,
   reconnectMode: "limited",
@@ -26,6 +28,11 @@ export const defaultSettings: AppSettings = {
 
 export function terminalPreferencesForSettings(settings: AppSettings): TerminalPreferences {
   return {
+    locale: settings.locale,
+    copyOnSelect: settings.copyOnSelect,
+    brightBold: settings.brightBold,
+    highlightKeywords: settings.highlightKeywords,
+    keywordColors: settings.keywordColors,
     fontFamily: settings.terminalFont,
     fontSize: clampTerminalFontSize(settings.terminalFontSize),
     scrollback: settings.scrollback,

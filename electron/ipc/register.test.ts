@@ -681,6 +681,17 @@ describe("registerIpcHandlers", () => {
     expect(harness.other.webContents.send).not.toHaveBeenCalled()
   })
 
+  it('validates new terminal preferences without losing zero or false values', async () => {
+    const harness = createHarness()
+    registerIpcHandlers(harness.dependencies)
+    const update = { copyOnSelect:false, terminalType:'xterm', brightBold:false, detectHostOs:false,
+      highlightKeywords:false, keywordColors:Array(6).fill('#abcdef'), keepaliveSeconds:0 }
+    await invokeFrom(21, ipcChannels.settingsUpdate, update)
+    expect(harness.settings.update).toHaveBeenLastCalledWith(update)
+    await invokeFrom(21, ipcChannels.settingsUpdate, {copyOnSelect:'no', terminalType:'bad', keepaliveSeconds:3601, keywordColors:Array(6).fill('#abc')})
+    expect(harness.settings.update).toHaveBeenLastCalledWith({})
+  })
+
   it('persists both states of the Hosts filter and only known sort orders', async () => {
     const harness = createHarness()
     registerIpcHandlers(harness.dependencies)

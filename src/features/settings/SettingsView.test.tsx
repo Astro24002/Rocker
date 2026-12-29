@@ -79,7 +79,7 @@ describe("SettingsView", () => {
     expect(screen.getByRole("button", { name: "简体中文" })).toHaveAttribute("aria-pressed", "false")
   })
 
-  it("exposes controlled reconnect, restoration, and multi-line paste preferences", () => {
+  it("confirms manual copy separately from reconnect and restoration", () => {
     const onUpdate = vi.fn()
     render(<I18nProvider><SettingsView locale="en" settings={settings} onLocaleChange={vi.fn()} onUpdate={onUpdate} onExportDiagnostics={vi.fn(async () => ({ canceled: true }))} /></I18nProvider>)
 
@@ -88,11 +88,19 @@ describe("SettingsView", () => {
     fireEvent.click(screen.getByRole("tab", { name: "General" }))
     fireEvent.click(screen.getByRole("checkbox", { name: "Restore previous window" }))
     fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
-    fireEvent.click(screen.getByRole("checkbox", { name: "Confirm multi-line paste" }))
+    const copy = screen.getByRole('checkbox', { name:/Select text to copy/ })
+    expect(copy).toBeChecked()
+    fireEvent.click(copy)
+    expect(screen.getByRole('button', {name:'Cancel'})).toHaveFocus()
+    fireEvent.keyDown(screen.getByRole('dialog'), {key:'Escape'})
+    expect(copy).toBeChecked()
+    expect(onUpdate).toHaveBeenCalledTimes(2)
+    fireEvent.click(copy)
+    fireEvent.click(screen.getByRole('button',{name:'Use manual copy'}))
 
     expect(onUpdate).toHaveBeenCalledWith({ reconnectMode: "continuous" })
     expect(onUpdate).toHaveBeenCalledWith({ restorePreviousWorkspace: false })
-    expect(onUpdate).toHaveBeenCalledWith({ confirmMultilinePaste: false })
+    expect(onUpdate).toHaveBeenCalledWith({ copyOnSelect: false })
     expect(screen.queryByText("Port recommendations")).not.toBeInTheDocument()
   })
 
@@ -104,20 +112,40 @@ describe("SettingsView", () => {
     const scrollback = screen.getByRole("combobox", { name: "Scrollback lines" })
     expect([...scrollback.querySelectorAll("option")].map((option) => option.value)).toEqual(["1000", "5000", "10000", "25000", "50000"])
     fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
-    expect([...screen.getByRole("combobox", { name: "Cursor style" }).querySelectorAll("option")].map((option) => option.value)).toEqual(["block", "underline", "bar"])
+    expect(screen.queryByLabelText(/Cursor style|Cursor blink/)).toBeNull()
+    const sample = document.querySelector('.term-sample')!.textContent!
+    for (let n=32; n<=126; n++) expect(sample).toContain(String.fromCharCode(n))
 
     fireEvent.change(scrollback, { target: { value: "50000" } })
     fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
-    fireEvent.change(screen.getByRole("combobox", { name: "Cursor style" }), { target: { value: "underline" } })
+    fireEvent.change(screen.getByRole("combobox", { name: "Terminal emulation type" }), { target: { value: "vt100" } })
     fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
-    fireEvent.click(screen.getByRole("checkbox", { name: "Cursor blink" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "Use bright colors for bold text" }))
     fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     fireEvent.click(screen.getByRole("checkbox", { name: "Terminal bell" }))
 
     expect(onUpdate).toHaveBeenNthCalledWith(1, { scrollback: 50000 })
-    expect(onUpdate).toHaveBeenNthCalledWith(2, { cursorStyle: "underline" })
-    expect(onUpdate).toHaveBeenNthCalledWith(3, { cursorBlink: false })
+    expect(onUpdate).toHaveBeenNthCalledWith(2, { terminalType: 'vt100' })
+    expect(onUpdate).toHaveBeenNthCalledWith(3, { brightBold: false })
     expect(onUpdate).toHaveBeenNthCalledWith(4, { terminalBell: false })
+  })
+
+  it('only commits valid applied colors, and exposes the script without running it', () => {
+    const onUpdate = vi.fn()
+    render(<I18nProvider><SettingsView locale="en" settings={settings} onLocaleChange={vi.fn()} onUpdate={onUpdate} onExportDiagnostics={vi.fn(async () => ({ canceled: true }))} /></I18nProvider>)
+    fireEvent.click(screen.getByRole('tab',{name:'Terminal'}))
+    fireEvent.click(screen.getByRole('button',{name:'View detection script'}))
+    expect(screen.getByText(/cat \/etc\/os-release/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button',{name:/Error #/}))
+    const hex = screen.getByLabelText('Hex color')
+    fireEvent.change(hex,{target:{value:'#abc'}})
+    expect(screen.getByText('Apply')).toBeDisabled()
+    fireEvent.click(screen.getByText('Reset'))
+    expect(hex).toHaveValue('#ff7775')
+    expect(onUpdate).not.toHaveBeenCalled()
+    fireEvent.change(hex,{target:{value:'#778899'}})
+    fireEvent.click(screen.getByText('Apply'))
+    expect(onUpdate).toHaveBeenCalledWith({keywordColors:['#778899','#f6ca59','#9ed56b','#65adff','#a598ff','#ee85b9']})
   })
 
   it("localizes native setting option labels with the active language", () => {
@@ -125,9 +153,8 @@ describe("SettingsView", () => {
     render(<I18nProvider><SettingsView locale="zh-CN" settings={settings} onLocaleChange={vi.fn()} onUpdate={vi.fn()} onExportDiagnostics={vi.fn(async () => ({ canceled: true }))} /></I18nProvider>)
 
     fireEvent.click(screen.getByRole("tab", { name: "连接" }))
-    expect(screen.getByRole("combobox", { name: "连接超时" })).toHaveDisplayValue("15 秒")
-    fireEvent.click(screen.getByRole("tab", { name: "连接" }))
-    expect([...screen.getByRole("combobox", { name: "连接超时" }).querySelectorAll("option")].map((option) => option.textContent)).toEqual(["10 秒", "15 秒", "30 秒"])
+    expect(screen.getByRole('spinbutton', {name:'连接超时'})).toHaveValue(15)
+    expect(screen.getAllByText('秒')).toHaveLength(2)
   })
 
   it("exports diagnostics through the bridge and disables the command while pending", async () => {

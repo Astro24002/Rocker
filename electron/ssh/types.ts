@@ -71,6 +71,7 @@ export interface TerminalStateEvent {
 }
 
 export type TerminalSessionEvent =
+  | { kind: 'platform'; sessionId: string; channelGeneration: number; platform: import('../storage/types').HostPlatform }
   | { kind: "output"; packet: TerminalOutputPacket }
   | TerminalStateEvent
 

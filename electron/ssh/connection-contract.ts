@@ -41,6 +41,8 @@ export interface ResolvedConnectionRequest {
   passphrase?: string
   agent?: string
   readyTimeoutMs: number
+  keepaliveSeconds?: number
+  platform?: import('../storage/types').HostPlatform
   securityContextKey: string
   // null means the trust store has no key; undefined is reserved for resolvers without a lookup.
   knownHostKeyFingerprint?: string | null

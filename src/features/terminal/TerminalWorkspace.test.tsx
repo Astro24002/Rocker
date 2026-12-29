@@ -19,7 +19,6 @@ describe("TerminalWorkspace layout", () => {
     const { container } = render(<I18nProvider><TerminalWorkspace
       workspace={workspace}
       preferences={preferences}
-      confirmMultilinePaste
       onInput={vi.fn()}
       onResize={vi.fn()}
       onAck={vi.fn()}
@@ -40,7 +39,6 @@ describe("TerminalWorkspace layout", () => {
     render(<I18nProvider><TerminalWorkspace
       workspace={workspace}
       preferences={preferences}
-      confirmMultilinePaste
       onInput={vi.fn()}
       onResize={vi.fn()}
       onAck={vi.fn()}
@@ -89,7 +87,6 @@ describe("TerminalWorkspace layout", () => {
     const { container } = render(<I18nProvider><TerminalWorkspace
       workspace={splitWorkspace}
       preferences={preferences}
-      confirmMultilinePaste
       onInput={vi.fn()}
       onResize={vi.fn()}
       onAck={vi.fn()}

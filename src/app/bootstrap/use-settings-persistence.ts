@@ -16,6 +16,7 @@ interface PendingSettingsWrite {
 }
 
 const settingsKeys: SettingsKey[] = [
+  'copyOnSelect', 'brightBold', 'terminalType', 'highlightKeywords', 'keywordColors', 'detectHostOs', 'keepaliveSeconds',
   "locale",
   "sidebarWidth",
   "sidebarFontSize",

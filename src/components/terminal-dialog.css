@@ -1,0 +1,12 @@
+.terminal-dialog { width:min(430px,calc(100% - 28px)); padding:24px; background:var(--raised,#292e35); color:var(--text-primary,#e8edf2); border:1px solid var(--line-strong,#515a64); border-radius:16px; box-shadow:0 18px 60px #0006; }
+.terminal-dialog::backdrop { background:#050709a6; }
+.terminal-dialog h2 { margin:0; font-size:18px; line-height:1.35; }
+.terminal-dialog p { color:var(--text-secondary); line-height:1.6; font-size:14px; }
+.terminal-dialog pre { max-height:32vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:#101815; color:#e8edf2; padding:12px; border-radius:8px; user-select:text; }
+.terminal-dialog footer { margin-top:22px; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:10px; }
+.terminal-dialog button { min-height:38px; padding:0 14px; border-radius:8px; background:var(--workspace-hover); color:inherit; cursor:pointer; }
+.terminal-dialog button.accept { background:#69d79f; color:#12221a; }
+.terminal-dialog button.caution { background:#f4bc69; color:#221b12; }
+.terminal-dialog button:hover { filter:brightness(1.12); }
+.terminal-dialog button:disabled { opacity:.5; cursor:default; }
+.terminal-dialog :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }

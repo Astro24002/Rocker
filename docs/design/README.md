@@ -17,6 +17,7 @@
 
 | 主题 | 设计依据 | 实施或验证 |
 | --- | --- | --- |
+| SSH 终端设置 | [字体预览、复制与多行粘贴](specs/2026-12-28-rocker-terminal-settings.md) | [实施与验收](plans/2026-12-28-rocker-terminal-settings.md)，主干未发布，实机待验 |
 | 功能区 SFTP | [路径与 Windows 此电脑](specs/2026-12-28-sftp-path.md) | [实施与验收](plans/2026-12-28-sftp-path.md)，主干未发布 |
 | 功能区 SFTP | [独立选栏、检索与日期](specs/2026-12-28-sftp-standalone.md) | [实施与验收](plans/2026-12-28-sftp-standalone.md)，主干未发布 |
 | PF 搜索 | [配置计数、隐藏命中与弹窗搜索](specs/2026-12-28-pf-search.md) | [实施与验收](plans/2026-12-28-pf-search.md)，主干未发布 |

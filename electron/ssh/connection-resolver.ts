@@ -72,6 +72,8 @@ export function createConnectionResolver(
           ...(passphrase !== undefined ? { passphrase } : {}),
           ...(agent ? { agent } : {}),
           readyTimeoutMs: settings.connectionTimeout * 1_000,
+          keepaliveSeconds: settings.keepaliveSeconds,
+          platform: profile.platform,
           knownHostKeyFingerprint: storedHostKey ?? null,
           securityContextKey: securityContextKey({
             host: profile.host,

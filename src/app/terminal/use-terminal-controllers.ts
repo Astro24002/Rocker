@@ -53,6 +53,12 @@ export function useTerminalControllers(
   }, [])
 
   const handleSessionEvent = useCallback((event: TerminalSessionEvent): void => {
+    if (event.kind === 'platform') {
+      setWorkspace(current => ({...current, sessions:current.sessions.map(session =>
+        isSshSession(session) && session.id === event.sessionId && session.channelGeneration === event.channelGeneration
+          ? {...session, detectedPlatform:event.platform} : session)}))
+      return
+    }
     if (event.kind === "output") {
       const accepted = controllers.current.get(event.packet.sessionId)?.acceptOutput(event.packet)
       if (accepted === false || event.packet.bytes.byteLength === 0) return

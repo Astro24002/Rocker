@@ -1,4 +1,5 @@
 import { toRendererHost, type RockerBridge } from "../../electron/ipc/bridge-contract"
+import { terminalDefaults } from '../shared/terminal-settings'
 import type {
   AppBootstrapSnapshot,
   BootstrapHostProfile,
@@ -80,7 +81,8 @@ let mockSettings: AppSettings = {
   scrollback: 10000,
   cursorStyle: "bar",
   cursorBlink: true,
-  terminalBell: true,
+  ...terminalDefaults,
+  terminalBell: false,
   connectionTimeout: 15,
   autoReconnect: true,
   reconnectMode: "limited",
