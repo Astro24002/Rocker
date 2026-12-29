@@ -253,7 +253,6 @@ textarea:focus-visible {
   font: 600 12px/16px Consolas, monospace;
   text-align: center;
 }
-[data-theme="paper"] .nav-count { color: var(--accent); }
 .sidebar[data-compact="true"] .nav-count { top: 0; right: 3px; }
 
 .nav-item > svg {

@@ -178,11 +178,11 @@ describe("desktop workspace shell", () => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined))
     render(<App />)
     fireEvent.click(await screen.findByRole("button", { name: "Edit Host" }))
-    fireEvent.change(screen.getByLabelText("Host theme"), { target: { value: "paper" } })
+    fireEvent.change(screen.getByLabelText("Host theme"), { target: { value: "forest" } })
     expect(bridge.settings.update).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
     await waitFor(() => expect(bridge.hosts.save).toHaveBeenCalled())
-    await waitFor(() => expect(bridge.settings.update).toHaveBeenCalledWith({ hostThemeOverrides: { [host.id]: "paper" } }))
+    await waitFor(() => expect(bridge.settings.update).toHaveBeenCalledWith({ hostThemeOverrides: { [host.id]: "forest" } }))
   })
   it("does not restore cleared History from a stale list response", async () => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined))
@@ -749,15 +749,15 @@ describe("desktop workspace shell", () => {
 
   it("matches the title bar to the active terminal and attached files without leaking the host theme to Hosts", async () => {
     const snapshot = bootstrapSnapshot([host], workspaceSnapshot(host.id))
-    snapshot.settings.value = { ...snapshot.settings.value!, hostThemeOverrides: { [host.id]: "paper" } }
+    snapshot.settings.value = { ...snapshot.settings.value!, hostThemeOverrides: { [host.id]: "forest" } }
     bridge.bootstrap.load.mockResolvedValue(snapshot)
     render(<App />)
     await waitFor(() => expect(workspace().sessions[0]?.state).toBe("connected"))
     const chrome = document.querySelector(".workspace > .window-chrome")
-    expect(chrome).toHaveAttribute("data-theme", "paper")
+    expect(chrome).toHaveAttribute("data-theme", "forest")
     fireEvent.click(screen.getByRole("button", { name: "Open SFTP" }))
     await screen.findByRole("button", { name: "Show Terminal" })
-    expect(chrome).toHaveAttribute("data-theme", "paper")
+    expect(chrome).toHaveAttribute("data-theme", "forest")
     fireEvent.click(screen.getByRole("button", { name: "Hosts" }))
     expect(chrome).not.toHaveAttribute("data-theme")
   })

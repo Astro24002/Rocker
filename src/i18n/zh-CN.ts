@@ -270,8 +270,6 @@ export const zhCN = {
   "settings.hostThemeHint": "仅在使用此主机时覆盖全局主题。",
   "settings.useGlobalTheme": "使用全局主题",
   "settings.theme.forest": "Rocker 森林",
-  "settings.theme.dracula": "Dracula",
-  "settings.theme.paper": "Paper 浅色",
   "settings.themePreviewBody": "默认工作区颜色。",
   "settings.terminalFont": "终端字体",
   "settings.fontJetBrainsMono": "JetBrains Mono",

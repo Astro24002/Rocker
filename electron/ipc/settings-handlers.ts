@@ -1,4 +1,5 @@
 import { isHostSort, normalizeHostThemeOverrides } from "../storage/settings-store"
+import { isThemeId } from '../../src/shared/themes'
 import { terminalSettingsPatch } from '../../src/shared/terminal-settings'
 import type { AppSettings } from "../storage/types"
 import { ipcChannels } from "./bridge-contract"
@@ -86,7 +87,7 @@ function normalizeSettingsUpdate(value: unknown): Partial<AppSettings> {
   if (isHostSort(value.hostSort)) update.hostSort = value.hostSort
   if (typeof value.hostFavoritesOnly === 'boolean') update.hostFavoritesOnly = value.hostFavoritesOnly
   if (value.locale === "en" || value.locale === "zh-CN") update.locale = value.locale
-  if (value.globalThemeId === "forest" || value.globalThemeId === "paper" || value.globalThemeId === "dracula") update.globalThemeId = value.globalThemeId
+  if (isThemeId(value.globalThemeId)) update.globalThemeId = value.globalThemeId
   if (isRecord(value.hostThemeOverrides) && !Array.isArray(value.hostThemeOverrides)) {
     update.hostThemeOverrides = normalizeHostThemeOverrides(value.hostThemeOverrides)
   }

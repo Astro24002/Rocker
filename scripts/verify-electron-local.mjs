@@ -481,6 +481,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
         background: getComputedStyle(container.closest('.xterm').querySelector('.xterm-viewport')).backgroundColor,
         text: sample.map(row => row.textContent.trim()),
         colors: sample.map(row => getComputedStyle(row.firstElementChild).color),
+        strokes: sample.map(row => getComputedStyle(row.firstElementChild).webkitTextStrokeWidth),
         spacing: sample.map(row => row.getBoundingClientRect().top - sample[0].getBoundingClientRect().top),
         height: sample[0].getBoundingClientRect().height
       }
@@ -490,6 +491,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
     assert.equal(output.background, 'rgb(31, 31, 31)')
     assert.deepEqual(output.text, ['/bin/ls', '/etc', 'ROCKER_RESET'])
     assert.deepEqual(output.colors, ['rgb(89, 185, 127)', 'rgb(113, 168, 216)', 'rgb(100, 189, 134)'])
+    assert.deepEqual(output.strokes, ['0px', '0.32px', '0px'])
     assert.deepEqual(output.spacing, [0, output.height, 2 * output.height])
     await button("Hosts").click()
     await firstSsh.click()
@@ -506,9 +508,12 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await size.selectOption('12')
     await page.waitForFunction(() => ['.nav-item', '.session-name'].every(selector => getComputedStyle(document.querySelector(selector)).fontSize === '12px'))
     assert.deepEqual(await readOutput(), output)
-    await settings.getByRole("combobox", { name: "Theme", exact: true }).selectOption("paper")
-    await page.locator('.app-shell[data-theme="paper"]').waitFor()
-    await page.waitForFunction(() => getComputedStyle(document.querySelector('.xterm-rows > div')).color === 'rgb(29, 44, 35)')
+    const themePicker = settings.getByRole('combobox', { name: 'Theme', exact: true })
+    assert.equal(await themePicker.isEnabled(), true)
+    assert.deepEqual(await themePicker.evaluate(el => Array.from(el.options, o => o.value)), ['forest'])
+    await page.evaluate(() => window.rocker.settings.update({ globalThemeId: 'paper' }))
+    assert.equal(await page.evaluate(async () => (await window.rocker.settings.get()).globalThemeId), 'forest')
+    assert.deepEqual(await readOutput(), output)
     await button("Settings").click()
     assert.equal(app.windows().length, 2)
     await page.evaluate(() => window.rocker.app.openSettings("trust"))
@@ -517,7 +522,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
     const [reopened] = await Promise.all([
       app.waitForEvent("window", { timeout: 10000 }), button("Settings").click()
     ])
-    await reopened.locator('.settings-window[data-theme="paper"]').waitFor({ timeout: 10000 })
+    await reopened.locator('.settings-window[data-theme="forest"]').waitFor({ timeout: 10000 })
     assert.equal(await reopened.getByRole('combobox', { name: 'Sidebar font size' }).inputValue(), '12')
     assert.equal(await reopened.getByRole('combobox', { name: 'Theme', exact: true }).evaluate(el =>
       getComputedStyle(el).backgroundColor === getComputedStyle(document.querySelector('.theme-preview')).backgroundColor), true)
@@ -780,7 +785,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
     lastForwardedAt = resumedAt
     await checkForward()
     await page.evaluate(id => window.rocker.ports.stop(id), resumed.id)
-    await page.evaluate(id => window.rocker.settings.update({ hostThemeOverrides: { [id]: "dracula" } }), profile.id)
+    await page.evaluate(id => window.rocker.settings.update({ hostThemeOverrides: { [id]: 'forest', retired:'dracula' } }), profile.id)
     assert.deepEqual(errors, [])
   } finally {
     target.close()
@@ -791,7 +796,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
   const reopened = await launch()
   try {
     await reopened.page.getByRole("button", { name: `Fixture, SSH, ${username}` }).waitFor()
-    assert.equal(await reopened.page.evaluate(async id => (await window.rocker.settings.get()).hostThemeOverrides?.[id], profile.id), "dracula")
+    assert.deepEqual(await reopened.page.evaluate(async () => (await window.rocker.settings.get()).hostThemeOverrides), { [profile.id]:'forest' })
     console.log("ROCKER_HOST_THEME=PASS ipc,restart")
     assert.equal(await reopened.page.locator(".terminal-connection-overlay, [data-session-id]").count(), 0)
     assert.equal(await reopened.page.evaluate(async () => (await window.rocker.ports.list()).length), 0)

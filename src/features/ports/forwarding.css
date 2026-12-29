@@ -17,12 +17,6 @@
   --signal: var(--muted);
 }
 
-[data-theme="paper"] .pf-screen {
-  --live: #087858;
-  --wire: #169d75;
-  --error: #b32d42;
-  --lift: 0 2px 3px #2333510d, 0 6px 18px #23335108;
-}
 .app-shell .pf-screen .bay-filter i::before,
 .app-shell .pf-screen .bay-filter i,
 .app-shell .pf-screen .cables::before, .app-shell .pf-screen .cables::after { corner-shape: round; }

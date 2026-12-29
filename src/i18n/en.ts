@@ -268,8 +268,6 @@ export const en = {
   "settings.hostThemeHint": "Overrides the global theme only while working with this host.",
   "settings.useGlobalTheme": "Use global theme",
   "settings.theme.forest": "Rocker Forest",
-  "settings.theme.dracula": "Dracula",
-  "settings.theme.paper": "Paper Light",
   "settings.themePreviewBody": "Default workspace colors.",
   "settings.terminalFont": "Terminal font",
   'settings.terminalTitle': 'Terminal settings',

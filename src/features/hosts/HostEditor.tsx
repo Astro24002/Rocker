@@ -7,6 +7,7 @@ import { HostCardContent } from './HostList'
 import { matchingHosts, parseSshCommand } from './host-state'
 import type { BootstrapHostProfile, HostSaveProfile } from "../../../electron/ipc/bridge-contract"
 import type { HostProfile, ThemeId } from "../../app/types"
+import { ThemeOptions } from '../../components/ThemeOptions'
 import { IconButton } from "../../components/IconButton"
 import { useI18n } from "../../i18n"
 
@@ -297,7 +298,7 @@ function HostEditorForm({ identities, profile, connectOnSave, hosts, onClose, on
               <div className="host-editor-section-grid">
                 {themeOverride !== undefined && <Field label={t('settings.hostTheme')}>
                   <select aria-label={t('settings.hostTheme')} disabled={themeDisabled} value={workspaceTheme} onChange={event => setWorkspaceTheme(event.target.value as ThemeId | '')}>
-                    <option value="">{t('settings.useGlobalTheme')}</option><option value="forest">{t('settings.theme.forest')}</option><option value="dracula">{t('settings.theme.dracula')}</option><option value="paper">{t('settings.theme.paper')}</option>
+                    <option value="">{t('settings.useGlobalTheme')}</option><ThemeOptions />
                   </select>
                 </Field>}
                 <Field label={t('hosts.editor.charset')}>

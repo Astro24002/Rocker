@@ -1,6 +1,7 @@
 import { resolve } from "node:path"
 import { defineConfig, externalizeDepsPlugin } from "electron-vite"
 import react from "@vitejs/plugin-react"
+import { terminalInk } from './build/terminal-ink'
 
 export default defineConfig({
   main: {
@@ -41,7 +42,7 @@ export default defineConfig({
         "@": resolve(__dirname, "src")
       }
     },
-    plugins: [react()],
+    plugins: [terminalInk(), react()],
     build: {
       rollupOptions: {
         input: resolve(__dirname, "index.html")

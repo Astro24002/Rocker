@@ -712,7 +712,7 @@ describe("registerIpcHandlers", () => {
     await invokeFrom(21, ipcChannels.settingsUpdate, {
       hostThemeOverrides: { a: "paper", b: "dracula", c: "forest", invalid: "missing", ["x".repeat(129)]: "paper" }
     })
-    expect(harness.settings.update).toHaveBeenLastCalledWith({ hostThemeOverrides: { a: "paper", b: "dracula", c: "forest" } })
+    expect(harness.settings.update).toHaveBeenLastCalledWith({ hostThemeOverrides: { c: "forest" } })
     await invokeFrom(21, ipcChannels.settingsUpdate, { hostThemeOverrides: [] })
     expect(harness.settings.update).toHaveBeenLastCalledWith({})
     await invokeFrom(21, ipcChannels.settingsUpdate, { hostThemeOverrides: {} })
