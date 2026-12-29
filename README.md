@@ -56,7 +56,9 @@ Selecting text copies it. Right-click pastes; Shift + right-click opens the menu
 
 When the remote program enables bracketed paste, Rocker passes a multiline block to xterm once, without adding Enter. The remote program controls editing and execution. Otherwise, even a trailing newline requires confirmation. Esc cancels. Clipboard escape sequences also trigger a warning.
 
-Preview the terminal font and size together, customize keyword colors and review the optional read-only OS detection script. The terminal type applies to new shells. **Settings → Connection** sets the SSH keepalive interval for new connections (15 seconds by default, 0 to disable).
+Shells use 1.20 line height. Apps that switch to the alternate screen use 1.0 until they switch back. Rocker prefers WebGL for continuous lines and blocks and falls back to DOM rendering without reconnecting. **Settings → Terminal** previews the font and size together. Choose 12–18px in 1px steps (default 13px). Older or imported sizes outside this range use the nearest limit. This does not change the sidebar.
+
+You can customize keyword colors and review the optional read-only OS detection script. The terminal type applies to new shells. **Settings → Connection** sets the SSH keepalive interval for new connections (15 seconds by default, 0 to disable).
 
 ## Standalone SFTP on main (unreleased)
 

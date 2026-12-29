@@ -11,10 +11,14 @@ const xterm = vi.hoisted(() => {
   const terminals: FakeTerminal[] = []
 
   class FakeTerminal {
+    public readonly element = document.createElement('div')
+    public readonly buffer = {
+      onBufferChange: vi.fn((_change: (buffer: {type: 'normal' | 'alternate'}) => void) => ({ dispose: vi.fn() }))
+    }
     public modes = { bracketedPasteMode: false }
     public paste = vi.fn((text: string) => this.emitData(this.modes.bracketedPasteMode ? `\x1b[200~${text}\x1b[201~` : text))
     public readonly options: Record<string, unknown>
-    public readonly loadAddon = vi.fn()
+    public readonly loadAddon = vi.fn((addon: {activate?: () => void}) => addon.activate?.())
     public readonly onWriteParsed = vi.fn(() => ({ dispose: vi.fn() }))
     public readonly onBell = vi.fn((_listener: () => void) => ({ dispose: vi.fn() }))
     public readonly onResize = vi.fn(() => ({ dispose: vi.fn() }))
@@ -88,6 +92,19 @@ const search = vi.hoisted(() => {
   return { addons, SearchAddon: FakeSearchAddon }
 })
 
+const webgl = vi.hoisted(() => {
+  const addons: FakeWebglAddon[] = []
+  const activate = vi.fn()
+  class FakeWebglAddon {
+    readonly activate = activate
+    readonly dispose = vi.fn()
+    readonly onContextLoss = vi.fn((_listener: () => void) => ({dispose: vi.fn()}))
+    constructor() { addons.push(this) }
+  }
+  return { addons, activate, WebglAddon: FakeWebglAddon }
+})
+
+vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: webgl.WebglAddon }))
 vi.mock("@xterm/xterm", () => ({ Terminal: xterm.Terminal }))
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: fit.FitAddon }))
 vi.mock("@xterm/addon-search", () => ({ SearchAddon: search.SearchAddon }))
@@ -107,6 +124,7 @@ describe("TerminalView", () => {
     xterm.terminals.length = 0
     fit.addons.length = 0
     search.addons.length = 0
+    webgl.addons.length = 0
     vi.clearAllMocks()
   })
 
@@ -140,7 +158,7 @@ describe("TerminalView", () => {
     expect(screen.getByRole('dialog')).toBeVisible()
     rerender(<TerminalView {...props} session={{...session,channelGeneration:session.channelGeneration+1}}/>)
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(xterm.terminals[0].write).toHaveBeenCalledWith('\x1b[?2004l',expect.any(Function))
+    expect(xterm.terminals[0].write).toHaveBeenCalledWith('\x1b[?47l\x1b[?2004l',expect.any(Function))
     rerender(<TerminalView {...props} session={{...session,state:'disconnected'}}/>)
     paste()
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -234,10 +252,86 @@ describe("TerminalView", () => {
     await waitFor(() => expect(clipboard.writeText).toHaveBeenCalledWith("macOS selection"))
   })
 
+  it('switches grids per buffer, coalesces PTY resizes and releases listeners', async () => {
+    const props = createProps()
+    const { unmount } = render(<><TerminalView {...props}/><TerminalView {...createProps({session:{...session,id:'other'}})}/></>)
+    const [first, other] = xterm.terminals
+    expect(first.options).toMatchObject({lineHeight: 1.2, customGlyphs: true})
+    await waitFor(() => expect(props.onResize).toHaveBeenCalledTimes(1))
+    const change = first.buffer.onBufferChange.mock.calls[0][0]
+    fit.addons[0].proposeDimensions.mockReturnValue({cols:120, rows:48})
+    change({type:'alternate'})
+    change({type:'alternate'})
+    expect(first.options.lineHeight).toBe(1)
+    expect(other.options.lineHeight).toBe(1.2)
+    await waitFor(() => expect(props.onResize).toHaveBeenLastCalledWith({cols:120,rows:48}))
+    fit.addons[0].proposeDimensions.mockReturnValue({cols:120, rows:40})
+    change({type:'normal'})
+    expect(first.options.lineHeight).toBe(1.2)
+    await waitFor(() => expect(props.onResize).toHaveBeenCalledTimes(3))
+    expect(first.dispose).not.toHaveBeenCalled()
+    unmount()
+    expect(first.buffer.onBufferChange.mock.results[0].value.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('falls back to DOM once without affecting another terminal or rebuilding the session', async () => {
+    render(<><TerminalView {...createProps()}/><TerminalView {...createProps({session:{...session,id:'other'}})}/></>)
+    await waitFor(() => expect(fit.addons[0].fit).toHaveBeenCalledOnce())
+    const [first,other] = webgl.addons
+    const lose = first.onContextLoss.mock.calls[0][0]
+    lose()
+    lose()
+    expect(first.dispose).toHaveBeenCalledOnce()
+    expect(other.dispose).not.toHaveBeenCalled()
+    expect(xterm.terminals[0].dispose).not.toHaveBeenCalled()
+    await waitFor(() => expect(fit.addons[0].fit).toHaveBeenCalledTimes(2))
+  })
+
+  it('keeps input and alternate screen sizing usable if WebGL activation fails', () => {
+    webgl.activate.mockImplementationOnce(() => { throw new Error('No WebGL2') })
+    const props = createProps()
+    render(<TerminalView {...props}/>)
+    expect(webgl.addons[0].dispose).toHaveBeenCalledOnce()
+    const [terminal] = xterm.terminals
+    terminal.buffer.onBufferChange.mock.calls[0][0]({type:'alternate'})
+    expect(terminal.options.lineHeight).toBe(1)
+    terminal.emitData('x')
+    expect(props.onInput).toHaveBeenCalledExactlyOnceWith('x')
+  })
+
+  it('tolerates pixel rounding but drops a mismatched canvas after scaling settles', async () => {
+    render(<TerminalView {...createProps()}/>)
+    const screen = document.createElement('div')
+    screen.className = 'xterm-screen'
+    const canvas = document.createElement('canvas')
+    screen.append(canvas)
+    xterm.terminals[0].element.append(screen)
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 301, 150))
+    await waitFor(() => expect(canvas.getBoundingClientRect).toHaveBeenCalled())
+    expect(webgl.addons[0].dispose).not.toHaveBeenCalled()
+    vi.stubGlobal('devicePixelRatio', 1.5)
+    window.dispatchEvent(new Event('resize'))
+    await waitFor(() => expect(webgl.addons[0].dispose).toHaveBeenCalledOnce())
+  })
+
+  it('refits the latest buffer only when a background session is shown again', async () => {
+    const props = createProps({visible:false})
+    const {rerender} = render(<TerminalView {...props}/>)
+    await waitFor(() => expect(fit.addons[0].fit).toHaveBeenCalledOnce())
+    xterm.terminals[0].buffer.onBufferChange.mock.calls[0][0]({type:'alternate'})
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    expect(fit.addons[0].fit).toHaveBeenCalledOnce()
+    rerender(<TerminalView {...props} visible/>)
+    await waitFor(() => expect(fit.addons[0].fit).toHaveBeenCalledTimes(2))
+    expect(xterm.terminals[0].options.lineHeight).toBe(1)
+    expect(webgl.addons).toHaveLength(1)
+  })
+
   it("keeps one xterm instance while applying live appearance preferences", async () => {
     const { rerender } = render(<TerminalView {...createProps()} />)
     const terminal = xterm.terminals[0]
     expect(terminal.options.fontFamily).toBe("JetBrains Mono, monospace")
+    expect(terminal.options.lineHeight).toBe(1.2)
 
     rerender(<TerminalView {...createProps({ preferences: {
       fontFamily: "Cascadia Mono",
@@ -251,6 +345,7 @@ describe("TerminalView", () => {
     expect(xterm.terminals).toHaveLength(1)
     expect(terminal.options.fontFamily).toBe("Cascadia Mono, monospace")
     expect(terminal.options.fontSize).toBe(15)
+    expect(terminal.options.lineHeight).toBe(1.2)
     expect(terminal.options.scrollback).toBe(25000)
     expect(terminal.options.cursorStyle).toBe("underline")
     expect(terminal.options.cursorBlink).toBe(false)

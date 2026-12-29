@@ -1,4 +1,11 @@
 export const terminalTypes = ['xterm-256color', 'xterm', 'vt100'] as const
+export const terminalFontSizeRange = { min: 12, max: 18, default: 13 } as const
+
+export function clampTerminalFontSize(value: number): number {
+  if (!Number.isFinite(value)) return terminalFontSizeRange.default
+  return Math.max(terminalFontSizeRange.min, Math.min(terminalFontSizeRange.max, Math.round(value)))
+}
+
 export const keywordColors = ['#ff7775', '#f6ca59', '#9ed56b', '#65adff', '#a598ff', '#ee85b9'] as const
 export const platformScript = 'if [ -r /etc/os-release ]; then\n  cat /etc/os-release\nelse\n  uname -s\nfi'
 

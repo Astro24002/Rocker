@@ -9,6 +9,11 @@ const temporaryPaths: string[] = []
 afterEach(async () => Promise.all(temporaryPaths.splice(0).map((path) => rm(path, { recursive: true, force: true }))))
 
 describe("SettingsStore", () => {
+  it.each([[10, 12], [12, 12], [14.7, 15], [18, 18], [24, 18], [NaN, 13]])(
+    'normalizes legacy terminal size %s to %i without changing other preferences', (terminalFontSize, expected) => {
+      expect(normalizeSettings({ ...defaultSettings, terminalFontSize })).toEqual({ ...defaultSettings, terminalFontSize: expected })
+    })
+
   it("defaults new settings to Consolas and preserves an existing font preference", () => {
     expect(defaultSettings.terminalFont).toBe("Consolas")
     const normalized = normalizeSettings({

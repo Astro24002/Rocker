@@ -43,7 +43,8 @@ export async function verifyElectron({ repository, directory, username, port, fi
   const launch = async () => {
     const app = await _electron.launch({
       executablePath: join(repository, "node_modules/electron/dist/electron"),
-      args: ["--ozone-platform=headless", "--disable-gpu", repository],
+      // The row, color and selection assertions below exercise the DOM fallback.
+      args: ["--ozone-platform=headless", "--disable-gpu", "--disable-webgl", repository],
       env: { ...process.env, SSH_AUTH_SOCK: agentSocket ?? "", XDG_CONFIG_HOME: config, XDG_CACHE_HOME: config, ELECTRON_RENDERER_URL: "" },
       timeout: 15000
     })
@@ -386,6 +387,17 @@ export async function verifyElectron({ repository, directory, username, port, fi
       await page.keyboard.press('Enter')
     }
     await commandLine('bash --noprofile --norc -i')
+    const rowHeight = () => terminalRows.locator(':scope > div').first().evaluate(row => row.getBoundingClientRect().height)
+    const shellHeight = await rowHeight()
+    await commandLine(`printf '\\033[?1049h\\033[HGRID_%s' ALT; read -r; printf '\\033[?1049lGRID_%s\\n' BACK`)
+    await terminalRows.filter({hasText:'GRID_ALT'}).waitFor()
+    const alternateHeight = await rowHeight()
+    assert.ok(alternateHeight > 0 && alternateHeight < shellHeight)
+    await page.keyboard.press('Enter')
+    await terminalRows.filter({hasText:'GRID_BACK'}).waitFor()
+    assert.equal(await rowHeight(), shellHeight)
+    assert.match(await terminalRows.textContent(), /INITIAL_local-desktop/)
+    console.log('ROCKER_GRID=PASS real-pty,dom,alternate,restore', {shellHeight,alternateHeight})
     await commandLine(`bind 'set enable-bracketed-paste on'; printf 'MODE_%s\\n' ENABLED`)
     await terminalRows.filter({hasText:'MODE_ENABLED'}).waitFor()
     await pasteBlock("printf 'BLOCK_%s\\n' FIRST\r\n\n  printf 'BLOCK_%s\\n' SECOND\n")

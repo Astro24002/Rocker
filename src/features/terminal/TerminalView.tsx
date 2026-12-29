@@ -9,6 +9,7 @@ import { readRockerTerminalTheme } from "./terminal-theme"
 import { TerminalController, type TerminalPreferences } from "./terminal-controller"
 import { useTerminalPaste } from './use-terminal-paste'
 import { highlightViewport } from './terminal-highlights'
+import { attachTerminalGrid, shellLineHeight } from './terminal-grid'
 
 function terminalFontFamily(preferred: string): string {
   const family = preferred.trim()
@@ -72,7 +73,8 @@ export function TerminalView(props: TerminalViewProps) {
       disableStdin: propsRef.current.session.state !== "connected",
       fontFamily: terminalFontFamily(propsRef.current.preferences.fontFamily),
       fontSize: propsRef.current.preferences.fontSize,
-      lineHeight: 1.25,
+      lineHeight: shellLineHeight,
+      customGlyphs: true,
       scrollback: propsRef.current.preferences.scrollback,
       theme: readRockerTerminalTheme(container)
     })
@@ -80,6 +82,7 @@ export function TerminalView(props: TerminalViewProps) {
     const fitAddon = new FitAddon()
     terminal.loadAddon(fitAddon)
     terminal.open(container)
+    const grid = attachTerminalGrid(terminal, scheduleFit)
     resettingPaste.current = false
     const searchController = new TerminalSearchController(props.session.id, createTerminalSearchAdapter(terminal))
 
@@ -88,9 +91,9 @@ export function TerminalView(props: TerminalViewProps) {
       {
         write: (bytes, done) => terminal.write(bytes, done),
         resetPasteMode: () => {
-          // A replacement shell must explicitly opt in again. Keep existing scrollback.
+          // Return a replacement shell to the normal buffer without clearing scrollback.
           resettingPaste.current = true
-          terminal.write('\x1b[?2004l', () => { if (terminalRef.current === terminal) resettingPaste.current = false })
+          terminal.write('\x1b[?47l\x1b[?2004l', () => { if (terminalRef.current === terminal) resettingPaste.current = false })
         },
         focus: () => terminal.focus(),
         dispose: () => terminal.dispose(),
@@ -105,7 +108,10 @@ export function TerminalView(props: TerminalViewProps) {
         }
       },
       {
-        fit: () => fitAddon.fit(),
+        fit: () => {
+          fitAddon.fit()
+          grid.checkCanvas()
+        },
         dimensions: () => {
           const dimensions = fitAddon.proposeDimensions()
           return dimensions ? { cols: dimensions.cols, rows: dimensions.rows } : undefined
@@ -195,6 +201,7 @@ export function TerminalView(props: TerminalViewProps) {
       container.removeEventListener('mousedown', beginSelection, true)
       document.removeEventListener('mouseup', finishSelection)
       observer?.disconnect()
+      grid.dispose()
       directoryHandler?.dispose()
       dataDisposable.dispose()
       bell.dispose()
