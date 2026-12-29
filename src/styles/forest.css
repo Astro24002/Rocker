@@ -17,15 +17,23 @@
 
 .app-shell[data-theme="forest"] .sidebar-brand > span { color: #0aa344; }
 
-/* xterm DOM fallback. Indexed colors use classes, RGB and keyword decorations
-   use inline foreground declarations. Background-only cells keep normal ink. */
-.terminal-surface[data-theme="forest"] .xterm-rows span:is(
-  [class*="xterm-fg-"], [style^="color:#"], [style*=";color:#"]
-):not(.xterm-fg-2, .xterm-fg-10, [style*="color:#64bd86" i], [style*="color:#59b97f" i],
-      [style*="color:#78cf99" i], [style*="color:#9ed56b" i]),
-[data-theme="forest"] .term-sample :is(em, span) {
-  -webkit-text-stroke: 0.32px currentColor;
+/* The DOM fallback uses indexed classes and inline RGB/keyword colors.
+   A background alone does not change the default green foreground. */
+.terminal-surface[data-theme="forest"] .xterm-rows span:not(.xterm-bold),
+[data-theme="forest"] .term-sample {
+  -webkit-text-stroke: 0.12px currentColor;
 }
+.terminal-surface[data-theme="forest"] .xterm-rows span:not(.xterm-bold):is(
+  [class*="xterm-fg-"], [style^="color:#"], [style*=";color:#"]
+):not(.xterm-fg-2, .xterm-fg-10,
+      [style^="color:#64bd86" i], [style*=";color:#64bd86" i],
+      [style^="color:#59b97f" i], [style*=";color:#59b97f" i],
+      [style^="color:#78cf99" i], [style*=";color:#78cf99" i],
+      [style^="color:#9ed56b" i], [style*=";color:#9ed56b" i]),
+[data-theme="forest"] .term-sample :is(em, span) {
+  -webkit-text-stroke: 0.20px currentColor;
+}
+[data-theme="forest"] .term-sample b { -webkit-text-stroke-width: 0; }
 .app-shell[data-theme="forest"] .nav-count { color: var(--accent); background: var(--raised); }
 .app-shell[data-theme="forest"] .sidebar [aria-current=page]:not([data-theme]),
 .sidebar [data-theme="forest"][aria-current=page] { color: var(--accent); }
