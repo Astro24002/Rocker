@@ -1,0 +1,8 @@
+{
+  "summary": "普通 SSH 与备用屏幕统一使用 1.0 行高，切换缓冲区不再因行高变化触发 PTY 重排。保留字号与渲染回退。",
+  "code": ["src/features/terminal/TerminalView.tsx", "src/features/terminal/terminal-grid.ts", "scripts/verify-electron-local.mjs"],
+  "docs": ["README.md", "README.zh-CN.md", "docs/architecture.md"],
+  "tests": ["src/features/terminal/TerminalView.test.tsx"],
+  "verification": "旧实现统一网格用例失败，修改后 TerminalView 23 项通过。npm run verify 复测通过；node scripts/verify-openssh-local.mjs --agent --electron 在 Linux 真实 PTY、DOM 回退下实测普通屏、备用屏及切回均为 15px，连续三行相对位置 0/15/30px。",
+  "risk": "Windows/macOS 高 DPI、硬件 WebGL 及不同字体的实际字形边界待验。无新增配置项。"
+}
