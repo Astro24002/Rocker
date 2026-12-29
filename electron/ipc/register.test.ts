@@ -34,6 +34,8 @@ import { ipcChannels } from "./bridge-contract"
 import { registerIpcHandlers, type IpcDependencies } from "./register"
 import { sameRuntimeOwner, type RuntimeOwner } from "../runtime/owner"
 import { HostStore } from "../storage/host-store"
+import type { HostPreview } from '../../src/shared/host-import'
+import { HostMutationJournal } from '../storage/host-mutation-journal'
 import { SettingsStore, defaultSettings } from "../storage/settings-store"
 import { DiagnosticLogger } from "../diagnostics/diagnostic-logger"
 import type { HostProfile } from "../storage/types"
@@ -1182,39 +1184,121 @@ describe("registerIpcHandlers", () => {
     expect(harness.hosts.duplicate).toHaveBeenCalledWith("host-a")
   })
 
+  it.for([',', '\t'])('recognizes a host table by content without writing credentials or hosts: %j', async (separator, { onTestFinished }) => {
+    const directory = await mkdtemp(join(tmpdir(), 'rocker-table-'))
+    onTestFinished(() => rm(directory, { recursive: true, force: true }))
+    const input = join(directory, 'inventory.csv')
+    await writeFile(input, '\uFEFF' + ['Groups,Label,Tags,Notes,Hostname/IP,Protocol,Port,Username,Password,KeyPath,Passphrase',
+      'team,Lab,tag,internal,node.example,ssh,,dev,fixture-only,,'].map(line => line.replaceAll(',', separator)).join('\r\n'))
+    const harness = createHarness()
+    harness.settings.get.mockResolvedValue(settingsSnapshot())
+    electron.dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [input] })
+    registerIpcHandlers(harness.dependencies)
+    const result = await invokeFrom(21, ipcChannels.hostsImport)
+    expect(result).toMatchObject({ type: separator === ',' ? 'CSV' : 'TSV', rows: [
+      { name: 'Lab', host: 'node.example', port: '22', username: 'dev', hasPassword: true }
+    ] })
+    expect(JSON.stringify(result)).not.toContain('fixture-only')
+    expect(harness.hosts.save).not.toHaveBeenCalled()
+    expect(harness.credentials.set).not.toHaveBeenCalled()
+  })
+
+  it.for(['default', 'opt-in', 'replace-key', 'rollback'])('isolates single-file imports and protects secrets: %s', async (mode, { onTestFinished }) => {
+    const directory = await mkdtemp(join(tmpdir(), 'rocker-import-'))
+    onTestFinished(() => rm(directory, { recursive: true, force: true }))
+    const input = join(directory, 'hosts.csv'), key = join(directory, 'original-key')
+    const replacement = join(directory, 'replacement-key')
+    await Promise.all([writeFile(key, 'fixture'), writeFile(replacement, 'fixture'), writeFile(input,
+      'Label,Hostname/IP,Username,Password,KeyPath,Passphrase,Notes,Protocol\n' +
+      `Lab,box.example,dev," padded ","${key}",key-secret,"a,b",ssh\n` +
+      'Other,other.example,dev,not-selected,,,,ssh\nBlocked,node.example,dev,,,,,rdp')])
+    const harness = createHarness()
+    const hosts = new HostStore(join(directory, 'rocker.json'))
+    harness.dependencies.hosts = hosts
+    harness.dependencies.hostChanges = new HostMutationJournal(directory)
+    const write = vi.fn(async () => {
+      if (mode === 'rollback') throw new Error('fixture failure')
+      return { imported: [], skippedExisting: [] }
+    })
+    harness.dependencies.credentials.importValues = write
+    harness.settings.get.mockResolvedValue(settingsSnapshot())
+    electron.dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [input] })
+    registerIpcHandlers(harness.dependencies)
+    const open = () => invokeFrom(21, ipcChannels.hostsImport) as Promise<HostPreview>
+    const previous = await open(), preview = await open()
+    expect(JSON.stringify(preview)).not.toMatch(/original-key|padded|key-secret|not-selected/)
+    const request = { token: preview.token, selected: [preview.rows[0]], includeCredentials: mode !== 'default' }
+    const submit = (changes = {}) => invokeFrom(21, ipcChannels.hostsImportCommit, { ...request, ...changes })
+    await expect(submit({ token: previous.token })).rejects.toThrow('expired')
+    await expect(invokeFrom(22, ipcChannels.hostsImportCommit, request)).rejects.toThrow('expired')
+    electron.dialog.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [input, input] })
+    await expect(open()).rejects.toThrow('Single file')
+    for (const selected of [[preview.rows[2]], [preview.rows[0], preview.rows[0]], [{ ...preview.rows[0], keyToken: 'forged' }]]) {
+      await expect(submit({ selected })).rejects.toThrow()
+    }
+    expect(write).not.toHaveBeenCalled()
+    if (mode === 'rollback') {
+      await expect(submit()).rejects.toThrow('Cannot commit')
+      expect(await hosts.list()).toEqual([])
+      expect(write).toHaveBeenCalledOnce()
+      return
+    }
+    if (mode === 'replace-key') {
+      electron.dialog.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [replacement] })
+      const choice = await invokeFrom(21, ipcChannels.hostsImportKey, preview.token) as { token: string }
+      request.selected[0].keyToken = choice.token
+    }
+    const result = await submit()
+    expect(JSON.stringify(result)).not.toMatch(/original-key|replacement-key|padded|key-secret/)
+    const [saved] = await hosts.list()
+    expect(saved).toMatchObject({ name: 'Lab', identityFile: mode === 'replace-key' ? replacement : key, notes: 'a,b' })
+    expect(await readFile(join(directory, 'rocker.json'), 'utf8')).not.toMatch(/padded|key-secret|not-selected/)
+    if (mode === 'default') expect(write).not.toHaveBeenCalled()
+    else expect(write).toHaveBeenCalledWith({ [`${saved.id}:password`]: ' padded ',
+      ...(mode === 'opt-in' ? { [`${saved.id}:passphrase`]: 'key-secret' } : {}) })
+  })
+
   it.each(["confirm", "cancel", "changed", "concurrent", "blocked", "stale"] as const)("previews SSH config before writes: %s", async mode => {
     const directory = await mkdtemp(join(tmpdir(), "rocker-ssh-preview-"))
     try {
       const input = join(directory, "config")
-      await writeFile(input, "Host box\nUser dev\nIdentityFile ~/.ssh/secret" + (mode === "blocked" ? "\nProxyJump box" : ""))
+      const key = join(directory, 'secret')
+      await writeFile(key, 'placeholder')
+      await writeFile(input, `Host box\nUser dev\nIdentityFile "${key}"` + (mode === "blocked" ? "\nProxyJump box" : ""))
       const harness = createHarness()
       const hosts = new HostStore(join(directory, "hosts.json"))
       harness.dependencies.hosts = hosts
       harness.settings.get.mockResolvedValue(settingsSnapshot())
       electron.BrowserWindow.fromWebContents.mockReturnValue(harness.owner)
       electron.dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [input] })
-      electron.dialog.showMessageBox.mockResolvedValue({ response: 0 }).mockImplementationOnce(async () => {
-        if (mode === "changed") await writeFile(input, "Host changed")
-        if (mode === "concurrent") await hosts.importOpenSSHConfig("Host other")
-        if (mode === "stale") harness.windows.currentOwnerForWebContents.mockReturnValue(owner21Generation2)
-        return { response: mode === "cancel" ? 0 : 1 }
-      })
       registerIpcHandlers(harness.dependencies)
-      const result = invokeFrom(21, ipcChannels.hostsImport)
-      if (mode === "stale") await expect(result).rejects.toThrow("replaced")
-      else await result
-      expect((await hosts.list()).map(host => host.name)).toEqual(mode === "confirm" ? ["box"] : mode === "concurrent" ? ["other"] : [])
-      const options = electron.dialog.showMessageBox.mock.calls[0][1]
-      expect(options.detail).not.toContain("secret")
-      expect(options.detail).toContain(mode === "blocked" ? "line 4" : "dev@box:22")
+      const opening = invokeFrom(21, ipcChannels.hostsImport)
+      if (mode === 'blocked') {
+        await expect(opening).rejects.toThrow('line 4')
+        expect(await hosts.list()).toEqual([])
+        return
+      }
+      const preview = await opening as HostPreview
+      expect(preview.rows).toMatchObject([{ host: 'box', username: 'dev', port: '22', keyAvailable: true }])
+      expect(JSON.stringify(preview)).not.toContain('secret')
+      expect(await hosts.list()).toEqual([])
+      if (mode === 'changed') await writeFile(input, 'Host changed')
+      if (mode === 'concurrent') await hosts.importOpenSSHConfig('Host other')
+      if (mode === 'stale') harness.windows.currentOwnerForWebContents.mockReturnValue(owner21Generation2)
+      if (mode === 'cancel') await invokeFrom(21, ipcChannels.hostsImportCancel, preview.token)
+      const request = { token: preview.token, selected: preview.rows, includeCredentials: false }
+      const result = invokeFrom(21, ipcChannels.hostsImportCommit, request)
       if (mode === "confirm") {
         const imported = await result
         expect(imported).toMatchObject([{ name: "box", hasIdentityFile: true }])
         expect(JSON.stringify(imported)).not.toContain("secret")
         expect((await hosts.list())[0].identityFile).toMatch(/secret$/)
-        await invokeFrom(21, ipcChannels.hostsImport)
+        await expect(invokeFrom(21, ipcChannels.hostsImportCommit, request)).rejects.toThrow('expired')
+        const repeated = await invokeFrom(21, ipcChannels.hostsImport) as HostPreview
+        await expect(invokeFrom(21, ipcChannels.hostsImportCommit, { ...request, token: repeated.token })).rejects.toThrow()
         expect(await hosts.list()).toHaveLength(1)
-      }
+      } else await expect(result).rejects.toThrow()
+      expect((await hosts.list()).map(host => host.name)).toEqual(mode === 'confirm' ? ['box'] : mode === 'concurrent' ? ['other'] : [])
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
@@ -1234,16 +1318,15 @@ describe("registerIpcHandlers", () => {
     harness.settings.get.mockResolvedValue(settingsSnapshot())
     electron.BrowserWindow.fromWebContents.mockReturnValue(harness.owner)
     electron.dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [input] })
-    for (const response of [2, 2, 1, 2]) electron.dialog.showMessageBox.mockResolvedValueOnce({ response })
-    electron.dialog.showMessageBox.mockImplementationOnce(async () => {
-      if (changed) await writeFile(included, text + "\n# edit")
-      return { response: 1 }
-    })
     registerIpcHandlers(harness.dependencies)
-    await invokeFrom(21, ipcChannels.hostsImport)
-    const detail = electron.dialog.showMessageBox.mock.calls[4][1].detail
-    expect(detail).toContain("via jump")
-    expect(detail).not.toContain("skip")
+    const preview = await invokeFrom(21, ipcChannels.hostsImport) as HostPreview
+    expect(preview.rows[1].via.map(i => preview.rows[i].name)).toEqual(['jump'])
+    const request = { token: preview.token, selected: [preview.rows[1]], includeCredentials: false }
+    await expect(invokeFrom(21, ipcChannels.hostsImportCommit, request)).rejects.toThrow()
+    if (changed) await writeFile(included, text + '\n# edit')
+    const result = invokeFrom(21, ipcChannels.hostsImportCommit, { ...request, selected: preview.rows.slice(0, 2) })
+    if (changed) await expect(result).rejects.toThrow()
+    else expect(JSON.stringify(await result)).not.toContain('skip')
     const profiles = await hosts.list()
     expect(profiles.map(profile => profile.name)).toEqual(changed ? [] : ["jump", "app"])
     if (!changed) expect(profiles[1].ssh?.jumpHostIds).toEqual([profiles[0].id])

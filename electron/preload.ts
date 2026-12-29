@@ -46,7 +46,10 @@ const bridge: RockerBridge = {
     duplicate: (id) => ipcRenderer.invoke(ipcChannels.hostsDuplicate, id),
     setFavorite: (id, favorite) => ipcRenderer.invoke(ipcChannels.hostsSetFavorite, id, favorite),
     remove: (id) => ipcRenderer.invoke(ipcChannels.hostsRemove, id),
-    importSshConfig: () => ipcRenderer.invoke(ipcChannels.hostsImport),
+    previewImport: () => ipcRenderer.invoke(ipcChannels.hostsImport),
+    chooseImportKey: token => ipcRenderer.invoke(ipcChannels.hostsImportKey, token),
+    commitImport: request => ipcRenderer.invoke(ipcChannels.hostsImportCommit, request),
+    cancelImport: token => ipcRenderer.invoke(ipcChannels.hostsImportCancel, token),
     testConnection: (id) => ipcRenderer.invoke(ipcChannels.hostsTestConnection, id)
   },
   sessions: {

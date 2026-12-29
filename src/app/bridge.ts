@@ -151,7 +151,10 @@ function createBrowserPreviewBridge(): RockerBridge {
         return toRendererHost(updated)
       },
       remove: async (id) => { mockHosts = mockHosts.filter((host) => host.id !== id) },
-      importSshConfig: async () => [],
+      previewImport: async () => { throw new Error('Desktop only') },
+      chooseImportKey: async () => undefined,
+      commitImport: async () => { throw new Error('Desktop only') },
+      cancelImport: async () => undefined,
       testConnection: async (id) => {
         if (!mockHosts.some((host) => host.id === id)) return { status: "failed", reason: "configuration" }
         return { status: "reachable", latencyMs: 24 }

@@ -98,7 +98,7 @@ export const zhCN = {
   "hosts.emptyTitle": "从这里开始终端会话",
   "hosts.emptyBody": "添加主机，在 Rocker 中打开安全的 SSH 会话。",
   "hosts.add": "添加主机",
-  "hosts.import": "导入 SSH 配置",
+  "hosts.import": "导入主机",
   "hosts.recent": "最近主机",
   "hosts.allHosts": "所有主机",
   "hosts.favorites": "收藏",

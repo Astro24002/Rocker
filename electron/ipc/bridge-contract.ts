@@ -179,7 +179,10 @@ export interface RockerBridge {
     duplicate(id: string): Promise<BootstrapHostProfile>
     setFavorite(id: string, favorite: boolean): Promise<BootstrapHostProfile>
     remove(id: string): Promise<void>
-    importSshConfig(): Promise<BootstrapHostProfile[]>
+    previewImport(): Promise<import('../../src/shared/host-import').HostPreview | undefined>
+    chooseImportKey(token: string): Promise<{ token: string; file: string } | undefined>
+    commitImport(request: import('../../src/shared/host-import').ImportRequest): Promise<BootstrapHostProfile[]>
+    cancelImport(token: string): Promise<void>
     testConnection(id: string): Promise<ConnectionTestResult>
   }
   sessions: {
@@ -289,6 +292,9 @@ export const ipcChannels = {
   hostsSetFavorite: "rocker:hosts:set-favorite",
   hostsRemove: "rocker:hosts:remove",
   hostsImport: "rocker:hosts:import",
+  hostsImportKey: 'rocker:hosts:import-key',
+  hostsImportCommit: 'rocker:hosts:import-commit',
+  hostsImportCancel: 'rocker:hosts:import-cancel',
   hostsTestConnection: "rocker:hosts:test-connection",
   sessionOpen: "rocker:sessions:open",
   sessionWrite: "rocker:sessions:write",

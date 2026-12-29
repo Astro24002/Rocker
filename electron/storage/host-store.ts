@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { hostNameKey } from '../../src/shared/host-import'
 import { parseOpenSSHConfig } from "../ssh/config-import"
 import { assertNotReferenced, validateRoutes, validSshOptions } from "../ssh/route-plan"
 import { homedir } from "node:os"
@@ -9,9 +10,7 @@ import type { HostCharset, HostEnvironment, HostPlatform, HostProfile, HostTheme
 
 const defaultDocument: StoredHostDocument = { hosts: [] }
 
-export function hostNameKey(name: string): string {
-  return name.trim().normalize("NFKC").toLowerCase()
-}
+export { hostNameKey }
 
 export function uniqueHostName(name: string, existingNames: Iterable<string>): string {
   const base = name.trim().slice(0, 256).trimEnd()
@@ -149,6 +148,21 @@ export class HostStore {
       const next = normalizeHostDocument(document) ?? structuredClone(defaultDocument)
       assertNotReferenced(next.hosts, id)
       return { ...next, hosts: next.hosts.filter((host) => host.id !== id) }
+    })
+  }
+
+  public async appendReviewed(profiles: HostProfile[], expected: HostProfile[]): Promise<void> {
+    await this.store.update(document => {
+      if (JSON.stringify(document.hosts) !== JSON.stringify(expected)) throw new Error('Host list changed since preview')
+      const hosts = [...document.hosts]
+      for (const profile of profiles) {
+        const next = normalizeHostProfile(profile)
+        if (!next) throw new Error('Invalid host')
+        assertUniqueHostName(hosts, next)
+        hosts.push(next)
+      }
+      validateRoutes(hosts)
+      return { ...document, hosts }
     })
   }
 

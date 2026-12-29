@@ -1913,7 +1913,7 @@ describe("desktop workspace shell", () => {
     const addButtons = await screen.findAllByRole("button", { name: "Add Host" })
     expect(addButtons.length).toBeGreaterThan(0)
     addButtons.forEach((button) => expect(button).toBeDisabled())
-    expect(screen.getByRole("button", { name: "Import SSH config" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Import Hosts" })).toBeDisabled()
     fireEvent.click(screen.getByRole("button", { name: "SFTP" }))
     fireEvent.click(screen.getByRole("button", { name: /^Left pane source:/ }))
     expect(screen.queryByRole("option", { name: /G11/ })).toBeNull()
@@ -2922,7 +2922,10 @@ function createBridge() {
       duplicate: vi.fn(async (id: string): Promise<HostProfile> => ({ ...host, id, name: `${host.name} copy` })),
       setFavorite: vi.fn(async (id: string, favorite: boolean): Promise<HostProfile> => ({ ...host, id, favorite })),
       remove: vi.fn(async () => undefined),
-      importSshConfig: vi.fn(async () => []),
+      previewImport: vi.fn(),
+      chooseImportKey: vi.fn(),
+      commitImport: vi.fn(),
+      cancelImport: vi.fn(),
       testConnection: vi.fn(async () => ({ status: "reachable" as const, latencyMs: 24 }))
     },
     sessions: {

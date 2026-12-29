@@ -7,6 +7,7 @@ import { WindowChrome } from "../components/WindowChrome"
 import { sessionViewAction } from "../components/session-view-action"
 import { HostEditor } from "../features/hosts/HostEditor"
 import { HostList } from "../features/hosts/HostList"
+import { ImportHosts } from '../features/hosts/ImportHosts'
 import { directLabel, hostForSshTarget, matchingHosts, parseSshCommand, upsertHost } from "../features/hosts/host-state"
 import { HistoryView } from "../features/history/HistoryView"
 import { PortsView } from "../features/ports/PortsView"
@@ -102,6 +103,7 @@ function Workspace() {
   const refreshVisibleHistory = useRef<() => void>(() => undefined)
   const [editor, setEditor] = useState<{ open: boolean; profile?: HostProfile; connectOnSave?: boolean }>({ open: false })
   const [lastDirectHost, setLastDirectHost] = useState<{id:string}>()
+  const [importingHosts, setImportingHosts] = useState(false)
   const navigation = useWorkspaceNavigation()
   const { workspace, activeNav, activeSession, forwardingTarget, dispatch: navigate } = navigation
   const bootstrap = useAppBootstrap(bridge, navigation)
@@ -285,7 +287,7 @@ function Workspace() {
       })}
       onImport={() => {
         if (!capabilities.hostMutationsAvailable) return
-        void bridge.hosts.importSshConfig().then(() => bridge.hosts.list()).then(setHosts).catch(() => undefined)
+        setImportingHosts(true)
       }}
     />
   )
@@ -398,6 +400,7 @@ function Workspace() {
         settings.globalThemeId ?? "forest"
       )}
       <HostEditor open={editor.open} identities={bridge.identities} profile={editor.profile} connectOnSave={editor.connectOnSave} hosts={hosts} themeOverride={editor.profile ? settings.hostThemeOverrides?.[editor.profile.id] ?? "" : ""} themeDisabled={!settingsMutationsAvailable} onClose={() => { cancelFirstLogin(); setEditor({ open: false }) }} onSave={saveHost} onChooseIdentityFile={bridge.hosts.chooseIdentityFile} />
+      {importingHosts && <ImportHosts api={bridge.hosts} onClose={() => setImportingHosts(false)} onImported={setHosts} />}
       <CommandPalette open={paletteOpen} context={commandContext} onClose={() => setPaletteOpen(false)} onRestoreFocus={restorePaletteFocus} />
       {!paletteOpen && terminalContextMenu && terminalMenuSession && <TerminalContextMenu open x={terminalContextMenu.x} y={terminalContextMenu.y} context={terminalMenuContext} onClose={closeTerminalContextMenu} onRestoreFocus={(request) => {
         if (request === "terminal.focus") return

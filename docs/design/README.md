@@ -24,6 +24,7 @@
 | PF 远程服务 | [探测弹窗与状态列](specs/2026-12-27-pf-service-discovery.md) | [实施与验收](plans/2026-12-27-pf-service-discovery.md)，主干未发布 |
 | PF 主机详情 | [区间筛选与文字开关](specs/2026-12-27-pf-detail.md) | [实施与验收](plans/2026-12-27-pf-detail.md)，主干未发布 |
 | Windows 标题栏与多屏窗口 | [手势和显示器选择](specs/2026-12-27-rocker-window-titlebar.md) | [实施与验收](plans/2026-12-27-rocker-window-titlebar.md)，主干未发布 |
+| Hosts 单文件导入 | [导入与纠错](specs/2026-12-29-rocker-import-hosts.md) | [实施与验收](plans/2026-12-29-rocker-import-hosts.md)，主干未发布 |
 | Hosts 主机管理与 SSH 快速连接 | [已确认的交互与验收范围](specs/2026-12-26-rocker-hosts-quick-connect.md) | [实施与验收](plans/2026-12-26-rocker-hosts-quick-connect.md)，主干未发布 |
 | 进程与连接边界 | [架构升级](specs/2026-12-17-rocker-v0.8.2-architecture.md) | [本机验证](../releases/2026-12-17-v0.8.2-local-verification.md) |
 | SSH 与文件传输 | [可靠性](specs/2026-12-17-rocker-ssh-and-transfer-reliability.md) | [分批实施](plans/2026-12-17-rocker-ssh-and-transfer-delivery.md) |
