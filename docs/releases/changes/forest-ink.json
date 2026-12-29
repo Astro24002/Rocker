@@ -6,11 +6,11 @@
     "src/features/hosts/HostEditor.tsx", "src/features/hosts/import-hosts.css", "src/features/ports/forwarding.css", "src/features/settings/SettingsView.tsx",
     "src/features/settings/ThemePreview.tsx", "src/features/terminal/forest-ink.ts", "src/i18n/en.ts", "src/i18n/zh-CN.ts", "src/styles/components.css", "src/styles/forest.css", "src/styles/tokens.css"
   ],
-  "docs": ["README.md", "README.zh-CN.md", "docs/architecture.md"],
+  "docs": ["README.md", "README.zh-CN.md", "docs/architecture.md", "CONTRIBUTING.md"],
   "tests": [
     "electron/ipc/register.test.ts", "electron/storage/settings-store.test.ts", "src/app/App.test.tsx", "src/components/Sidebar.test.tsx", "src/features/hosts/HostEditor.test.tsx",
     "src/features/settings/SettingsView.test.tsx", "src/features/settings/ThemePreview.test.tsx", "src/features/terminal/terminal-theme.test.ts", "src/features/terminal/forest-ink.test.ts", "src/styles/ui-quality.test.ts"
   ],
-  "verification": "npm run verify 通过，1546 项通过、独立长测跳过，12 个历史版本存储往返通过。node scripts/verify-openssh-local.mjs --agent --electron 通过。Chromium 软件 WebGL 已检查 1x、2x。首次失败与复验见 docs/design/plans/2026-12-29-forest-ink.md。",
+  "verification": "首次 CI 52520761091 复现 PF 查询未完成时的会话关闭测试竞争；控制查询时机并覆盖取消和确认后，npm run verify 通过，1547 项通过、独立长测跳过，12 个历史版本存储往返通过。node scripts/verify-openssh-local.mjs --agent --electron 通过。Chromium 软件 WebGL 已检查 1x、2x。首次失败与复验见 docs/design/plans/2026-12-29-forest-ink.md。",
   "risk": "下一次设置写入后旧主题选择不再保留。升级 xterm 时需复核字形适配。Windows、macOS、硬件 WebGL 及外部主机未验，未随包分发字体。"
 }
