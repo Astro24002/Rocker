@@ -42,6 +42,14 @@ Add a named key in **Settings → Credentials**, then choose **Set a key** on a 
 
 Eight dots indicate a saved password, regardless of its length. The eye shows it for up to ten seconds in the active window. Viewing alone does not change it. The Favorites filter and sort order persist across restarts.
 
+## Import Hosts on main (unreleased)
+
+In **Hosts → Import Hosts**, choose one UTF-8 OpenSSH config, CSV or TSV file (up to 2 MiB and 256 hosts). Format detection uses the contents, not the extension. Changing the file replaces the preview. OpenSSH `Include` still resolves within the allowed directories.
+
+Tables require `Label` and `Hostname/IP` headers. Add `Username`, `Port` (default 22), `Protocol` (SSH only), `Notes`, `KeyPath`, `Password` and `Passphrase` as needed. Groups and tags are ignored. Use a local absolute key path or `~/`. Fix fields in the preview, choose a missing key, or rename duplicates individually or in bulk. Existing hosts are never overwritten. Only checked, valid rows are saved; no connection is made.
+
+Passwords and passphrases are excluded unless you opt in and confirm. Only use trusted files. The source file remains unchanged and may contain plaintext secrets. A key path check does not verify authentication.
+
 ## SSH terminal on main (unreleased)
 
 Selecting text copies it. Right-click pastes; Shift + right-click opens the menu. To copy manually, turn off **Select text to copy & right-click to paste** under **Settings → Terminal** and confirm. Selected text, including sensitive output, can reach the system clipboard.

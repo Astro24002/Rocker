@@ -96,7 +96,7 @@ export const en = {
   "hosts.emptyTitle": "Your terminal starts here",
   "hosts.emptyBody": "Add a Host to open a secure SSH session in Rocker.",
   "hosts.add": "Add Host",
-  "hosts.import": "Import SSH config",
+  "hosts.import": "Import Hosts",
   "hosts.recent": "Recent Hosts",
   "hosts.allHosts": "All Hosts",
   "hosts.favorites": "Favorites",

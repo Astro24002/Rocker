@@ -703,6 +703,28 @@ export async function verifyElectron({ repository, directory, username, port, fi
     const result = await reopened.page.evaluate(id => window.rocker.hosts.testConnection(id), profile.id)
     assert.equal(result.status, "reachable", result.reason)
     const direct = reopened.page
+    const inventory = join(directory, 'inventory.csv')
+    await writeFile(inventory, 'Label\tHostname/IP\tUsername\tPort\tPassword\nFixture\tnode.example\tops\t70000\timport-fixture-only')
+    await reopened.app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+    }, inventory)
+    await direct.getByRole('button', { name: 'Import Hosts' }).click()
+    await direct.getByRole('button', { name: 'Choose file' }).click()
+    await direct.getByText('TSV', { exact: true }).waitFor()
+    const importPort = direct.getByLabel('Port · Line 2')
+    await importPort.fill('2222')
+    await importPort.press('Enter')
+    await direct.getByRole('button', { name: /Rename all duplicates/ }).click()
+    await direct.getByLabel(/Include passwords/).check()
+    await direct.getByRole('button', { name: 'Import 1 host' }).click()
+    await direct.getByRole('button', { name: 'Confirm import' }).click()
+    await direct.getByRole('button', { name: 'Fixture (1), SSH, ops' }).waitFor()
+    const imported = await direct.evaluate(async () => (await window.rocker.hosts.list()).find(h => h.name === 'Fixture (1)'))
+    assert.equal(imported.port, 2222)
+    assert.equal(await direct.evaluate(id => window.rocker.identities.hasPassword(id), imported.id), true)
+    for (const file of ['rocker.json', 'vault.json']) assert.ok(!(await readFile(join(userData, file), 'utf8')).includes('import-fixture-only'))
+    await direct.evaluate(id => window.rocker.hosts.remove(id), imported.id)
+    console.log('ROCKER_HOST_IMPORT=PASS tsv,edit,rename,confirm,vault')
     // Keep the trusted endpoint but make the fixture account a new target.
     await direct.evaluate(async () => {
       for (const host of await window.rocker.hosts.list()) await window.rocker.hosts.save({ profile: { ...host, username:'other' } })
