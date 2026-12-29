@@ -2598,14 +2598,14 @@ describe("desktop workspace shell", () => {
     const fontSize = screen.getByRole("spinbutton", { name: "Font size" })
 
     fireEvent.change(fontSize, { target: { value: "999" } })
-    expect(fontSize).toHaveValue(24)
-    expect(terminalHarness.controller.applyPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ fontSize: 24 }))
+    expect(fontSize).toHaveValue(18)
+    expect(terminalHarness.controller.applyPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ fontSize: 18 }))
 
     fireEvent.change(fontSize, { target: { value: "" } })
     expect(fontSize).toHaveValue(null)
     fireEvent.blur(fontSize)
-    expect(fontSize).toHaveValue(10)
-    expect(terminalHarness.controller.applyPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ fontSize: 10 }))
+    expect(fontSize).toHaveValue(12)
+    expect(terminalHarness.controller.applyPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ fontSize: 12 }))
   })
 
   it("opens mixed SSH, SFTP, and PF sessions for the same host without extra reconnects", async () => {

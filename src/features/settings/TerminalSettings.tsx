@@ -3,7 +3,7 @@ import { Check, ChevronDown, ChevronRight, Minus, Plus } from 'lucide-react'
 import type { AppSettings } from '../../app/types'
 import { useI18n } from '../../i18n'
 import { TerminalDialog } from '../../components/TerminalDialog'
-import { keywordColors, platformScript, terminalDefaults, terminalTypes } from '../../shared/terminal-settings'
+import { keywordColors, platformScript, terminalDefaults, terminalFontSizeRange, terminalTypes } from '../../shared/terminal-settings'
 import './terminal-settings.css'
 
 interface Props {
@@ -74,6 +74,7 @@ const scrollback = [1000, 5000, 10000, 25000, 50000] as const
 function FontCard({ settings, disabled, onUpdate }: Props) {
   const {t} = useI18n()
   const {terminalFont: font, terminalFontSize: size} = settings
+  const { min, max } = terminalFontSizeRange
   const [missing, setMissing] = useState(false)
   useEffect(() => {
     if (typeof FontFace === 'undefined') return
@@ -89,9 +90,9 @@ function FontCard({ settings, disabled, onUpdate }: Props) {
       <Choice compact title={t('settings.terminalFont')} disabled={disabled} options={fonts.includes(font) ? fonts : [font, ...fonts]}
         value={font} change={terminalFont => onUpdate({ terminalFont })}/>
       <span>{t('settings.fontSize')}</span>
-      <button aria-label={t('settings.smaller')} disabled={disabled || size <= 10} onClick={() => updateSize(size - 1)}><Minus size={17}/></button>
-      <NumberInput title={t('settings.fontSize')} value={size} change={updateSize} min={10} max={24} disabled={disabled}/>
-      <button aria-label={t('settings.larger')} disabled={disabled || size >= 24} onClick={() => updateSize(size + 1)}><Plus size={17}/></button>
+      <button aria-label={t('settings.smaller')} disabled={disabled || size <= min} onClick={() => updateSize(size - 1)}><Minus size={17}/></button>
+      <NumberInput title={t('settings.fontSize')} value={size} change={updateSize} min={min} max={max} disabled={disabled}/>
+      <button aria-label={t('settings.larger')} disabled={disabled || size >= max} onClick={() => updateSize(size + 1)}><Plus size={17}/></button>
     </div>
     <div className="term-sample" style={{fontFamily:`${font}, monospace`, fontSize:size}}>
       <div><b>rock@G11</b>:<em>~/rocker</em>$ ssh root@192.0.2.11 -p 27001</div>

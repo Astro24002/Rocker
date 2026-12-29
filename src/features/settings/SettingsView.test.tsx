@@ -41,6 +41,25 @@ describe("SettingsView", () => {
     expect(screen.getByRole("combobox", { name: "Terminal font" })).toHaveValue("Consolas")
   })
 
+  it.each([12, 18])('enforces terminal size bounds at %ipx without adding a line height control', size => {
+    const onUpdate = vi.fn()
+    render(<I18nProvider><SettingsView locale="en" settings={{ ...settings, terminalFontSize: size }}
+      onLocaleChange={vi.fn()} onUpdate={onUpdate} onExportDiagnostics={vi.fn(async () => ({ canceled: true }))} /></I18nProvider>)
+    fireEvent.click(screen.getByRole('tab', { name: 'Terminal' }))
+    const input = screen.getByRole('spinbutton', { name: 'Font size' })
+    expect(input).toHaveAttribute('min', '12')
+    expect(input).toHaveAttribute('max', '18')
+    expect(screen.queryByLabelText(/line height/i)).not.toBeInTheDocument()
+    const smaller = screen.getByRole('button', { name: 'Decrease font size' })
+    const larger = screen.getByRole('button', { name: 'Increase font size' })
+    expect(size === 12 ? smaller : larger).toBeDisabled()
+    fireEvent.click(size === 12 ? larger : smaller)
+    expect(onUpdate).toHaveBeenCalledWith({ terminalFontSize: size === 12 ? 13 : 17 })
+    fireEvent.change(input, { target: { value: size === 12 ? '24' : '10' } })
+    fireEvent.blur(input)
+    expect(onUpdate).toHaveBeenLastCalledWith({ terminalFontSize: size === 12 ? 18 : 12 })
+  })
+
   it("keeps diagnostics available while disabling setting mutations", () => {
     const onUpdate = vi.fn()
     const onLocaleChange = vi.fn()

@@ -66,6 +66,7 @@ const APPROVED_DEV_DEPENDENCY_KEYS = [
   "@vitejs/plugin-react",
   "@xterm/addon-fit",
   "@xterm/addon-search",
+  "@xterm/addon-webgl",
   "@xterm/xterm",
   "electron",
   "electron-builder",
