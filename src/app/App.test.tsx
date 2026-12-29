@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import type { ReactNode } from "react"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import type {
   AppBootstrapSnapshot,
   BootstrapHostProfile,
@@ -1442,11 +1442,19 @@ describe("desktop workspace shell", () => {
     expect(surface.focus).not.toHaveBeenCalled()
   })
 
-  it("records successful existing-session activation, removes closed recency, and never persists it", async () => {
-    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshotWithTwoSessions(host.id)))
+  it.each([true, false])("records activation and removes recency only after close (PF snapshot pending: %s)", async pending => {
+    const snapshot = workspaceSnapshotWithTwoSessions(host.id)
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], snapshot))
+    let finishOverview!: () => void
+    const overview = new Promise<ForwardingProfileView[]>(resolve => { finishOverview = () => resolve([]) })
+    bridge.ports.listOverview.mockReturnValue(overview)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    onTestFinished(() => { confirm.mockRestore(); finishOverview() })
     render(<App />)
 
     await waitFor(() => expect(workspace().sessions).toHaveLength(2))
+    await waitFor(() => expect(bridge.ports.listOverview).toHaveBeenCalled())
+    if (!pending) await act(async () => { finishOverview() })
     fireEvent.click(screen.getByRole("button", { name: "SSH G11 copy" }))
     openPaletteShortcut()
     expect(screen.getByText("Recent Sessions")).toBeInTheDocument()
@@ -1455,8 +1463,20 @@ describe("desktop workspace shell", () => {
     fireEvent.keyDown(screen.getByRole("searchbox", { name: "Search commands" }), { key: "Escape" })
     fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11 copy" }))
     fireEvent.click(screen.getByRole("menuitem", { name: "Close" }))
+    if (pending) {
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Could not check all background tasks'))
+      expect(bridge.sessions.close).not.toHaveBeenCalled()
+      expect(workspace().sessions).toHaveLength(2)
+      openPaletteShortcut()
+      expect(screen.getByRole('option', {name:'G11 copy'})).toBeInTheDocument()
+      fireEvent.keyDown(screen.getByRole('searchbox', {name:'Search commands'}), {key:'Escape'})
+      fireEvent.contextMenu(screen.getByRole('button', {name:'SSH G11 copy'}))
+      fireEvent.click(screen.getByRole('menuitem', {name:'Close'}))
+    }
 
     await waitFor(() => expect(workspace().sessions).toHaveLength(1))
+    expect(confirm).toHaveBeenCalledTimes(pending ? 2 : 0)
+    expect(bridge.sessions.close).toHaveBeenCalledExactlyOnceWith(snapshot.sessions[1].sessionId)
     openPaletteShortcut()
     expect(screen.queryByRole("option", { name: "G11 copy" })).not.toBeInTheDocument()
     for (const [payload] of bridge.workspace.save.mock.calls as unknown as Array<[Record<string, unknown>]>) expect(payload).not.toHaveProperty("recentSessions")
