@@ -253,7 +253,6 @@ textarea:focus-visible {
   font: 600 12px/16px Consolas, monospace;
   text-align: center;
 }
-[data-theme="paper"] .nav-count { color: var(--accent); }
 .sidebar[data-compact="true"] .nav-count { top: 0; right: 3px; }
 
 .nav-item > svg {
@@ -862,6 +861,7 @@ textarea:focus-visible {
 
 .sftp-pane-titlebar {
   position: relative;
+  min-height: 58px;
   z-index: 3;
   display: flex;
   min-width: 0;
@@ -928,9 +928,44 @@ textarea:focus-visible {
 
 .sftp-pane-controls {
   display: flex;
-  flex: 0 0 auto;
+  flex: 1;
+  min-width: 0;
   align-items: center;
-  gap: 2px;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Let a long session title truncate before it crowds out the search input. */
+.sftp-pane-title + .sftp-pane-controls { min-width: 280px; }
+
+.sftp-pane-controls .text-switch {
+  --sheet: var(--sftp-pane);
+  --signal: var(--sftp-text-secondary);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  cursor: pointer;
+}
+
+.sftp-pane-controls .text-switch[aria-checked=true] { --signal: var(--accent); }
+
+.sftp-refresh {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  padding: 0;
+  background: transparent;
+  color: var(--sftp-text-secondary);
+  cursor: pointer;
+}
+
+.sftp-refresh:hover { background: var(--sftp-hover); color: var(--sftp-text); }
+.sftp-refresh[aria-busy=true] { color: var(--accent); cursor: progress; }
+@media (prefers-reduced-motion: no-preference) {
+  .sftp-refresh[aria-busy=true] svg { animation: control-turn .8s linear infinite; }
 }
 
 .sftp-pane-control {
@@ -982,53 +1017,17 @@ textarea:focus-visible {
   cursor: pointer;
 }
 
-.sftp-show-hidden-toggle input:focus-visible {
+.sftp-show-hidden-toggle input:focus-visible,
+.sftp-pane-controls button:focus-visible {
   outline: 2px solid var(--sftp-focus);
   outline-offset: 2px;
 }
 
 .sftp-pane-control:focus-visible,
 .sftp-pane-breadcrumb button:focus-visible,
-.sftp-filter-popover input:focus-visible,
 .sftp-file-row:focus-visible {
   outline: 2px solid var(--sftp-focus);
   outline-offset: -2px;
-}
-
-.sftp-pane-popover {
-  position: absolute;
-  top: 56px;
-  right: 14px;
-  z-index: 8;
-  border: 1px solid var(--sftp-line-strong);
-  border-radius: 8px;
-  color: var(--sftp-text);
-  background: var(--sftp-pane);
-  box-shadow: 0 7px 20px var(--overlay-shadow-soft);
-}
-
-.sftp-filter-popover {
-  display: flex;
-  width: min(250px, calc(100% - 28px));
-  height: 36px;
-  align-items: center;
-  gap: 7px;
-  padding: 0 9px;
-  color: var(--sftp-text-muted);
-}
-
-.sftp-filter-popover input {
-  min-width: 0;
-  flex: 1;
-  border: 0;
-  outline: 0;
-  color: var(--sftp-text);
-  background: transparent;
-  font-size: 12px;
-}
-
-.sftp-filter-popover input::placeholder {
-  color: var(--sftp-text-muted);
 }
 
 .sftp-pane-breadcrumb {
@@ -1052,11 +1051,9 @@ textarea:focus-visible {
 
 @container (max-width: 460px) {
   .sftp-pane-titlebar { gap: 6px; padding: 0 8px; }
-  .sftp-pane-controls .sftp-pane-control span { display: none; }
 }
 
 @container (max-width: 380px) {
-  .sftp-pane-controls .sftp-show-hidden-toggle span { display: none; }
   .sftp-path-control .sftp-show-hidden-toggle span { display: none; }
   .sftp-path-control .sftp-pane-control { padding: 0 4px; }
   .sftp-pane-breadcrumb { padding: 0 6px; }

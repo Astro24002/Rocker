@@ -1,8 +1,10 @@
 @import "./tokens.css";
 @import "./layout.css";
 @import "./components.css";
+@import "./text-switch.css";
 @import "./feature-pages.css";
 @import "./forest.css";
+@import "./terminal-fonts.css";
 
 * {
   box-sizing: border-box;

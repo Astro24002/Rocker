@@ -54,11 +54,11 @@ describe("Sidebar session actions", () => {
   })
 
   it("visually marks only the session whose content is currently on stage", () => {
-    const themeForHost = vi.fn(() => "paper")
+    const themeForHost = vi.fn(() => "forest")
     const { rerender } = render(<I18nProvider><Sidebar width={220} activeNav="terminal" sessions={[session]} activeSessionId={session.id} themeForHost={themeForHost} onNavigate={vi.fn()} /></I18nProvider>)
 
     expect(screen.getByRole("button", { name: "SSH G11" })).toHaveAttribute("aria-current", "page")
-    expect(screen.getByRole("button", { name: "SSH G11" })).toHaveAttribute("data-theme", "paper")
+    expect(screen.getByRole("button", { name: "SSH G11" })).toHaveAttribute("data-theme", "forest")
     expect(themeForHost).toHaveBeenCalledWith("host-1")
     expect(screen.getByRole("button", { name: "Hosts" })).not.toHaveAttribute("aria-current")
 

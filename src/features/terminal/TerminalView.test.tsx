@@ -252,26 +252,34 @@ describe("TerminalView", () => {
     await waitFor(() => expect(clipboard.writeText).toHaveBeenCalledWith("macOS selection"))
   })
 
-  it('switches grids per buffer, coalesces PTY resizes and releases listeners', async () => {
+  it('keeps the same grid in both buffers and coalesces actual viewport resizes', async () => {
+    const resize: ResizeObserverCallback[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: ResizeObserverCallback) { resize.push(callback) }
+      observe() {}
+      disconnect() {}
+    })
     const props = createProps()
     const { unmount } = render(<><TerminalView {...props}/><TerminalView {...createProps({session:{...session,id:'other'}})}/></>)
     const [first, other] = xterm.terminals
-    expect(first.options).toMatchObject({lineHeight: 1.2, customGlyphs: true})
+    expect(first.options).toMatchObject({lineHeight: 1, customGlyphs: true})
     await waitFor(() => expect(props.onResize).toHaveBeenCalledTimes(1))
-    const change = first.buffer.onBufferChange.mock.calls[0][0]
+    expect(first.buffer.onBufferChange).not.toHaveBeenCalled()
+    expect(other.options.lineHeight).toBe(1)
+    const change = () => resize[0]([], {} as ResizeObserver)
     fit.addons[0].proposeDimensions.mockReturnValue({cols:120, rows:48})
-    change({type:'alternate'})
-    change({type:'alternate'})
+    change()
+    change()
     expect(first.options.lineHeight).toBe(1)
-    expect(other.options.lineHeight).toBe(1.2)
+    expect(other.options.lineHeight).toBe(1)
     await waitFor(() => expect(props.onResize).toHaveBeenLastCalledWith({cols:120,rows:48}))
     fit.addons[0].proposeDimensions.mockReturnValue({cols:120, rows:40})
-    change({type:'normal'})
-    expect(first.options.lineHeight).toBe(1.2)
+    change()
+    expect(first.options.lineHeight).toBe(1)
     await waitFor(() => expect(props.onResize).toHaveBeenCalledTimes(3))
     expect(first.dispose).not.toHaveBeenCalled()
     unmount()
-    expect(first.buffer.onBufferChange.mock.results[0].value.dispose).toHaveBeenCalledOnce()
+    expect(first.dispose).toHaveBeenCalledOnce()
   })
 
   it('falls back to DOM once without affecting another terminal or rebuilding the session', async () => {
@@ -293,7 +301,7 @@ describe("TerminalView", () => {
     render(<TerminalView {...props}/>)
     expect(webgl.addons[0].dispose).toHaveBeenCalledOnce()
     const [terminal] = xterm.terminals
-    terminal.buffer.onBufferChange.mock.calls[0][0]({type:'alternate'})
+    expect(terminal.buffer.onBufferChange).not.toHaveBeenCalled()
     expect(terminal.options.lineHeight).toBe(1)
     terminal.emitData('x')
     expect(props.onInput).toHaveBeenCalledExactlyOnceWith('x')
@@ -318,7 +326,7 @@ describe("TerminalView", () => {
     const props = createProps({visible:false})
     const {rerender} = render(<TerminalView {...props}/>)
     await waitFor(() => expect(fit.addons[0].fit).toHaveBeenCalledOnce())
-    xterm.terminals[0].buffer.onBufferChange.mock.calls[0][0]({type:'alternate'})
+    expect(xterm.terminals[0].buffer.onBufferChange).not.toHaveBeenCalled()
     await new Promise(resolve => requestAnimationFrame(resolve))
     expect(fit.addons[0].fit).toHaveBeenCalledOnce()
     rerender(<TerminalView {...props} visible/>)
@@ -327,11 +335,33 @@ describe("TerminalView", () => {
     expect(webgl.addons).toHaveLength(1)
   })
 
+  it('does not apply a late bundled font over a newer selection', async () => {
+    const previous = Object.getOwnPropertyDescriptor(document, 'fonts')
+    let finish!: () => void
+    const pending = new Promise<object[]>(resolve => { finish = () => resolve([{}]) })
+    const load = vi.fn(() => pending)
+    Object.defineProperty(document, 'fonts', { configurable: true, value: { load } })
+    try {
+      const props = createProps()
+      const {rerender} = render(<TerminalView {...props} preferences={{...props.preferences, fontFamily:'Rocker JetBrains Mono'}}/>)
+      expect(load).toHaveBeenCalledWith('400 13px "Rocker JetBrains Mono"')
+      expect(xterm.terminals[0].options.fontFamily).toBe('monospace')
+      rerender(<TerminalView {...props}/>)
+      finish()
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      expect(xterm.terminals).toHaveLength(1)
+      expect(xterm.terminals[0].options.fontFamily).toBe('JetBrains Mono, monospace')
+    } finally {
+      if (previous) Object.defineProperty(document, 'fonts', previous)
+      else Reflect.deleteProperty(document, 'fonts')
+    }
+  })
+
   it("keeps one xterm instance while applying live appearance preferences", async () => {
     const { rerender } = render(<TerminalView {...createProps()} />)
     const terminal = xterm.terminals[0]
     expect(terminal.options.fontFamily).toBe("JetBrains Mono, monospace")
-    expect(terminal.options.lineHeight).toBe(1.2)
+    expect(terminal.options.lineHeight).toBe(1)
 
     rerender(<TerminalView {...createProps({ preferences: {
       fontFamily: "Cascadia Mono",
@@ -345,7 +375,7 @@ describe("TerminalView", () => {
     expect(xterm.terminals).toHaveLength(1)
     expect(terminal.options.fontFamily).toBe("Cascadia Mono, monospace")
     expect(terminal.options.fontSize).toBe(15)
-    expect(terminal.options.lineHeight).toBe(1.2)
+    expect(terminal.options.lineHeight).toBe(1)
     expect(terminal.options.scrollback).toBe(25000)
     expect(terminal.options.cursorStyle).toBe("underline")
     expect(terminal.options.cursorBlink).toBe(false)

@@ -1,0 +1,48 @@
+.app-shell .text-switch {
+  --travel: 58px;
+  --tip: var(--text-muted);
+  position: relative;
+  justify-self: center;
+  justify-content: center;
+  width: calc(var(--travel) + 28px);
+  height: 28px;
+  padding-left: 24px;
+  border-radius: 99px;
+  corner-shape: round;
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 550;
+  white-space: nowrap;
+  color: var(--signal);
+  background: color-mix(in srgb,var(--tip) 13%,var(--sheet));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--tip) 30%,transparent);
+}
+.app-shell .text-switch:lang(en) { --travel: 84px; }
+.app-shell .text-switch[aria-checked=true] {
+  --tip: var(--success);
+  padding: 0 24px 0 0;
+  background: color-mix(in srgb,var(--tip) 17%,var(--sheet));
+}
+.app-shell .text-switch i {
+  position: absolute;
+  left: 5px;
+  display: grid;
+  place-items: center;
+  background: var(--tip);
+  color: var(--sheet);
+  height: 18px;
+  width: 18px;
+  border-radius: 50%;
+  corner-shape: round;
+  box-shadow: 0 1px 3px #0003;
+}
+.text-switch[aria-checked=true] i { transform: translateX(var(--travel)); }
+.app-shell .text-switch:enabled:is(:hover,:focus-visible) {
+  box-shadow: inset 0 0 0 1px var(--tip);
+  background: color-mix(in srgb,var(--tip) 22%,var(--sheet));
+}
+@media (prefers-reduced-motion:no-preference) {
+  .text-switch i { transition: transform .18s ease; }
+  .text-switch[aria-busy=true] svg { animation: control-turn 1s linear infinite; }
+}
+@keyframes control-turn { to { transform: rotate(360deg); } }

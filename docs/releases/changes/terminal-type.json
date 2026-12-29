@@ -1,0 +1,13 @@
+{
+  "summary": "终端新配置默认使用内置 JetBrains Mono；另提供内置 Cascadia Mono、常用本机字体和系统等宽，保留既有选择。",
+  "code": [
+    "electron/storage/settings-store.ts", "scripts/verify-electron-local.mjs", "src/app/bridge.ts", "src/app/preferences.ts",
+    "src/assets/fonts/JetBrainsMono-Regular.woff2", "src/assets/fonts/JetBrainsMono-Bold.woff2", "src/assets/fonts/CascadiaMono.ttf",
+    "src/features/settings/TerminalSettings.tsx", "src/features/terminal/TerminalView.tsx", "src/features/terminal/terminal-font.ts",
+    "src/i18n/en.ts", "src/i18n/zh-CN.ts", "src/main.tsx", "src/shared/terminal-settings.ts", "src/styles/base.css", "src/styles/terminal-fonts.css"
+  ],
+  "docs": ["README.md", "README.zh-CN.md", "docs/architecture.md"],
+  "tests": ["electron/storage/settings-store.test.ts", "src/features/settings/SettingsView.test.tsx", "src/features/terminal/TerminalView.test.tsx"],
+  "verification": "三项用例在旧实现失败。定向测试通过，Linux 本机 OpenSSH + Electron 验证同一终端切换字体保留输出。中英文设置页 780 与 1160 px 键盘验证通过。见 docs/design/plans/2026-12-29-terminal-type.md。",
+  "risk": "依赖系统中文补字。旧客户端不能识别内置字体族，会回退到系统等宽。两份许可随包在 public/licenses 对应的渲染输出中。Windows/macOS 原生、高分屏硬件 WebGL 与外部主机待验。"
+}

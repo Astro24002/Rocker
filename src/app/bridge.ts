@@ -1,5 +1,5 @@
 import { toRendererHost, type RockerBridge } from "../../electron/ipc/bridge-contract"
-import { terminalDefaults, terminalFontSizeRange } from '../shared/terminal-settings'
+import { defaultTerminalFont, terminalDefaults, terminalFontSizeRange } from '../shared/terminal-settings'
 import type {
   AppBootstrapSnapshot,
   BootstrapHostProfile,
@@ -76,7 +76,7 @@ let mockHostKeys: HostKeyInventorySnapshot = {
 let mockSettings: AppSettings = {
   locale: "en",
   sidebarWidth: 220,
-  terminalFont: "Consolas",
+  terminalFont: defaultTerminalFont,
   terminalFontSize: terminalFontSizeRange.default,
   scrollback: 10000,
   cursorStyle: "bar",

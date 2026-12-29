@@ -5,6 +5,7 @@ import type { RockerBridge } from "../../../electron/ipc/bridge-contract"
 import type { Locale } from "../../i18n"
 import { useI18n } from "../../i18n"
 import { ThemePreview } from "./ThemePreview"
+import { ThemeOptions } from '../../components/ThemeOptions'
 import { DataProtectionSettings } from "./DataProtectionSettings"
 import { IdentitySettings } from './IdentitySettings'
 import { ConnectionSettingsPanel, TerminalSettingsPanel } from './TerminalSettings'
@@ -119,11 +120,6 @@ export function SettingsView({ identities, chooseIdentityFile, trust, showTrust,
       </div>
     </section>
   )
-}
-
-function ThemeOptions() {
-  const { t } = useI18n()
-  return <><option value="forest">{t("settings.theme.forest")}</option><option value="dracula">{t("settings.theme.dracula")}</option><option value="paper">{t("settings.theme.paper")}</option></>
 }
 
 function SettingRow({ title, description, children }: { title: string; description: string; children: ReactNode }) {

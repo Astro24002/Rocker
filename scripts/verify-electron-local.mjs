@@ -282,6 +282,12 @@ export async function verifyElectron({ repository, directory, username, port, fi
     assert.equal(await fileSearch.inputValue(), '')
     const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
     await page.setViewportSize({ width: 2048, height: 1080 })
+    assert.equal(await page.locator('.sftp-file-search:visible').evaluate(node => node.offsetWidth), 208)
+    await writeFile(join(desktop, '.refresh-local'), 'local')
+    await page.getByRole('switch', { name: 'Local: Show hidden files' }).press('Space')
+    await page.getByRole('button', { name: 'Local: Refresh' }).click()
+    await page.getByRole('row', { name: /\.refresh-local/ }).waitFor()
+    await page.getByRole('switch', { name: 'Local: Show hidden files' }).click()
     const geometry = await page.locator('.sftp-workspace-page:visible').evaluate(node => {
       const stage = node.closest('.workspace-stage').getBoundingClientRect()
       const panes = [...node.children].map(pane => pane.getBoundingClientRect())
@@ -433,7 +439,8 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await commandLine(`printf '\\033[?1049h\\033[HGRID_%s' ALT; read -r; printf '\\033[?1049lGRID_%s\\n' BACK`)
     await terminalRows.filter({hasText:'GRID_ALT'}).waitFor()
     const alternateHeight = await rowHeight()
-    assert.ok(alternateHeight > 0 && alternateHeight < shellHeight)
+    assert.ok(shellHeight > 0)
+    assert.equal(alternateHeight, shellHeight)
     await page.keyboard.press('Enter')
     await terminalRows.filter({hasText:'GRID_BACK'}).waitFor()
     assert.equal(await rowHeight(), shellHeight)
@@ -474,6 +481,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
         background: getComputedStyle(container.closest('.xterm').querySelector('.xterm-viewport')).backgroundColor,
         text: sample.map(row => row.textContent.trim()),
         colors: sample.map(row => getComputedStyle(row.firstElementChild).color),
+        strokes: sample.map(row => getComputedStyle(row.firstElementChild).webkitTextStrokeWidth),
         spacing: sample.map(row => row.getBoundingClientRect().top - sample[0].getBoundingClientRect().top),
         height: sample[0].getBoundingClientRect().height
       }
@@ -483,6 +491,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
     assert.equal(output.background, 'rgb(31, 31, 31)')
     assert.deepEqual(output.text, ['/bin/ls', '/etc', 'ROCKER_RESET'])
     assert.deepEqual(output.colors, ['rgb(89, 185, 127)', 'rgb(113, 168, 216)', 'rgb(100, 189, 134)'])
+    assert.deepEqual(output.strokes, ['0px', '0.32px', '0px'])
     assert.deepEqual(output.spacing, [0, output.height, 2 * output.height])
     await button("Hosts").click()
     await firstSsh.click()
@@ -499,9 +508,25 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await size.selectOption('12')
     await page.waitForFunction(() => ['.nav-item', '.session-name'].every(selector => getComputedStyle(document.querySelector(selector)).fontSize === '12px'))
     assert.deepEqual(await readOutput(), output)
-    await settings.getByRole("combobox", { name: "Theme", exact: true }).selectOption("paper")
-    await page.locator('.app-shell[data-theme="paper"]').waitFor()
-    await page.waitForFunction(() => getComputedStyle(document.querySelector('.xterm-rows > div')).color === 'rgb(29, 44, 35)')
+    const themePicker = settings.getByRole('combobox', { name: 'Theme', exact: true })
+    assert.equal(await themePicker.isEnabled(), true)
+    assert.deepEqual(await themePicker.evaluate(el => Array.from(el.options, o => o.value)), ['forest'])
+    await page.evaluate(() => window.rocker.settings.update({ globalThemeId: 'paper' }))
+    assert.equal(await page.evaluate(async () => (await window.rocker.settings.get()).globalThemeId), 'forest')
+    assert.deepEqual(await readOutput(), output)
+    await settings.getByRole('tab', { name: 'Terminal', exact: true }).click()
+    const font = settings.getByRole('combobox', { name: 'Terminal font' })
+    assert.equal(await font.inputValue(), 'Rocker JetBrains Mono')
+    const originalTerminal = await terminalRows.elementHandle()
+    for (const family of ['Rocker JetBrains Mono', 'Rocker Cascadia Mono', 'monospace', 'Rocker JetBrains Mono']) {
+      if (await font.inputValue() !== family) await font.selectOption(family)
+      await page.waitForFunction(({ rows, family }) => rows.isConnected &&
+        getComputedStyle(rows.firstElementChild).fontFamily.replaceAll('"', '').split(',')[0] === family &&
+        (family === 'monospace' || Array.from(document.fonts).some(face => face.family.replaceAll('"', '') === family && face.status === 'loaded')),
+        { rows: originalTerminal, family }, { timeout: 10000 })
+      assert.deepEqual((await readOutput()).text, output.text)
+    }
+    assert.deepEqual(await readOutput(), output)
     await button("Settings").click()
     assert.equal(app.windows().length, 2)
     await page.evaluate(() => window.rocker.app.openSettings("trust"))
@@ -510,7 +535,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
     const [reopened] = await Promise.all([
       app.waitForEvent("window", { timeout: 10000 }), button("Settings").click()
     ])
-    await reopened.locator('.settings-window[data-theme="paper"]').waitFor({ timeout: 10000 })
+    await reopened.locator('.settings-window[data-theme="forest"]').waitFor({ timeout: 10000 })
     assert.equal(await reopened.getByRole('combobox', { name: 'Sidebar font size' }).inputValue(), '12')
     assert.equal(await reopened.getByRole('combobox', { name: 'Theme', exact: true }).evaluate(el =>
       getComputedStyle(el).backgroundColor === getComputedStyle(document.querySelector('.theme-preview')).backgroundColor), true)
@@ -524,6 +549,16 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await button('Open SFTP').click()
     const attachedRemote = page.locator('[data-attached=true] [data-pane=remote]:visible')
     const folder = attachedRemote.getByRole('row', { name: /sample-folder/ })
+    await folder.waitFor()
+    await writeFile(join(desktop, '.refresh-remote'), 'remote')
+    const remoteSearch = attachedRemote.getByRole('searchbox')
+    await remoteSearch.fill('refresh-remote')
+    await attachedRemote.getByRole('switch').click()
+    await attachedRemote.getByRole('button', { name: /: Refresh$/ }).click()
+    await attachedRemote.locator('.sftp-match strong', { hasText: 'refresh-remote' }).waitFor()
+    assert.equal(await remoteSearch.inputValue(), 'refresh-remote')
+    await remoteSearch.press('Escape')
+    await attachedRemote.getByRole('switch').click()
     await folder.waitFor()
     const diskFile = join(directory, 'drop name.txt')
     const diskFolder = join(directory, 'drop-folder')
@@ -590,8 +625,10 @@ export async function verifyElectron({ repository, directory, username, port, fi
     console.log("ROCKER_ELECTRON_PTY_DIRECTORY=PASS context-menu-without-OSC7,duplicate-with-OSC7")
     assert.equal(await firstSsh.getAttribute("aria-current"), "page")
     assert.equal(await page.locator('.session-activate-button[data-session-kind="sftp"]').count(), 0)
-    const hidden = page.locator('[data-pane="remote"]:visible').getByRole("checkbox")
-    await hidden.check()
+    const hidden = page.locator('[data-pane="remote"]:visible').getByRole('switch', { name: /: Show hidden files$/ })
+    assert.equal(await hidden.isChecked(), false)
+    await hidden.press('Space')
+    assert.equal(await hidden.isChecked(), true)
     const verify = page.getByRole("checkbox", { name: "Verify SHA-256" })
     await verify.check()
     await button("Open Forwarding").click()
@@ -761,7 +798,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
     lastForwardedAt = resumedAt
     await checkForward()
     await page.evaluate(id => window.rocker.ports.stop(id), resumed.id)
-    await page.evaluate(id => window.rocker.settings.update({ hostThemeOverrides: { [id]: "dracula" } }), profile.id)
+    await page.evaluate(id => window.rocker.settings.update({ hostThemeOverrides: { [id]: 'forest', retired:'dracula' } }), profile.id)
     assert.deepEqual(errors, [])
   } finally {
     target.close()
@@ -772,7 +809,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
   const reopened = await launch()
   try {
     await reopened.page.getByRole("button", { name: `Fixture, SSH, ${username}` }).waitFor()
-    assert.equal(await reopened.page.evaluate(async id => (await window.rocker.settings.get()).hostThemeOverrides?.[id], profile.id), "dracula")
+    assert.deepEqual(await reopened.page.evaluate(async () => (await window.rocker.settings.get()).hostThemeOverrides), { [profile.id]:'forest' })
     console.log("ROCKER_HOST_THEME=PASS ipc,restart")
     assert.equal(await reopened.page.locator(".terminal-connection-overlay, [data-session-id]").count(), 0)
     assert.equal(await reopened.page.evaluate(async () => (await window.rocker.ports.list()).length), 0)

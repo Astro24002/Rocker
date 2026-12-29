@@ -1,0 +1,27 @@
+{
+  "version": "0.9.0-rc.7",
+  "blockers": [],
+  "review": {
+    "base": "f3a3e7387936f22dcb6e4718d82ca80e8d233199",
+    "scope": "基于 RC6 纳入主干 dfe6890 至 e219d6f 的六次提交。移植后 35b0599 与主干仅版本元数据和历次发布材料不同。新增 sftp-directory-toolbar、ssh-uniform-line-height、forest-ink、terminal-type 四份变更记录，整版相对 v0.8.1 共 40 份。",
+    "regression": "主干 e219d6f CI 52527603722 通过，首次 Forest CI 52520761091 的测试竞态已在主干复现并修正，详见 forest-ink 实施计划。Linux Electron/OpenSSH 回环核对目录刷新、终端行高、Forest 描边和内置字体切换，软件 WebGL 1x/2x 不替代原生验收。冻结提交另行复验。",
+    "audit": "生产审计 0。打包链 tar@7.5.24 高危（归档与路径解析、资源限制），minimatch 中危（模式匹配），@electron/universal、app-builder-lib、dmg-builder、electron-builder、electron-builder-squirrel-windows 传递中危。仅使用隔离环境和可信构建输入。",
+    "soak": "RC 标签要求 3 分钟 SSH 短测；正式版仍须 30 分钟长测。",
+    "candidate": "35b0599 加 RC7 版本材料验证：npm run verify 1550 通过，独立长测 1 项跳过，12 个历史版本存储往返通过。node scripts/verify-openssh-local.mjs --agent --electron 通过。生产审计 0，打包链 1 高 6 中。"
+  },
+  "windows": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-29 维护者在 RC7 发布确认中明确批准本次 Windows 未验事项例外，仅限自动门禁与三分钟短测通过后的预发布，须公开披露。",
+    "disclosure": "Windows 原生安装、升级回退、系统凭据、退出确认、两小时桌面负载、字体渲染及硬件 WebGL 未验收。空配置首启、多屏混合 DPI、任务栏、拔屏、盘符、重定向目录、拔盘、文件选择和资源管理器原生拖拽仍待实机复核。"
+  },
+  "macos": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-29 维护者在 RC7 发布确认中明确批准本次 macOS 未验、签名与公证例外，仅限自动门禁与三分钟短测通过后的预发布，须公开披露。",
+    "disclosure": "macOS 原生安装、升级回退、系统凭据、退出确认、两小时桌面负载、文件选择、Finder 原生拖拽、字体渲染及硬件 WebGL 未验收。未使用 Developer ID 签名和公证。"
+  },
+  "externalHosts": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-29 维护者在 RC7 发布确认中明确批准本次外部主机待验及打包链 1 高 6 中例外，仅限自动门禁与三分钟短测通过后的预发布，须公开披露。",
+    "disclosure": "授权外部主机尚未验收。Linux Electron 与本机 OpenSSH 回环已核对目录刷新和普通屏、备用屏行高，不能替代原生桌面和外部网络验收。"
+  }
+}

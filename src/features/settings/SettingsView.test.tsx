@@ -27,11 +27,50 @@ describe("SettingsView", () => {
   it("switches tabs with the keyboard and shows only the selected panel", () => {
     render(<I18nProvider><SettingsView locale="en" settings={settings} onLocaleChange={vi.fn()} onUpdate={vi.fn()} onExportDiagnostics={vi.fn(async () => ({ canceled: true }))} /></I18nProvider>)
     const general = screen.getByRole("tab", { name: "General" })
+    const theme = screen.getByRole('combobox', {name:'Theme'})
+    expect(theme).toBeEnabled()
+    expect(Array.from(theme.querySelectorAll('option'), item => item.value)).toEqual(['forest'])
     expect(general).toHaveAttribute("aria-selected", "true")
     fireEvent.keyDown(general, { key: "ArrowRight" })
     expect(screen.getByRole("tab", { name: "Terminal" })).toHaveFocus()
     expect(screen.getByRole("tabpanel", { name: "Terminal" })).toBeVisible()
     expect(screen.queryByRole("combobox", { name: "Theme" })).not.toBeInTheDocument()
+  })
+
+  it('separates bundled fonts from an existing system font of the same name', () => {
+    const onUpdate = vi.fn()
+    render(<I18nProvider><SettingsView locale="en" settings={settings} onLocaleChange={vi.fn()} onUpdate={onUpdate}
+      onExportDiagnostics={vi.fn(async () => ({ canceled: true }))} /></I18nProvider>)
+    fireEvent.click(screen.getByRole('tab', { name: 'Terminal' }))
+    const field = screen.getByRole('combobox', { name: 'Terminal font' })
+    expect(field).toHaveValue('JetBrains Mono')
+    expect(Array.from(field.querySelectorAll('optgroup'), group => group.label)).toEqual(['Built-in', 'System'])
+    for (const terminalFont of ['Rocker JetBrains Mono', 'Rocker Cascadia Mono', 'monospace']) {
+      fireEvent.change(field, { target: { value: terminalFont } })
+      expect(onUpdate).toHaveBeenLastCalledWith({ terminalFont })
+    }
+  })
+
+  it('keeps a missing font without saving the fallback or offering unavailable candidates', async () => {
+    vi.stubGlobal('FontFace', class {
+      constructor(_family: string, private source: string) {}
+      async load() {
+        if (!this.source.includes('Menlo')) throw new Error('not available')
+      }
+    })
+    try {
+      const onUpdate = vi.fn()
+      render(<I18nProvider><SettingsView locale="en" settings={{...settings, terminalFont:'Consolas'}} onLocaleChange={vi.fn()}
+        onUpdate={onUpdate} onExportDiagnostics={vi.fn(async () => ({ canceled: true }))} /></I18nProvider>)
+      fireEvent.click(screen.getByRole('tab', {name:'Terminal'}))
+      expect(await screen.findByText(/Font unavailable/)).toHaveTextContent('Consolas')
+      expect(screen.getByRole('combobox', {name:'Terminal font'})).toHaveValue('Consolas')
+      expect(await screen.findByRole('option', {name:'Menlo'})).toBeEnabled()
+      expect(screen.queryByRole('option', {name:'Courier New'})).toBeNull()
+      expect(onUpdate).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it("shows the configured default terminal font", () => {

@@ -20,7 +20,8 @@
 | PF 总览与 SFTP | [文字开关与外部拖放](specs/2026-12-29-pf-overview-sftp-drop.md) | [实施与验收](plans/2026-12-29-pf-overview-sftp-drop.md)，主干未发布，实机待验 |
 | Forest 配色 | [中性黑终端、柔和绿字与石墨灰工作区](specs/2026-12-29-rocker-forest-terminal.md) | [实施与验收](plans/2026-12-29-rocker-forest-terminal.md)，主干未发布，实机待验 |
 | SSH 终端设置 | [字体预览、复制与多行粘贴](specs/2026-12-28-rocker-terminal-settings.md) | [实施与验收](plans/2026-12-28-rocker-terminal-settings.md)，主干未发布，实机待验 |
-| 终端行高与字号 | [屏幕切换、WebGL 回退与字号范围](specs/2026-12-29-terminal-grid.md) | [实施与验收](plans/2026-12-29-terminal-grid.md)，主干未发布 |
+| SFTP 工具栏与终端行高 | [独立刷新、隐藏文件开关、搜索与统一行高](specs/2026-12-29-sftp-toolbar-terminal-density.md) | [实施与验收](plans/2026-12-29-sftp-toolbar-terminal-density.md)，主干未发布 |
+| 终端网格与字号 | [WebGL 回退与字号范围](specs/2026-12-29-terminal-grid.md) | [原计划](plans/2026-12-29-terminal-grid.md)，行高切换策略已由上项替代 |
 | 功能区 SFTP | [路径与 Windows 此电脑](specs/2026-12-28-sftp-path.md) | [实施与验收](plans/2026-12-28-sftp-path.md)，主干未发布 |
 | 功能区 SFTP | [独立选栏、检索与日期](specs/2026-12-28-sftp-standalone.md) | [实施与验收](plans/2026-12-28-sftp-standalone.md)，主干未发布 |
 | PF 搜索 | [配置计数、隐藏命中与弹窗搜索](specs/2026-12-28-pf-search.md) | [实施与验收](plans/2026-12-28-pf-search.md)，主干未发布 |

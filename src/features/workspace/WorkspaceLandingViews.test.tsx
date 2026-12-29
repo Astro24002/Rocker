@@ -111,8 +111,8 @@ describe("SftpWorkspaceView", () => {
     const remotePane = screen.getByRole("heading", { name: "G11" }).closest(".sftp-file-pane") as HTMLElement
     await screen.findByRole("row", { name: /local\.txt/ })
     await screen.findByRole("row", { name: /remote\.txt/ })
-    const localToggle = within(localPane).getByRole("checkbox", { name: "Show hidden files" })
-    const remoteToggle = within(remotePane).getByRole("checkbox", { name: "Show hidden files" })
+    const localToggle = within(localPane).getByRole("switch", { name: "Local: Show hidden files" })
+    const remoteToggle = within(remotePane).getByRole("switch", { name: "G11: Show hidden files" })
 
     expect(localToggle).not.toBeChecked()
     expect(remoteToggle).not.toBeChecked()
@@ -137,16 +137,17 @@ describe("SftpWorkspaceView", () => {
     const rendered = render(<I18nProvider><SftpWorkspaceView hosts={[host]} selectedSession={selectedSession} bridge={bridge} onOpen={vi.fn()} onPatch={vi.fn()} /></I18nProvider>)
     let remotePane = screen.getByRole("heading", { name: "G11" }).closest(".sftp-file-pane") as HTMLElement
     await waitFor(() => expect(bridge.sftp.list).toHaveBeenCalledWith(session.id, "/"))
-    fireEvent.click(within(remotePane).getByRole("checkbox", { name: "Show hidden files" }))
+    fireEvent.click(within(remotePane).getByRole("switch", { name: "G11: Show hidden files" }))
     expect(within(remotePane).getByRole("row", { name: /\.ssh-config/ })).toBeInTheDocument()
 
     rendered.rerender(<I18nProvider><SftpWorkspaceView hosts={[host]} bridge={bridge} onOpen={vi.fn()} onPatch={vi.fn()} /></I18nProvider>)
     const hostsPane = screen.getByRole("heading", { name: "Hosts" }).closest(".sftp-file-pane") as HTMLElement
-    expect(within(hostsPane).queryByRole("checkbox", { name: "Show hidden files" })).not.toBeInTheDocument()
+    expect(within(hostsPane).queryByRole("switch")).not.toBeInTheDocument()
+    expect(within(hostsPane).queryByRole("button", { name: /Refresh/ })).not.toBeInTheDocument()
 
     rendered.rerender(<I18nProvider><SftpWorkspaceView hosts={[host]} selectedSession={selectedSession} bridge={bridge} onOpen={vi.fn()} onPatch={vi.fn()} /></I18nProvider>)
     remotePane = screen.getByRole("heading", { name: "G11" }).closest(".sftp-file-pane") as HTMLElement
-    expect(within(remotePane).getByRole("checkbox", { name: "Show hidden files" })).not.toBeChecked()
+    expect(within(remotePane).getByRole("switch", { name: "G11: Show hidden files" })).not.toBeChecked()
     expect(within(remotePane).queryByRole("row", { name: /\.ssh-config/ })).not.toBeInTheDocument()
   })
 
@@ -480,7 +481,7 @@ describe("SftpWorkspaceView", () => {
 
     try {
       const pane = screen.getByRole("heading", { name: "G11" }).closest(".sftp-file-pane") as HTMLElement
-      fireEvent.click(within(pane).getByRole("checkbox", { name: "Show hidden files" }))
+      fireEvent.click(within(pane).getByRole("switch", { name: "G11: Show hidden files" }))
       expect(within(pane).getByRole("row", { name: /\.deploy-key/ })).toBeInTheDocument()
       fireEvent.contextMenu(within(pane).getByRole("row", { name: /\.deploy-key/ }))
       fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }))
@@ -488,7 +489,7 @@ describe("SftpWorkspaceView", () => {
       await waitFor(() => expect(bridge.sftp.remove).toHaveBeenCalledWith(session.id, hiddenEntry.path, "file"))
       await waitFor(() => expect(bridge.sftp.list).toHaveBeenCalledTimes(2))
       expect(confirm).toHaveBeenCalledTimes(2)
-      expect(within(pane).getByRole("checkbox", { name: "Show hidden files" })).toBeChecked()
+      expect(within(pane).getByRole("switch", { name: "G11: Show hidden files" })).toBeChecked()
       expect(within(pane).getByRole("row", { name: /\.deploy-key/ })).toBeInTheDocument()
     } finally {
       confirm.mockRestore()
@@ -728,9 +729,11 @@ describe("SftpWorkspaceView", () => {
     const { container } = render(<I18nProvider><SftpWorkspaceView hosts={[host]} selectedSession={{ ...session, browser: { ...session.browser, entries: [file] } }} bridge={bridge} onOpen={vi.fn()} onPatch={vi.fn()} /></I18nProvider>)
     const remotePane = screen.getByRole("heading", { name: "G11" }).closest(".sftp-file-pane") as HTMLElement
 
-    fireEvent.click(within(remotePane).getByRole("button", { name: "Filter" }))
-    expect(within(remotePane).getByRole("search")).toBeInTheDocument()
-    fireEvent.click(within(remotePane).getByRole("button", { name: "Filter" }))
+    const search = within(remotePane).getByRole("searchbox", { name: "G11: Search files" })
+    fireEvent.change(search, { target: { value: "LOAD" } })
+    expect(within(remotePane).getByText("load", { selector: "strong" })).toBeVisible()
+    fireEvent.keyDown(search, { key: "Escape" })
+    expect(search).toHaveValue("")
     expect(within(remotePane).queryByRole("button", { name: "Actions" })).not.toBeInTheDocument()
     const row = await screen.findByRole("row", { name: /payload\.txt/ })
     fireEvent.contextMenu(row, { clientX: 120, clientY: 80 })

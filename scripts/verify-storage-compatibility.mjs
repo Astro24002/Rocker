@@ -38,12 +38,16 @@ try {
     const before = await previous.snapshot(data)
     assert.equal(before.workspace.windows[0].sessions.length, 3)
     const withSidebar = (snapshot, sidebarFontSize) => ({ ...snapshot, settings: { ...snapshot.settings, sidebarFontSize } })
-    assert.deepEqual(await current.snapshot(data), withTerminal(withSidebar(before, 14)), `${reference}: new defaults preserve legacy configuration`)
+    const migrated = structuredClone(before)
+    migrated.settings.globalThemeId = 'forest'
+    migrated.settings.hostThemeOverrides = {}
+    assert.deepEqual(await current.snapshot(data), withTerminal(withSidebar(migrated, 14)), `${reference}: only retired themes and new defaults change`)
+    assert.deepEqual(await previous.snapshot(data), before, `${reference}: reading retired themes leaves the file intact`)
     const backup = join(directory, `${reference}-backup`)
     await cp(data, backup, { recursive: true })
     await current.rewrite(data, true, terminalEdits)
     const after = await current.snapshot(data)
-    const expected = structuredClone(before)
+    const expected = structuredClone(migrated)
     expected.hosts[0].notes += " (upgraded)"
     // The upgrade writes 19px; both readers must see the new upper limit.
     expected.settings.terminalFontSize = 18

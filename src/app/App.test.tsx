@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import type { ReactNode } from "react"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import type {
   AppBootstrapSnapshot,
   BootstrapHostProfile,
@@ -178,11 +178,11 @@ describe("desktop workspace shell", () => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined))
     render(<App />)
     fireEvent.click(await screen.findByRole("button", { name: "Edit Host" }))
-    fireEvent.change(screen.getByLabelText("Host theme"), { target: { value: "paper" } })
+    fireEvent.change(screen.getByLabelText("Host theme"), { target: { value: "forest" } })
     expect(bridge.settings.update).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
     await waitFor(() => expect(bridge.hosts.save).toHaveBeenCalled())
-    await waitFor(() => expect(bridge.settings.update).toHaveBeenCalledWith({ hostThemeOverrides: { [host.id]: "paper" } }))
+    await waitFor(() => expect(bridge.settings.update).toHaveBeenCalledWith({ hostThemeOverrides: { [host.id]: "forest" } }))
   })
   it("does not restore cleared History from a stale list response", async () => {
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined))
@@ -402,7 +402,7 @@ describe("desktop workspace shell", () => {
     fireEvent.click(screen.getByRole("option", { name: "Local" }))
     expect(screen.getByRole("heading", { name: "Local" })).toBeVisible()
     fireEvent.doubleClick(await screen.findByRole("row", { name: /docs/ }))
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show hidden files" }))
+    fireEvent.click(screen.getByRole("switch", { name: "Local: Show hidden files" }))
     fireEvent.change(screen.getByRole("searchbox", { name: /Local.*Search files/ }), { target: { value: "log" } })
     fireEvent.click(screen.getByRole("button", { name: /^Right pane source:/ }))
     expect(screen.getByRole("option", { name: "Local" })).toHaveAttribute("aria-disabled", "true")
@@ -417,7 +417,7 @@ describe("desktop workspace shell", () => {
     await waitFor(() => expect(bridge.sftp.open).toHaveBeenLastCalledWith(expect.any(String), other.id))
     expect(screen.getByRole("button", { name: "docs" })).toHaveAttribute("aria-current", "location")
     expect(screen.getByRole("searchbox", { name: /Local.*Search files/ })).toHaveValue("log")
-    expect(screen.getAllByRole("checkbox", { name: "Show hidden files" })[0]).toBeChecked()
+    expect(screen.getByRole("switch", { name: "Local: Show hidden files" })).toBeChecked()
     openHostAction("G11, SSH, root", "Open SFTP")
     expect(screen.getByRole("heading", { name: "G11" }).closest(".session-content-host")).toHaveAttribute("data-session-id", first)
     expect(bridge.sftp.open).toHaveBeenCalledTimes(2)
@@ -563,6 +563,41 @@ describe("desktop workspace shell", () => {
     expect(bridge.sftp.list).toHaveBeenCalledTimes(1)
   })
 
+  it("refreshes only the current directory and preserves hidden matches, query and sort while busy", async () => {
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], undefined))
+    const entry = (name: string) => ({ name, path: `/dir/${name}`, type: 'file' as const })
+    const listing = { workspaceId: 'sftp', path: '/dir', entries: [entry('app.log')] }
+    const pending = deferred<typeof listing>()
+    bridge.sftp.list.mockResolvedValueOnce(listing).mockReturnValueOnce(pending.promise)
+    render(<App />)
+    await screen.findByRole('button', { name: 'G11, SSH, root' })
+    openHostAction('G11, SSH, root', 'Open SFTP')
+    await screen.findByText('app.log')
+    const pane = within(screen.getByRole('region', { name: 'G11' }))
+    const reload = pane.getByRole('button', { name: 'G11: Refresh' })
+    const query = pane.getByRole('searchbox')
+    const toggle = pane.getByRole('switch')
+    fireEvent.click(toggle)
+    fireEvent.click(pane.getByRole('button', { name: 'Name' }))
+    fireEvent.change(query, { target: { value: 'log' } })
+    const localReads = bridge.sftp.listLocal.mock.calls.length
+    fireEvent.click(reload)
+    await waitFor(() => expect(bridge.sftp.list).toHaveBeenLastCalledWith(bridge.sftp.list.mock.calls[0][0], '/dir'))
+    expect(reload).toHaveAttribute('aria-busy', 'true')
+    fireEvent.click(reload)
+    await act(async () => pending.resolve({ ...listing, entries: [entry('.new.log'), entry('other.txt')] }))
+    expect(bridge.sftp.list).toHaveBeenCalledTimes(2)
+    expect(bridge.sftp.listLocal).toHaveBeenCalledTimes(localReads)
+    expect(query).toHaveValue('log')
+    expect(toggle).toBeChecked()
+    expect(pane.getByRole('columnheader', { name: 'Name' })).toHaveAttribute('aria-sort', 'descending')
+    expect(pane.getByTitle('.new.log')).toBeVisible()
+    expect(pane.queryByText('other.txt')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Local: Refresh' }))
+    await waitFor(() => expect(bridge.sftp.listLocal).toHaveBeenCalledTimes(localReads + 1))
+    expect(bridge.sftp.list).toHaveBeenCalledTimes(2)
+  })
+
   it("switches both standalone panes independently and keeps the opposite remote alive", async () => {
     const other = { ...host, id: "host-b", name: "G12" }
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host, other], undefined))
@@ -666,8 +701,9 @@ describe("desktop workspace shell", () => {
     expect(bridge.sftp.open.mock.calls[0][0]).not.toBe(workspace().activeSessionId)
     expect(screen.getByRole("heading", { name: "Local" })).toBeInTheDocument()
     expect(document.querySelectorAll(".sftp-file-pane")).toHaveLength(2)
-    expect(screen.getAllByRole("button", { name: "Filter" })).toHaveLength(2)
-    expect(screen.queryByRole("searchbox")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Filter" })).toBeNull()
+    expect(screen.getAllByRole("searchbox", { name: /Search files/ })).toHaveLength(2)
+    expect(screen.getAllByRole("button", { name: /: Refresh$/ })).toHaveLength(2)
     expect(screen.getByRole("main")).toHaveAttribute("data-active-view", "sftp")
   })
 
@@ -713,15 +749,15 @@ describe("desktop workspace shell", () => {
 
   it("matches the title bar to the active terminal and attached files without leaking the host theme to Hosts", async () => {
     const snapshot = bootstrapSnapshot([host], workspaceSnapshot(host.id))
-    snapshot.settings.value = { ...snapshot.settings.value!, hostThemeOverrides: { [host.id]: "paper" } }
+    snapshot.settings.value = { ...snapshot.settings.value!, hostThemeOverrides: { [host.id]: "forest" } }
     bridge.bootstrap.load.mockResolvedValue(snapshot)
     render(<App />)
     await waitFor(() => expect(workspace().sessions[0]?.state).toBe("connected"))
     const chrome = document.querySelector(".workspace > .window-chrome")
-    expect(chrome).toHaveAttribute("data-theme", "paper")
+    expect(chrome).toHaveAttribute("data-theme", "forest")
     fireEvent.click(screen.getByRole("button", { name: "Open SFTP" }))
     await screen.findByRole("button", { name: "Show Terminal" })
-    expect(chrome).toHaveAttribute("data-theme", "paper")
+    expect(chrome).toHaveAttribute("data-theme", "forest")
     fireEvent.click(screen.getByRole("button", { name: "Hosts" }))
     expect(chrome).not.toHaveAttribute("data-theme")
   })
@@ -1406,11 +1442,19 @@ describe("desktop workspace shell", () => {
     expect(surface.focus).not.toHaveBeenCalled()
   })
 
-  it("records successful existing-session activation, removes closed recency, and never persists it", async () => {
-    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshotWithTwoSessions(host.id)))
+  it.each([true, false])("records activation and removes recency only after close (PF snapshot pending: %s)", async pending => {
+    const snapshot = workspaceSnapshotWithTwoSessions(host.id)
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], snapshot))
+    let finishOverview!: () => void
+    const overview = new Promise<ForwardingProfileView[]>(resolve => { finishOverview = () => resolve([]) })
+    bridge.ports.listOverview.mockReturnValue(overview)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    onTestFinished(() => { confirm.mockRestore(); finishOverview() })
     render(<App />)
 
     await waitFor(() => expect(workspace().sessions).toHaveLength(2))
+    await waitFor(() => expect(bridge.ports.listOverview).toHaveBeenCalled())
+    if (!pending) await act(async () => { finishOverview() })
     fireEvent.click(screen.getByRole("button", { name: "SSH G11 copy" }))
     openPaletteShortcut()
     expect(screen.getByText("Recent Sessions")).toBeInTheDocument()
@@ -1419,8 +1463,20 @@ describe("desktop workspace shell", () => {
     fireEvent.keyDown(screen.getByRole("searchbox", { name: "Search commands" }), { key: "Escape" })
     fireEvent.contextMenu(screen.getByRole("button", { name: "SSH G11 copy" }))
     fireEvent.click(screen.getByRole("menuitem", { name: "Close" }))
+    if (pending) {
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Could not check all background tasks'))
+      expect(bridge.sessions.close).not.toHaveBeenCalled()
+      expect(workspace().sessions).toHaveLength(2)
+      openPaletteShortcut()
+      expect(screen.getByRole('option', {name:'G11 copy'})).toBeInTheDocument()
+      fireEvent.keyDown(screen.getByRole('searchbox', {name:'Search commands'}), {key:'Escape'})
+      fireEvent.contextMenu(screen.getByRole('button', {name:'SSH G11 copy'}))
+      fireEvent.click(screen.getByRole('menuitem', {name:'Close'}))
+    }
 
     await waitFor(() => expect(workspace().sessions).toHaveLength(1))
+    expect(confirm).toHaveBeenCalledTimes(pending ? 2 : 0)
+    expect(bridge.sessions.close).toHaveBeenCalledExactlyOnceWith(snapshot.sessions[1].sessionId)
     openPaletteShortcut()
     expect(screen.queryByRole("option", { name: "G11 copy" })).not.toBeInTheDocument()
     for (const [payload] of bridge.workspace.save.mock.calls as unknown as Array<[Record<string, unknown>]>) expect(payload).not.toHaveProperty("recentSessions")
@@ -2699,7 +2755,7 @@ describe("desktop workspace shell", () => {
     fireEvent.doubleClick(await screen.findByRole("row", { name: /etc/ }))
     await waitFor(() => expect(bridge.sftp.list).toHaveBeenLastCalledWith(expect.any(String), "/etc"))
 
-    const remoteHidden = screen.getAllByRole("checkbox", { name: "Show hidden files" })[1]
+    const remoteHidden = screen.getByRole("switch", { name: "G11: Show hidden files" })
     fireEvent.click(remoteHidden)
     expect(remoteHidden).toBeChecked()
     const reads = bridge.sftp.list.mock.calls.length
@@ -2715,7 +2771,7 @@ describe("desktop workspace shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "SFTP" }))
     expect(document.querySelector(`.session-content-host[data-session-id="${sftpId}"]`)).toBe(sftpHost)
     expect(sftpHost).toBeVisible()
-    expect(screen.getAllByRole("checkbox", { name: "Show hidden files" })[1]).toBeChecked()
+    expect(screen.getByRole("switch", { name: "G11: Show hidden files" })).toBeChecked()
     expect(bridge.sftp.list).toHaveBeenCalledTimes(reads)
     expect(bridge.sftp.open).toHaveBeenCalledTimes(opens)
     expect(bridge.ports.closeWorkspace).toHaveBeenCalledOnce()

@@ -178,7 +178,6 @@ dialog.host-import.small{width:min(440px,92vw);padding:24px;gap:14px}
 .host-import .grid td .auth-switch{overflow:hidden}
 .host-import .grid td .auth-switch:focus-visible{outline-offset:-2px}
 .host-import .grid td .auth-switch[aria-invalid=true]{color:var(--red)}
-[data-theme="paper"] dialog.host-import{--green:#10623a;--amber:#804808;--red:#a02029;--accent-ink:white}
 .host-import button,.host-import input{border:0}
 .host-import input.cell{border:1px solid transparent}
 .host-import fieldset{display:contents}

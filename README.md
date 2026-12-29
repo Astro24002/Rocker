@@ -52,13 +52,15 @@ Passwords and passphrases are excluded unless you opt in and confirm. Only use t
 
 ## SSH terminal on main (unreleased)
 
-Rocker Forest uses a graphite workspace and soft green text on a neutral black terminal. The title bar and selected session match the terminal or its attached SFTP view. Host theme overrides and explicit colors from remote applications still take precedence.
+On main, Rocker Forest is the only built-in theme. Settings keeps the theme picker. Hosts can inherit the global theme or explicitly select Forest. Old Dracula and Paper settings fall back to Forest globally and inherit the global theme per host. The next settings save removes retired overrides.
+
+The terminal keeps its neutral black background and four green presets at their original weight. Other text gets a subtle 0.32 px outline in its existing color. On `main`, new profiles use bundled JetBrains Mono at 13 px. **Settings → Terminal** also offers bundled Cascadia Mono, detected common local fonts and system monospace. Existing choices (including Consolas) are preserved. Missing fonts fall back to system monospace; CJK coverage depends on local fonts. Both bundled families work offline. [JetBrains Mono license](public/licenses/JetBrainsMono-OFL.txt) · [Cascadia Mono license](public/licenses/CascadiaMono-OFL.txt).
 
 Selecting text copies it. Right-click pastes; Shift + right-click opens the menu. To copy manually, turn off **Select text to copy & right-click to paste** under **Settings → Terminal** and confirm. Selected text, including sensitive output, can reach the system clipboard.
 
 When the remote program enables bracketed paste, Rocker passes a multiline block to xterm once, without adding Enter. The remote program controls editing and execution. Otherwise, even a trailing newline requires confirmation. Esc cancels. Clipboard escape sequences also trigger a warning.
 
-Shells use 1.20 line height. Apps that switch to the alternate screen use 1.0 until they switch back. Rocker prefers WebGL for continuous lines and blocks and falls back to DOM rendering without reconnecting. **Settings → Terminal** previews the font and size together. Choose 12–18px in 1px steps (default 13px). Older or imported sizes outside this range use the nearest limit. This does not change the sidebar.
+Shells and alternate-screen applications both use 1.0 line height. Rocker prefers WebGL for continuous lines and blocks and falls back to DOM rendering without reconnecting. **Settings → Terminal** previews the font and size together. Choose 12–18px in 1px steps (default 13px). Older or imported sizes outside this range use the nearest limit. This does not change the sidebar.
 
 You can customize keyword colors and review the optional read-only OS detection script. The terminal type applies to new shells. **Settings → Connection** sets the SSH keepalive interval for new connections (15 seconds by default, 0 to disable).
 
@@ -67,6 +69,8 @@ You can customize keyword colors and review the optional read-only OS detection 
 Open SFTP from the sidebar and choose Local or a saved host in either pane. Neither pane reads a directory until you choose a source. The other pane’s source stays visible but disabled. You can browse two different hosts side by side; copying directly between remote hosts is not supported yet. Opening SFTP from Hosts still pairs Local with that host.
 
 Drag files or folders from your desktop file manager into a connected remote file list, including the right pane of terminal SFTP. Drop on a folder to upload there, or on the list to use the current directory. The drop location, not keyboard focus, selects the host. Local and unconnected panes do not accept external uploads. Save virtual items to disk first.
+
+Both standalone and terminal SFTP have a toolbar in each directory. **Refresh** reloads just that pane, keeping its sort order, search and **Hidden files** switch. Dotfiles are hidden by default when you open a new session.
 
 Search by filename in each current directory. Matches appear in bold red. Press Esc or click × in the search field to clear it. Modified dates use local time: `Oct 21 09:28` this year and `Oct 21 2025` in other years. Hover for the full timestamp.
 

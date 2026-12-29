@@ -12,10 +12,8 @@ import {
   FolderPlus,
   Info,
   Laptop,
-  ListFilter,
   RefreshCw,
   RotateCcw,
-  Search,
   Server,
   Square,
   Trash2,
@@ -128,7 +126,6 @@ interface FilePaneProps {
   loading?: boolean
   error?: string
   emptyMessage: string
-  filterPlaceholder: string
   onBack?(): void
   onBreadcrumbSelect?(item: PaneBreadcrumbItem): void
   onEntrySelect(entry: FilePaneEntry): void
@@ -642,7 +639,7 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
       }
     }] : []),
     {
-      id: "refresh-local",
+      id: "refresh",
       label: t("session.sftp.refresh"),
       icon: <RefreshCw aria-hidden="true" size={14} />,
       onSelect: () => setLocalRefreshNonce((current) => current + 1)
@@ -727,7 +724,6 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
         showHiddenFiles={showHidden}
         onShowHiddenFilesChange={setShowHidden}
         emptyMessage={t("workspace.sftp.noLocalFiles")}
-        filterPlaceholder={t("workspace.sftp.filterPlaceholder")}
         loading={localDirectory.loading}
         error={localDirectory.error}
         onBack={localDirectory.path && localRootPath.current && !sameLocalPath(localDirectory.path, localRootPath.current) ? () => navigateLocal(parentLocalPath(localDirectory.path)) : sharedLocal?.openComputer}
@@ -776,7 +772,6 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
         error={selectedSession?.browser.error ?? actionError}
         emptyMessage={selectedSession ? t("session.sftp.emptyTitle") : !onOpen && !onChooseSource ? t("bootstrap.blocked")
           : hosts.length ? t("workspace.sftp.selectHost") : t("workspace.sftp.noHosts")}
-        filterPlaceholder={selectedSession ? t("workspace.sftp.filterPlaceholder") : t("workspace.sftp.filterHosts")}
         onBack={selectedSession && remotePath !== "/" && remotePath !== "." ? () => navigateRemote(parentSftpPath(remotePath)) : undefined}
         onBreadcrumbSelect={(item) => { if (selectedSession) navigateRemote(item.id) }}
         onEntrySelect={(entry) => setSelectedRemoteId(entry.id)}
@@ -857,7 +852,6 @@ export function FilePane({
   loading = false,
   error,
   emptyMessage,
-  filterPlaceholder,
   onBack,
   onBreadcrumbSelect,
   onEntrySelect,
@@ -976,7 +970,8 @@ export function FilePane({
         subtitle={subtitle}
         icon={titleIcon}
         filter={filter}
-        filterPlaceholder={filterPlaceholder}
+        loading={loading}
+        refresh={actions.find(action => action.id === 'refresh')}
         onFilterChange={setFilter}
         showHiddenFiles={showHiddenFilesValue}
         onShowHiddenFilesChange={setShowHiddenFiles}
@@ -987,12 +982,12 @@ export function FilePane({
         <PaneBreadcrumb items={breadcrumbs} onBack={onBack} onSelect={onBreadcrumbSelect} control={control} />}
       <FileTableHeader sort={sort} onSort={selectSortColumn} />
       <FileTableBody
-        search={sourcePicker ? deferredFilter : undefined}
+        search={deferredFilter}
         entries={visibleEntries}
         selectedEntryId={selectedEntryId}
         loading={loading}
         error={error}
-        emptyMessage={sourcePicker && deferredFilter ? t("workspace.sftp.noMatches") : emptyMessage}
+        emptyMessage={deferredFilter ? t("workspace.sftp.noMatches") : emptyMessage}
         onEntrySelect={onEntrySelect}
         onEntryOpen={onEntryOpen}
         onEntryDragStart={onEntryDragStart}
@@ -1023,7 +1018,7 @@ export function FilePane({
           {actions.map((action) => (
             <button
               className={`${action.separator ? "has-separator " : ""}${action.id === "remove" ? "sftp-context-danger" : ""}`.trim() || undefined}
-              disabled={action.disabled}
+              disabled={action.disabled || (action.id === 'refresh' && loading)}
               key={action.id}
               onClick={() => { closeContextMenu(false); action.onSelect() }}
               role="menuitem"
@@ -1047,7 +1042,8 @@ function PaneHeader({
   subtitle,
   icon,
   filter,
-  filterPlaceholder,
+  loading,
+  refresh,
   onFilterChange,
   showHiddenFiles,
   onShowHiddenFilesChange,
@@ -1059,27 +1055,18 @@ function PaneHeader({
   subtitle: string
   icon: ReactNode
   filter: string
-  filterPlaceholder: string
+  loading: boolean
+  refresh?: PaneAction
   onFilterChange(value: string): void
   showHiddenFiles: boolean
   onShowHiddenFilesChange(value: boolean): void
   showHiddenFilesControl: boolean
 }): ReactElement {
   const { t } = useI18n()
-  const headerRef = useRef<HTMLElement>(null)
-  const [filterOpen, setFilterOpen] = useState(false)
-
-  useEffect(() => {
-    if (!filterOpen) return
-    const close = (event: PointerEvent): void => {
-      if (!headerRef.current?.contains(event.target as Node)) setFilterOpen(false)
-    }
-    window.addEventListener("pointerdown", close)
-    return () => window.removeEventListener("pointerdown", close)
-  }, [filterOpen])
+  const hiddenLabel = t('workspace.sftp.showHiddenFiles')
 
   return (
-    <header className="sftp-pane-titlebar" ref={headerRef}>
+    <header className="sftp-pane-titlebar">
       {sourcePicker ? <div className="source-slot" role="heading" aria-level={2} aria-label={title} id={id}>{sourcePicker}</div> : <div className="sftp-pane-title">
         {icon}
         <div className="sftp-pane-copy">
@@ -1088,29 +1075,19 @@ function PaneHeader({
         </div>
       </div>}
       <div className="sftp-pane-controls">
-        {!sourcePicker && <button aria-label={t("workspace.sftp.filter")} title={t("workspace.sftp.filter")} aria-expanded={filterOpen} className="sftp-pane-control" type="button" onClick={() => setFilterOpen((current) => !current)}>
-          <ListFilter aria-hidden="true" size={15} />
-          <span>{t("workspace.sftp.filter")}</span>
+        {refresh && <button type="button" className="sftp-refresh" aria-label={`${title}: ${refresh.label}`}
+          title={refresh.label} aria-busy={loading} aria-disabled={loading || refresh.disabled}
+          onClick={() => { if (!loading && !refresh.disabled) refresh.onSelect() }}>
+          <RefreshCw aria-hidden="true" size={16} />
         </button>}
-        {showHiddenFilesControl ? (
-          <label className="sftp-show-hidden-toggle" title={t("workspace.sftp.showHiddenFiles")}>
-            <input
-              aria-label={t("workspace.sftp.showHiddenFiles")}
-              checked={showHiddenFiles}
-              onChange={(event) => onShowHiddenFilesChange(event.target.checked)}
-              type="checkbox"
-            />
-            <span>{t("workspace.sftp.showHiddenFiles")}</span>
-          </label>
-        ) : null}
-        {sourcePicker && <FileSearch title={title} query={filter} change={onFilterChange} />}
+        {showHiddenFilesControl && <button type="button" className="text-switch" role="switch"
+          aria-label={`${title}: ${hiddenLabel}`} title={hiddenLabel} aria-checked={showHiddenFiles}
+          onClick={() => onShowHiddenFilesChange(!showHiddenFiles)}>
+          <span>{t('workspace.sftp.hiddenFiles')}</span>
+          <i aria-hidden="true" />
+        </button>}
+        <FileSearch title={title} query={filter} change={onFilterChange} hosts={!showHiddenFilesControl} />
       </div>
-      {filterOpen ? (
-        <div className="sftp-pane-popover sftp-filter-popover" role="search">
-          <Search aria-hidden="true" size={14} />
-          <input autoFocus aria-label={t("workspace.sftp.filter")} value={filter} placeholder={filterPlaceholder} onChange={(event) => onFilterChange(event.target.value)} />
-        </div>
-      ) : null}
     </header>
   )
 }
@@ -1179,7 +1156,7 @@ function FileTableBody({
   contextMenuEnabled,
   onBlankContextMenu,
   onEntryContextMenu
-}: Omit<FilePaneProps, "id" | "title" | "subtitle" | "titleIcon" | "breadcrumbs" | "actions" | "filterPlaceholder" | "onBack" | "onBreadcrumbSelect" | "showHiddenFiles" | "onShowHiddenFilesChange"> & { search?: string }): ReactElement {
+}: Omit<FilePaneProps, "id" | "title" | "subtitle" | "titleIcon" | "breadcrumbs" | "actions" | "onBack" | "onBreadcrumbSelect" | "showHiddenFiles" | "onShowHiddenFilesChange"> & { search: string }): ReactElement {
   const { t } = useI18n()
   return (
     <div
@@ -1288,7 +1265,7 @@ function FileRow({ entry, search, selected, onSelect, onOpen, onDragStart, onDra
       <span className="sftp-file-name" role="cell">{entry.kind === "host" ? <Server aria-hidden="true" size={17} /> : isFolder ? <Folder aria-hidden="true" size={17} /> : isArchive ? <Archive aria-hidden="true" size={16} /> : <File aria-hidden="true" size={16} />}
         {search ? <MatchedName name={entry.name} query={search} /> : <span>{entry.name}</span>}
       </span>
-      <span className="sftp-file-meta" role="cell">{search !== undefined ? <ModifiedDate value={entry.modifiedAt} /> : formatModifiedAt(entry.modifiedAt, t("workspace.sftp.today"), t("workspace.sftp.yesterday"))}</span>
+      <span className="sftp-file-meta" role="cell"><ModifiedDate value={entry.modifiedAt} /></span>
       <span className="sftp-file-meta" role="cell">{isFolder ? "-" : formatFileSize(entry.size)}</span>
       <span className="sftp-file-meta" role="cell">{kindLabel}</span>
     </div>

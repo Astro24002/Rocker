@@ -50,14 +50,18 @@ describe("UI quality stylesheet contract", () => {
     expect(layoutStyles).toMatch(/\.sftp-workspace-shell\s*\{[^}]*color-scheme:\s*light;/)
     expect(layoutStyles).toMatch(/\.sftp-workspace-stage\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*overflow:\s*hidden;/)
     expect(layoutStyles).toMatch(/\.sftp-workspace-page\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\);[^}]*gap:\s*1px;[^}]*overflow:\s*hidden;/)
-    expect(layoutStyles).toMatch(/\.sftp-file-pane\s*\{[^}]*grid-template-rows:\s*58px 42px 38px minmax\(0, 1fr\);[^}]*overflow:\s*hidden;/)
+    expect(layoutStyles).toMatch(/\.sftp-file-pane\s*\{[^}]*grid-template-rows:\s*auto 42px 38px minmax\(0, 1fr\);[^}]*overflow:\s*hidden;/)
+    expect(componentStyles).toMatch(/\.sftp-pane-titlebar\s*\{[^}]*min-height:\s*58px;/)
     expect(componentStyles).toMatch(/\.sftp-file-table-header,[\s\S]*?\.sftp-file-row\s*\{[^}]*grid-template-columns:\s*minmax\(0, 43fr\) minmax\(0, 24fr\) minmax\(0, 16fr\) minmax\(0, 17fr\);/)
     expect(componentStyles).toMatch(/\.sftp-file-row\s*\{[^}]*min-height:\s*44px;[^}]*font-size:\s*14px;/)
     expect(componentStyles).toMatch(/\.sftp-file-table-body\s*\{[^}]*overflow-y:\s*auto;/)
     expect(componentStyles).toMatch(/\.sftp-pane-titlebar\s*\{[^}]*padding:\s*0 14px;[^}]*background:\s*var\(--sftp-header\);/)
     expect(componentStyles).toMatch(/\.sftp-transfer-footer\s*\{[^}]*min-height:\s*46px;/)
     expect(layoutStyles).not.toContain(".sftp-page-topbar")
-    expect(readFileSync("src/features/sftp/source-picker.css", "utf8")).toContain(".source-trigger:focus-visible")
+    const picker = readFileSync("src/features/sftp/source-picker.css", "utf8")
+    expect(picker).toContain(".source-trigger:focus-visible")
+    expect(picker).toMatch(/\.sftp-file-search\s*\{[^}]*flex:\s*0 1 208px;/)
+    expect(picker).toMatch(/@container\(max-width:405px\)\s*\{\s*\.sftp-file-pane \.sftp-pane-titlebar\s*\{[^}]*min-height:\s*94px;/)
   })
 
   it("matches Forest SFTP to the graphite workspace while SSH joins its own background", () => {
@@ -70,8 +74,7 @@ describe("UI quality stylesheet contract", () => {
       expect(forest).toContain(`--sftp-workspace-${surface}: var(--workspace-bg);`)
     }
     expect(layoutStyles).toMatch(/--sftp-line-subtle:\s*var\(--sftp-workspace-line-subtle\);/)
-    expect(tokenStyles).toMatch(/\[data-theme="dracula"\]\s*\{[^}]*--sftp-workspace-canvas:\s*var\(--workspace-bg\);[^}]*--sftp-workspace-header:\s*var\(--workspace-bg\);/)
-    expect(tokenStyles).toMatch(/\[data-theme="paper"\]\s*\{[^}]*--sftp-workspace-canvas:\s*var\(--workspace-bg\);[^}]*--sftp-workspace-header:\s*var\(--raised\);/)
+    expect(tokenStyles).not.toMatch(/data-theme="(dracula|paper)"/)
   })
 
   it("matches the window chrome to SFTP only while that workspace is active", () => {

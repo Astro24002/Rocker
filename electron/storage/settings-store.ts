@@ -1,8 +1,9 @@
 import { JsonStore } from "./json-store"
-import { clampTerminalFontSize, terminalDefaults, terminalFontSizeRange, terminalSettingsPatch } from '../../src/shared/terminal-settings'
+import { clampTerminalFontSize, defaultTerminalFont, terminalDefaults, terminalFontSizeRange, terminalSettingsPatch } from '../../src/shared/terminal-settings'
 import { StorageBlockedError, type LoadResult, type StorageDiagnosticSink } from "./storage-result"
 import type { AppSettings } from "./types"
 import { normalizeSidebarWidth } from "../../src/shared/sidebar-width"
+import { isThemeId } from '../../src/shared/themes'
 
 export const defaultSettings: AppSettings = {
   locale: "en",
@@ -13,7 +14,7 @@ export const defaultSettings: AppSettings = {
   hostSort: "name-asc",
   hostFavoritesOnly: false,
   connectionsTab: "history",
-  terminalFont: "Consolas",
+  terminalFont: defaultTerminalFont,
   terminalFontSize: terminalFontSizeRange.default,
   scrollback: 10000,
   cursorStyle: "bar",
@@ -69,7 +70,7 @@ export function normalizeSettings(value: unknown): AppSettings | undefined {
     hostSort: isHostSort(settings.hostSort) ? settings.hostSort : defaultSettings.hostSort,
     hostFavoritesOnly: settings.hostFavoritesOnly === true,
     connectionsTab: settings.connectionsTab === "trust" ? "trust" : "history",
-    terminalFont: typeof settings.terminalFont === "string" && settings.terminalFont.length <= 80 ? settings.terminalFont : defaultSettings.terminalFont,
+    terminalFont: typeof settings.terminalFont === 'string' && settings.terminalFont.trim() && settings.terminalFont.length <= 80 ? settings.terminalFont : defaultSettings.terminalFont,
     terminalFontSize: clampTerminalFontSize(settings.terminalFontSize ?? defaultSettings.terminalFontSize),
     scrollback: isScrollback(settings.scrollback) ? settings.scrollback : defaultSettings.scrollback,
     cursorStyle: isCursorStyle(settings.cursorStyle) ? settings.cursorStyle : defaultSettings.cursorStyle,
@@ -114,10 +115,6 @@ function isScrollback(value: unknown): value is AppSettings["scrollback"] {
 
 function isCursorStyle(value: unknown): value is AppSettings["cursorStyle"] {
   return value === "block" || value === "underline" || value === "bar"
-}
-
-function isThemeId(value: unknown): value is AppSettings["globalThemeId"] {
-  return value === "forest" || value === "dracula" || value === "paper"
 }
 
 export function isHostSort(value: unknown): value is AppSettings["hostSort"] {

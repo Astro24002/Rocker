@@ -14,8 +14,14 @@ describe("SettingsStore", () => {
       expect(normalizeSettings({ ...defaultSettings, terminalFontSize })).toEqual({ ...defaultSettings, terminalFontSize: expected })
     })
 
-  it("defaults new settings to Consolas and preserves an existing font preference", () => {
-    expect(defaultSettings.terminalFont).toBe("Consolas")
+  it('defaults only new or empty preferences to bundled JetBrains Mono', () => {
+    expect(defaultSettings.terminalFont).toBe('Rocker JetBrains Mono')
+    for (const terminalFont of [undefined, '  ']) {
+      expect(normalizeSettings({ ...defaultSettings, terminalFont })?.terminalFont).toBe(defaultSettings.terminalFont)
+    }
+    for (const terminalFont of ['Consolas', 'Cascadia Mono', 'Rocker Cascadia Mono', 'monospace']) {
+      expect(normalizeSettings({ ...defaultSettings, terminalFont })?.terminalFont).toBe(terminalFont)
+    }
     const normalized = normalizeSettings({
       locale: "en",
       sidebarWidth: 220,
@@ -183,13 +189,27 @@ describe("SettingsStore", () => {
       connectionsTab: "trust"
     })
 
+    expect(normalized?.hostThemeOverrides).toEqual({})
     expect(normalized).toMatchObject({
-      globalThemeId: "dracula",
-      hostThemeOverrides: { "host-a": "paper" },
+      globalThemeId: "forest",
       hostSort: "recent",
       hostFavoritesOnly: true,
       connectionsTab: "trust"
     })
+  })
+
+  it.each(['paper', 'dracula'])('retires %s without changing explicit Forest, fonts or highlights', async theme => {
+    const directory = await mkdtemp(join(tmpdir(), 'rocker-themes-'))
+    temporaryPaths.push(directory)
+    const path = join(directory, 'settings.json')
+    const store = new SettingsStore(path)
+    const original = {...await store.get(), globalThemeId:theme, hostThemeOverrides:{a:theme,b:'forest'}, terminalFont:'Source Code Pro'}
+    await writeFile(path, JSON.stringify(original))
+    const expected = {...original, globalThemeId:'forest',hostThemeOverrides:{b:'forest'}}
+    expect(await store.get()).toEqual(expected)
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(original)
+    await store.update({sidebarWidth:250})
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({...expected,sidebarWidth:250})
   })
 
   it("reports corrupt top-level settings as a defaulted load", async () => {
