@@ -68,6 +68,8 @@ Open SFTP from the sidebar and choose Local or a saved host in either pane. Neit
 
 Drag files or folders from your desktop file manager into a connected remote file list, including the right pane of terminal SFTP. Drop on a folder to upload there, or on the list to use the current directory. The drop location, not keyboard focus, selects the host. Local and unconnected panes do not accept external uploads. Save virtual items to disk first.
 
+Both standalone and terminal SFTP have a toolbar in each directory. **Refresh** reloads just that pane, keeping its sort order, search and **Hidden files** switch. Dotfiles are hidden by default when you open a new session.
+
 Search by filename in each current directory. Matches appear in bold red. Press Esc or click × in the search field to clear it. Modified dates use local time: `Oct 21 09:28` this year and `Oct 21 2025` in other years. Hover for the full timestamp.
 
 Click an ancestor to navigate. Click the current folder or empty space in the path bar to select the full path for copying, then press Esc to return. On Windows, Local starts on the desktop. Choose **This PC** to search known folders and drives. Open a real folder or drive before dropping files. To close, rename or duplicate a remote session, focus its pane and use the command palette.

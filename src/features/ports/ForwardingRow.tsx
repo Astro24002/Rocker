@@ -101,7 +101,7 @@ export function ForwardingSwitch({ row, host, busy, sshAvailable, act }: SwitchP
     onClick: () => act(active ? "stop" : suspended ? "resume" : "start")
   }
   const label = t(statusKey(state))
-  return <button className="pf-text-switch" role="switch" {...switchProps} aria-busy={disabled}
+  return <button className="pf-text-switch text-switch" role="switch" {...switchProps} aria-busy={disabled}
     aria-label={`${row.profile.name} · ${label} · ${toggle}`}>
     <span>{label}</span>
     <i aria-hidden>{disabled ? <LoaderCircle size={12}/> : state === "error" && <RotateCw size={12}/>}</i>
