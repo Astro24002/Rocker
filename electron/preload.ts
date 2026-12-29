@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron"
+import { contextBridge, ipcRenderer, webUtils } from "electron"
 import {
   ipcChannels,
   type AppBootstrapSnapshot,
@@ -81,6 +81,7 @@ const bridge: RockerBridge = {
     openAddress: (forwardingId) => ipcRenderer.invoke(ipcChannels.portsOpenAddress, forwardingId)
   },
   sftp: {
+    getPathForFile: file => webUtils.getPathForFile(file),
     listLocal: (path, view) => ipcRenderer.invoke(ipcChannels.sftpListLocal, path, view),
     open: (workspaceId, hostId, terminal) => ipcRenderer.invoke(ipcChannels.sftpOpen, workspaceId, hostId, terminal),
     close: (workspaceId) => ipcRenderer.invoke(ipcChannels.sftpClose, workspaceId),

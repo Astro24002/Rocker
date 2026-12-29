@@ -1,0 +1,8 @@
+{
+  "summary": "PF 总览复用详情文字开关，取消三点菜单，从远程端口进入编辑。修复终端附属和独立 SFTP 从外部拖入文件与目录的路径解析，按落点选择远程主机。",
+  "code": ["electron/ipc/bridge-contract.ts", "electron/preload.ts", "src/features/sftp/SftpWorkspacePage.tsx", "src/features/ports/ForwardingRow.tsx", "src/features/ports/ForwardingEditor.tsx", "src/features/ports/PortsView.tsx", "src/features/ports/forwarding.css", "src/styles/forest.css", "scripts/verify-electron-local.mjs"],
+  "docs": ["README.md", "README.zh-CN.md"],
+  "tests": ["src/app/App.test.tsx", "src/features/ports/PortsView.test.tsx", "src/features/workspace/WorkspaceLandingViews.test.tsx"],
+  "verification": "定向回归 194 项通过；npm run verify 1540 项通过，独立 SSH 长测跳过，构建与历史存储兼容通过。Chromium 中英文宽窄窗口及 Linux Electron/OpenSSH 会话批量上传、双远程非焦点栏落点和内容核对通过。详见 docs/design/plans/2026-12-29-pf-overview-sftp-drop.md。",
+  "risk": "不迁移配置。没有磁盘路径的虚拟文件需先另存。Windows 资源管理器、macOS Finder 和外部主机待实机验收，未发布。"
+}

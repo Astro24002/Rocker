@@ -214,6 +214,8 @@ export interface RockerBridge {
     openAddress(forwardingId: string): Promise<void>
   }
   sftp: {
+    /** Electron-only. Resolve the disk-backed File during drop, without sending it over IPC. */
+    getPathForFile?(file: File): string
     listLocal(path?: string, view?: "computer"): Promise<LocalListing>
     open(workspaceId: string, hostId: string, terminal?: { sessionId: string; channelGeneration: number }): Promise<SftpWorkspaceInfo & { initialDirectory?: string }>
     close(workspaceId: string): Promise<void>

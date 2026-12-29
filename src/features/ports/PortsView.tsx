@@ -136,12 +136,12 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
     setQuery({ text: query.text, range: item?.min, status })
     search.current?.focus({ preventScroll: true })
   }
-  async function copy(value: string, command = false) {
+  async function copy(value: string) {
     try {
       await navigator.clipboard.writeText(value)
-      setFeedback(t(command ? "ports.shareCopied" : "ports.copied"))
+      setFeedback(t("ports.copied"))
     } catch {
-      setFeedback(t(command ? "ports.shareFailed" : "ports.copyFailed"))
+      setFeedback(t("ports.copyFailed"))
     }
   }
   async function act({ profile, runtime }: ForwardingProfileView, action: RuleAction, saved = false) {
@@ -154,9 +154,7 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
       else if (action === "stop" && runtime) await bridge.ports.stop(runtime.id)
     }, action === "remove" || saved ? "profiles" : "runtime")
     if (!ok || !alive.current) return
-    if (action === "remove" && !host) {
-      create.current?.focus()
-    } else if ((action === "remove" || action === "stop") && editor?.row?.profile.id === profile.id) {
+    if ((action === "remove" || action === "stop") && editor?.row?.profile.id === profile.id) {
       setEditor(undefined)
       if (action === "remove") requestAnimationFrame(() => create.current?.focus())
     }
@@ -174,7 +172,7 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
       {key !== "all" && <i aria-hidden/>}{key === "all" ? t("ports.all") : t(statusKey(key))}<b>{counts[key]}</b>
     </button>)}
   </div>
-  const editing = host && editor?.row
+  const editing = editor?.row
   const current = editing && rows.find(row => row.profile.id === editing.profile.id)
   return <div className="patchbay" ref={scroll}>
     <div className="bay-inner">

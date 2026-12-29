@@ -6,6 +6,7 @@ import { I18nProvider } from "../../i18n"
 import type { HostProfile } from "../../app/types"
 import type { SftpWorkspaceSession } from "../terminal/session-state"
 import { SftpWorkspaceView } from "./WorkspaceLandingViews"
+import { SftpWorkspacePage } from "../sftp/SftpWorkspacePage"
 
 const host: HostProfile = {
   id: "host-a",
@@ -303,6 +304,35 @@ describe("SftpWorkspaceView", () => {
     expect(row).toHaveAttribute("aria-disabled", "true")
     expect(row).toHaveAttribute("aria-selected", "false")
     expect(row).toHaveAttribute("draggable", "false")
+  })
+
+  it("resolves external files synchronously for attached SFTP, never for Local or stale targets", async () => {
+    const bridge = createBridge()
+    const path = vi.fn((file: File) => file.name === "virtual" ? "" : `/disk/${file.name}`)
+    bridge.sftp.getPathForFile = path
+    const view = (state: SftpWorkspaceSession["state"]) => <I18nProvider><SftpWorkspacePage attached hosts={[host]}
+      selectedSession={{ ...session, state }} bridge={bridge} onOpen={vi.fn()} onPatch={vi.fn()} /></I18nProvider>
+    const { container, rerender } = render(view("disconnected"))
+    const [local, remote] = container.querySelectorAll(".sftp-file-table-body")
+    const disk = new File([], "file name.txt")
+    const dataTransfer = { types: ["Files"], files: [disk], getData: () => "", dropEffect: "" }
+    expect(fireEvent.drop(remote, { dataTransfer })).toBe(false)
+    rerender(view("connected"))
+    expect(fireEvent.drop(local, { dataTransfer })).toBe(false)
+    expect(dataTransfer.dropEffect).toBe("none")
+    expect(path).not.toHaveBeenCalled()
+    fireEvent.dragOver(remote, { dataTransfer })
+    expect(dataTransfer.dropEffect).toBe("copy")
+    dataTransfer.files = [disk, new File([], "virtual")]
+    fireEvent.drop(remote, { dataTransfer })
+    expect(screen.getByText(/does not expose a local file path/)).toBeVisible()
+    expect(bridge.sftp.chooseUpload).not.toHaveBeenCalled()
+    dataTransfer.files = [disk, disk, new File([], "folder")]
+    fireEvent.drop(remote, { dataTransfer })
+    dataTransfer.files = []
+    await waitFor(() => expect(vi.mocked(bridge.sftp.chooseUpload).mock.calls).toEqual([
+      [session.id, "/", "/disk/file name.txt"], [session.id, "/", "/disk/folder"]
+    ]))
   })
 
   it("uploads a local file dragged from the left pane into the remote pane", async () => {
