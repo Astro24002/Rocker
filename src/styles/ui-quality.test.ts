@@ -60,10 +60,12 @@ describe("UI quality stylesheet contract", () => {
     expect(readFileSync("src/features/sftp/source-picker.css", "utf8")).toContain(".source-trigger:focus-visible")
   })
 
-  it("matches Forest SFTP to the charcoal workspace without changing xterm or other themes", () => {
-    const forest = readFileSync("src/styles/forest.css", "utf8")
-    expect(forest).toContain('.workspace:not([data-active-view="terminal"])')
-    expect(forest).toContain("--workspace-bg: #212428;")
+  it("matches Forest SFTP to the graphite workspace while SSH joins its own background", () => {
+    const forest = tokenStyles.match(/\[data-theme="forest"\]\s*\{([^}]*)\}/)?.[1]
+    expect(forest).toContain("--sidebar-bg: #282d31;")
+    expect(forest).toContain("--workspace-bg: #32383d;")
+    expect(forest).toContain("--raised: #3b4147;")
+    expect(componentStyles).toMatch(/\.session-activate-button\[data-session-kind="ssh"\]\[aria-current="page"\]\s*\{[^}]*--sidebar-join: var\(--terminal-bg\);/)
     for (const surface of ["canvas", "pane", "header"]) {
       expect(forest).toContain(`--sftp-workspace-${surface}: var(--workspace-bg);`)
     }
@@ -78,6 +80,11 @@ describe("UI quality stylesheet contract", () => {
     expect(layoutStyles).toMatch(/\.window-controls\s*\{[^}]*-webkit-app-region:\s*no-drag;/)
     expect(layoutStyles).toMatch(/\.workspace\[data-active-view="sftp"\]\s*>\s*\.window-chrome\s*\{[^}]*background:\s*var\(--sftp-workspace-canvas\);/)
     expect(layoutStyles).toMatch(/\.workspace\[data-active-view="sftp"\]\s*>\s*\.window-chrome \.window-controls button\s*\{[^}]*color:\s*var\(--sftp-workspace-secondary\);/)
+  })
+
+  it("does not transition the Forest title bar or sidebar join on reduced-motion view switches", () => {
+    const forest = readFileSync("src/styles/forest.css", "utf8")
+    expect(forest).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[^{}]*\.window-chrome[^{}]*\.session-activate-button[^{}]*::before[^{}]*::after\s*\{[^}]*transition-property: none;/)
   })
 
   it("positions the session context menu above the scrolling list", () => {

@@ -128,11 +128,11 @@ describe("PF feature", () => {
     expect(screen.queryByText(/outside the filters/)).toBeNull()
   })
 
-  it("uses one text switch in detail, blocks double activation, retries errors and resumes suspended instances", async () => {
+  it.each([true, false])("uses one text switch, blocks double activation, retries errors and resumes suspended instances (detail=%s)", async detail => {
     const { mount, ports } = fixture([sample(0, "DB", 8888, 80), sample(0, "Web", 8889, 81, "error"), sample(0, "App", 8890, 82, "suspended")])
     let finish!: () => void
     ports.stop.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve }))
-    mount(hosts[0])
+    mount(detail ? hosts[0] : undefined)
     const live = await screen.findByRole("switch", { name: /DB/ })
     expect(live).toHaveTextContent("Forwarding")
     expect(live).toHaveAttribute("aria-checked", "true")
@@ -142,7 +142,7 @@ describe("PF feature", () => {
     fireEvent.click(live)
     expect(ports.stop).toHaveBeenCalledExactlyOnceWith("runtime-DB")
     await act(async () => finish())
-    fireEvent.click(screen.getByRole("switch", { name: /Web/ }))
+    fireEvent.click(screen.getByRole("switch", { name: /Web · Error · Retry forwarding/ }))
     fireEvent.click(screen.getByRole("switch", { name: /App/ }))
     await waitFor(() => expect(ports.resume).toHaveBeenCalledWith("runtime-App"))
     expect(ports.startProfile).toHaveBeenCalledWith("Web")
@@ -475,20 +475,23 @@ describe("PF feature", () => {
   it("uses profile IDs for start and runtime IDs for pause and resume", async () => {
     const { mount, ports } = fixture([...rows, sample(1, "Test", 9999, 99, "suspended")])
     mount()
-    fireEvent.click(await screen.findByRole("switch", { name: "Start forwarding PostgreSQL" }))
-    fireEvent.click(screen.getByRole("switch", { name: "Pause forwarding Grafana" }))
-    fireEvent.click(screen.getByRole("switch", { name: "Resume forwarding Test" }))
+    const start = await screen.findByRole("switch", { name: "PostgreSQL · Stopped · Start forwarding" })
+    expect(start).toHaveTextContent("Stopped")
+    expect(document.querySelector(".wire-menu,.route-state,.power")).toBeNull()
+    fireEvent.click(start)
+    fireEvent.click(screen.getByRole("switch", { name: "Grafana · Forwarding · Stop forwarding" }))
+    fireEvent.click(screen.getByRole("switch", { name: "Test · Suspended · Resume forwarding" }))
     expect(ports.startProfile).toHaveBeenCalledWith("PostgreSQL")
     expect(ports.stop).toHaveBeenCalledWith("runtime-Grafana")
     expect(ports.resume).toHaveBeenCalledWith("runtime-Test")
   })
 
-  it("copies the actual address and validated SSH command, then asks before deleting", async () => {
+  it.each([true, false])("copies the actual address and validated SSH command, then asks before deleting (detail=%s)", async detail => {
     const { mount, ports } = fixture()
     const writeText = vi.fn(async () => undefined)
     vi.stubGlobal("navigator", { clipboard: { writeText } })
     const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true)
-    mount(hosts[1])
+    mount(detail ? hosts[1] : undefined)
     fireEvent.click(await screen.findByRole("button", { name: "Copy address 127.0.0.1:23000" }))
     expect(writeText).toHaveBeenCalledWith("127.0.0.1:23000")
     fireEvent.click(button("3000 Grafana"))
@@ -531,8 +534,10 @@ describe("PF feature", () => {
     const group = await screen.findByRole("region", { name: /deleted/ })
     expect(within(group).getByRole("switch")).toBeDisabled()
     vi.spyOn(window, "confirm").mockReturnValue(true)
-    fireEvent.click(button("Actions Web console"))
-    fireEvent.click(button("Remove forwarding profile"))
+    fireEvent.click(button("8080 Web console"))
+    expect(button("Save profile")).toBeDisabled()
+    expect(button("Save and start")).toBeDisabled()
+    fireEvent.click(button("Delete profile"))
     expect(ports.removeProfile).toHaveBeenCalledWith("profile-1")
   })
 

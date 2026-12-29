@@ -17,6 +17,8 @@
 
 | 主题 | 设计依据 | 实施或验证 |
 | --- | --- | --- |
+| PF 总览与 SFTP | [文字开关与外部拖放](specs/2026-12-29-pf-overview-sftp-drop.md) | [实施与验收](plans/2026-12-29-pf-overview-sftp-drop.md)，主干未发布，实机待验 |
+| Forest 配色 | [中性黑终端、柔和绿字与石墨灰工作区](specs/2026-12-29-rocker-forest-terminal.md) | [实施与验收](plans/2026-12-29-rocker-forest-terminal.md)，主干未发布，实机待验 |
 | SSH 终端设置 | [字体预览、复制与多行粘贴](specs/2026-12-28-rocker-terminal-settings.md) | [实施与验收](plans/2026-12-28-rocker-terminal-settings.md)，主干未发布，实机待验 |
 | 终端行高与字号 | [屏幕切换、WebGL 回退与字号范围](specs/2026-12-29-terminal-grid.md) | [实施与验收](plans/2026-12-29-terminal-grid.md)，主干未发布 |
 | 功能区 SFTP | [路径与 Windows 此电脑](specs/2026-12-28-sftp-path.md) | [实施与验收](plans/2026-12-28-sftp-path.md)，主干未发布 |

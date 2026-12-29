@@ -26,6 +26,22 @@ export async function waitForBridge(check, label, timeoutMs = 10_000) {
   }
 }
 
+// Use Chromium's file drag store and the real isolated preload, not a renderer File.path mock.
+async function dropDiskItems(page, target, files) {
+  await target.scrollIntoViewIfNeeded()
+  const bounds = await target.boundingBox()
+  const x = bounds.x + bounds.width / 2
+  const y = bounds.y + bounds.height / 2
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    for (const type of ['dragEnter', 'dragOver', 'drop']) {
+      await cdp.send('Input.dispatchDragEvent', { type, x, y, data: { items: [], files, dragOperationsMask: 1 } })
+    }
+  } finally {
+    await cdp.detach()
+  }
+}
+
 function waitForSshHistory(page, count) {
   return waitForBridge(() => page.evaluate(async expected => {
     const history = await window.rocker.history.list()
@@ -326,6 +342,31 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await search.press('Enter')
     await search.press('Escape')
     assert.equal(await standalone.nth(1).getAttribute('data-session-id'), id)
+    // Navigate only the left pane to the isolated fixture, then move focus back to the right.
+    const leftRemote = pair.first()
+    const leftId = await standalone.first().getAttribute('data-session-id')
+    for (const part of homedir().split('/').filter(Boolean).reverse()) {
+      await leftRemote.locator('[aria-current=location]').filter({ hasText: part }).waitFor()
+      await leftRemote.getByRole('button', { name: 'Parent folder' }).click()
+    }
+    let prefix = ''
+    for (const part of directory.split('/').filter(Boolean)) {
+      prefix += `/${part}`
+      await leftRemote.locator(`[data-entry-path=${JSON.stringify(prefix)}]`).dblclick()
+    }
+    const remoteDesktop = leftRemote.locator(`[data-entry-path=${JSON.stringify(desktop)}]`)
+    await remoteDesktop.waitFor()
+    const standaloneFile = join(directory, 'standalone.txt')
+    await writeFile(standaloneFile, 'left only')
+    await rightSource.focus()
+    await dropDiskItems(page, remoteDesktop, [standaloneFile])
+    await waitForBridge(() => page.evaluate(async workspaceId => {
+      const tasks = await window.rocker.sftp.listTransfers(workspaceId)
+      return tasks.some(task => task.name === 'standalone.txt' && task.status === 'completed')
+    }, leftId), 'external drop on the non-focused remote pane')
+    assert.equal(await readFile(join(desktop, 'standalone.txt'), 'utf8'), 'left only')
+    assert.deepEqual(await page.evaluate(id => window.rocker.sftp.listTransfers(id), id), [])
+    console.log('ROCKER_SFTP_DUAL_DROP=PASS standalone,left-target,right-focus,contents')
     const closeFiles = async source => {
       await source.focus()
       await page.keyboard.press('Control+Shift+p')
@@ -439,9 +480,9 @@ export async function verifyElectron({ repository, directory, username, port, fi
     })
     const output = await readOutput()
     console.log('ROCKER_TERMINAL_OUTPUT', output)
-    assert.equal(output.background, 'rgb(0, 0, 0)')
+    assert.equal(output.background, 'rgb(31, 31, 31)')
     assert.deepEqual(output.text, ['/bin/ls', '/etc', 'ROCKER_RESET'])
-    assert.deepEqual(output.colors, ['rgb(89, 185, 127)', 'rgb(113, 168, 216)', 'rgb(10, 163, 68)'])
+    assert.deepEqual(output.colors, ['rgb(89, 185, 127)', 'rgb(113, 168, 216)', 'rgb(100, 189, 134)'])
     assert.deepEqual(output.spacing, [0, output.height, 2 * output.height])
     await button("Hosts").click()
     await firstSsh.click()
@@ -475,10 +516,35 @@ export async function verifyElectron({ repository, directory, username, port, fi
       getComputedStyle(el).backgroundColor === getComputedStyle(document.querySelector('.theme-preview')).backgroundColor), true)
     await reopened.getByRole("combobox", { name: "Theme", exact: true }).selectOption("forest", { timeout: 10000 })
     await page.locator('.app-shell[data-theme="forest"]').waitFor()
+    assert.equal(await reopened.locator('.theme-preview[data-theme="forest"]').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(59, 65, 71)')
     await reopened.close()
     assert.deepEqual(await readOutput(), output)
     assert.equal(await page.locator('.terminal-surface[data-visible="true"] .xterm-rows').evaluate(el => el.textContent.includes("ROCKER_FIRST")), true)
     await checkTerminal(page, "AFTER_SETTINGS")
+    await button('Open SFTP').click()
+    const attachedRemote = page.locator('[data-attached=true] [data-pane=remote]:visible')
+    const folder = attachedRemote.getByRole('row', { name: /sample-folder/ })
+    await folder.waitFor()
+    const diskFile = join(directory, 'drop name.txt')
+    const diskFolder = join(directory, 'drop-folder')
+    await writeFile(diskFile, 'external disk file')
+    await mkdir(diskFolder)
+    await writeFile(join(diskFolder, 'inner.txt'), 'nested disk file')
+    await dropDiskItems(page, folder, [diskFile, diskFolder])
+    const dropTarget = join(desktop, 'sample-folder')
+    await waitForBridge(async () => {
+      try {
+        return await readFile(join(dropTarget, 'drop name.txt'), 'utf8') === 'external disk file' &&
+          await readFile(join(dropTarget, 'drop-folder', 'inner.txt'), 'utf8') === 'nested disk file'
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+        return false
+      }
+    }, 'external file and directory via attached SFTP')
+    console.log('ROCKER_SFTP_DROP=PASS disk-file,directory,attached,subfolder,contents')
+    await menu(firstSsh, 'Close SFTP')
+    await button('Open SFTP').waitFor()
+    await page.locator('.terminal-surface[data-visible=true] .xterm').click()
     // The first shell changes directory normally, with no OSC 7 integration.
     await page.keyboard.type("cd /var", { delay: 15 })
     await page.keyboard.press("Enter")
@@ -509,6 +575,8 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await location.filter({ hasText: /^tmp$/ }).waitFor()
     const filesBounds = await bounds('.sftp-workspace-page:visible')
     assert.equal(await matchesTitleBar('.sftp-workspace-shell:visible'), true)
+    assert.equal(await secondSsh.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(50, 56, 61)')
+    assert.equal(await matchesTitleBar('.session-activate-button[aria-current="page"]'), true)
     console.log('ROCKER_TITLE_BAR=PASS terminal,session-sftp')
     console.log('ROCKER_VIEW_BOUNDS', { stageBounds, terminalBounds, filesBounds })
     assert.deepEqual(terminalBounds, stageBounds)
@@ -611,6 +679,8 @@ export async function verifyElectron({ repository, directory, username, port, fi
     assert.ok(history.some(item => item.kind === 'connection' && !item.endedAt))
     await page.locator('.pf-screen[data-mode="global"]').waitFor()
     await page.locator('.overview .wire[data-state="forwarding"]').waitFor()
+    assert.equal(await page.locator('.overview .pf-text-switch').getAttribute('aria-checked'), 'true')
+    assert.equal(await page.locator('.overview .wire-menu, .overview .power, .overview .route-state').count(), 0)
     assert.equal(await page.locator('.pf-screen .scan, .service-picker').count(), 0)
     assert.equal(await page.locator('.overview .destination code').textContent(), String(remotePort))
     await checkForward()

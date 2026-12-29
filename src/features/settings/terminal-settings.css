@@ -1,7 +1,6 @@
 .settings-list > [role=tabpanel]:has(.term-prefs) { max-width:900px; }
 .term-prefs { display:grid; grid-template-columns:minmax(0,1fr); gap:28px; padding:24px 0 40px; color:var(--text-primary); }
 .term-card { padding:24px clamp(16px,3vw,28px); background:var(--raised); border-radius:20px; font-size:15px; line-height:1.45; }
-[data-theme=forest] .term-card { background:#292e35; }
 .term-card h2 { margin:0 0 12px; font-size:17px; font-weight:650; }
 .term-card p, .term-card small { color:var(--text-secondary); font-size:14px; line-height:1.7; margin:4px 0 10px; }
 .term-card small { display:block; margin-bottom:0; font-size:13px; }
