@@ -470,17 +470,18 @@ export async function verifyElectron({ repository, directory, username, port, fi
         .filter(el => getComputedStyle(el).color === 'rgb(255, 119, 117)').map(el => el.textContent).join('') === 'Error'), undefined, {timeout:3000})
     await commandLine('exit')
     console.log('ROCKER_PASTE=PASS bash,bracketed-block,manual-submit,unbracketed-cancel,keyword-color')
-    await page.keyboard.type("LS_COLORS=di=34:ex=32 ls --color=always -1d /bin/ls /etc; printf 'ROCKER_%s\\n' RESET", { delay: 10 })
+    await page.keyboard.type("LS_COLORS=di=34:ex=32 ls --color=always -1d /bin/ls /etc; printf '\\033[1mBOLD\\n\\033[34mBLUE\\n\\033[0mROCKER_%s\\n' RESET", { delay: 10 })
     await page.keyboard.press("Enter")
     await terminalRows.filter({ hasText: "ROCKER_RESET" }).waitFor()
     const readOutput = () => terminalRows.evaluate(container => {
       const rows = Array.from(container.children)
       const end = rows.findIndex(row => row.textContent.trim() === "ROCKER_RESET")
-      const sample = rows.slice(end - 2, end + 1)
+      const sample = rows.slice(end - 4, end + 1)
       return {
         background: getComputedStyle(container.closest('.xterm').querySelector('.xterm-viewport')).backgroundColor,
         text: sample.map(row => row.textContent.trim()),
         colors: sample.map(row => getComputedStyle(row.firstElementChild).color),
+        weights: sample.map(row => getComputedStyle(row.firstElementChild).fontWeight),
         strokes: sample.map(row => getComputedStyle(row.firstElementChild).webkitTextStrokeWidth),
         spacing: sample.map(row => row.getBoundingClientRect().top - sample[0].getBoundingClientRect().top),
         height: sample[0].getBoundingClientRect().height
@@ -489,10 +490,11 @@ export async function verifyElectron({ repository, directory, username, port, fi
     const output = await readOutput()
     console.log('ROCKER_TERMINAL_OUTPUT', output)
     assert.equal(output.background, 'rgb(31, 31, 31)')
-    assert.deepEqual(output.text, ['/bin/ls', '/etc', 'ROCKER_RESET'])
-    assert.deepEqual(output.colors, ['rgb(89, 185, 127)', 'rgb(113, 168, 216)', 'rgb(100, 189, 134)'])
-    assert.deepEqual(output.strokes, ['0px', '0.32px', '0px'])
-    assert.deepEqual(output.spacing, [0, output.height, 2 * output.height])
+    assert.deepEqual(output.text, ['/bin/ls', '/etc', 'BOLD', 'BLUE', 'ROCKER_RESET'])
+    assert.deepEqual(output.colors, ['rgb(89, 185, 127)', 'rgb(81, 141, 209)', 'rgb(100, 189, 134)', 'rgb(105, 157, 218)', 'rgb(100, 189, 134)'])
+    assert.deepEqual(output.weights, ['400', '400', '700', '700', '400'])
+    assert.deepEqual(output.strokes, ['0.12px', '0.2px', '0px', '0px', '0.12px'])
+    assert.deepEqual(output.spacing, output.text.map((_, index) => index * output.height))
     await button("Hosts").click()
     await firstSsh.click()
     assert.deepEqual(await readOutput(), output)

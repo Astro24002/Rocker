@@ -56,7 +56,9 @@ macOS 包未使用 Developer ID 签名。该版本的双平台实机安装、升
 
 主干目前只内置 Rocker 森林，设置中保留主题选择器。每台主机可跟随全局或指定森林。旧 Dracula 和 Paper 全局设置回退到森林，主机改跟随全局。下次保存设置时移除停用主题的主机覆盖。
 
-终端保留中性黑底和四种绿色的原始笔画，其他文字增加 0.32 px 同色描边。`main` 新配置默认使用内置 JetBrains Mono 13 px。「设置 → 终端」还可选择内置 Cascadia Mono、检测到的常用本机字体或系统默认等宽。已有选择（包括 Consolas）保持不变，缺失时回退到系统等宽；中文补字依赖本机字体。两款内置字体均可离线使用。[JetBrains Mono 许可](public/licenses/JetBrainsMono-OFL.txt) · [Cascadia Mono 许可](public/licenses/CascadiaMono-OFL.txt)。
+`main` 的 Forest 终端保留中性黑底，调深两档 ANSI 蓝色。常规字（400）使用同色描边：四种 Forest 绿色为 0.12 px，其余颜色为 0.20 px。粗体（700）无描边，不受「粗体文字使用亮色」开关影响。
+
+`main` 新配置默认使用内置 JetBrains Mono 13 px。「设置 → 终端」还可选择内置 Cascadia Mono、检测到的常用本机字体或系统默认等宽。已有选择（包括 Consolas）保持不变，缺失时回退到系统等宽；中文补字依赖本机字体。两款内置字体均可离线使用。[JetBrains Mono 许可](public/licenses/JetBrainsMono-OFL.txt) · [Cascadia Mono 许可](public/licenses/CascadiaMono-OFL.txt)。
 
 选中文本即复制，右键粘贴，Shift + 右键打开菜单。选中的敏感输出也可能进入系统剪贴板。需要手动复制时，在「设置 → 终端」关闭「选中即复制，右键粘贴」并确认。
 

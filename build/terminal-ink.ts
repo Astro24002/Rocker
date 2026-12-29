@@ -5,12 +5,13 @@ import type { Plugin } from 'vite'
 // dependency drift rather than silently shipping a DOM-only effect.
 export function adaptAtlas(source: string): string {
   const target = 'this._tmpCtx.fillText('
+  const bold = 'this._workAttributeData.isBold()'
   const parts = source.split(target)
-  if (parts.length !== 3 || !source.includes('this._config.colors.foreground')) {
+  if (parts.length !== 3 || !source.includes('this._config.colors.foreground') || !source.includes(bold)) {
     throw new Error('Review @xterm/addon-webgl atlas drawing before updating the Forest adapter')
   }
   return `import { drawForestGlyph } from "@/features/terminal/forest-ink";\n` +
-    parts.join('drawForestGlyph(this._tmpCtx,this._config,')
+    parts.join(`drawForestGlyph(this._tmpCtx,this._config,!!${bold},`)
 }
 
 export function terminalInk(): Plugin {

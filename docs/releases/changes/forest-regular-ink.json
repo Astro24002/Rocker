@@ -1,0 +1,8 @@
+{
+  "summary": "Forest 调深 ANSI 蓝和亮蓝，绿色常规字描边 0.12 px，其余常规字描边 0.20 px，所有粗体无描边。保留粗体提亮和字体偏好。",
+  "code": ["build/terminal-ink.ts", "src/features/terminal/forest-ink.ts", "src/styles/forest.css", "src/styles/tokens.css", "scripts/verify-electron-local.mjs"],
+  "docs": ["README.md", "README.zh-CN.md", "docs/architecture.md"],
+  "tests": ["src/features/terminal/forest-ink.test.ts", "src/features/terminal/terminal-theme.test.ts"],
+  "verification": "npm run verify 通过，1552 项通过、1 项独立长测跳过；本机 OpenSSH + Electron DOM 回环及 Chromium 软件 WebGL 1x/2x 通过。首次失败、复测与实测数值见 docs/design/plans/2026-12-29-forest-regular-ink.md。",
+  "risk": "xterm 升级需复核粗体属性和 DOM 选择器。Windows/macOS、硬件 WebGL 和外部主机尚未实测。"
+}

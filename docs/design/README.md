@@ -19,6 +19,7 @@
 | --- | --- | --- |
 | PF 总览与 SFTP | [文字开关与外部拖放](specs/2026-12-29-pf-overview-sftp-drop.md) | [实施与验收](plans/2026-12-29-pf-overview-sftp-drop.md)，主干未发布，实机待验 |
 | Forest 配色 | [中性黑终端、柔和绿字与石墨灰工作区](specs/2026-12-29-rocker-forest-terminal.md) | [实施与验收](plans/2026-12-29-rocker-forest-terminal.md)，主干未发布，实机待验 |
+| Forest 字重 | [常规字分色描边、粗体无描边](specs/2026-12-29-forest-regular-ink.md) | [实施与验收](plans/2026-12-29-forest-regular-ink.md)，未发布 |
 | SSH 终端设置 | [字体预览、复制与多行粘贴](specs/2026-12-28-rocker-terminal-settings.md) | [实施与验收](plans/2026-12-28-rocker-terminal-settings.md)，主干未发布，实机待验 |
 | SFTP 工具栏与终端行高 | [独立刷新、隐藏文件开关、搜索与统一行高](specs/2026-12-29-sftp-toolbar-terminal-density.md) | [实施与验收](plans/2026-12-29-sftp-toolbar-terminal-density.md)，主干未发布 |
 | 终端网格与字号 | [WebGL 回退与字号范围](specs/2026-12-29-terminal-grid.md) | [原计划](plans/2026-12-29-terminal-grid.md)，行高切换策略已由上项替代 |
