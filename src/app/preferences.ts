@@ -1,5 +1,5 @@
 import type { AppSettings } from "./types"
-import { clampTerminalFontSize, terminalDefaults, terminalFontSizeRange } from '../shared/terminal-settings'
+import { clampTerminalFontSize, defaultTerminalFont, terminalDefaults, terminalFontSizeRange } from '../shared/terminal-settings'
 import type { TerminalPreferences } from "../features/terminal/terminal-controller"
 
 export const defaultSettings: AppSettings = {
@@ -11,7 +11,7 @@ export const defaultSettings: AppSettings = {
   hostSort: "name-asc",
   hostFavoritesOnly: false,
   connectionsTab: "history",
-  terminalFont: "Consolas",
+  terminalFont: defaultTerminalFont,
   terminalFontSize: terminalFontSizeRange.default,
   scrollback: 10000,
   cursorStyle: "bar",

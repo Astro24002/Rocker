@@ -335,6 +335,28 @@ describe("TerminalView", () => {
     expect(webgl.addons).toHaveLength(1)
   })
 
+  it('does not apply a late bundled font over a newer selection', async () => {
+    const previous = Object.getOwnPropertyDescriptor(document, 'fonts')
+    let finish!: () => void
+    const pending = new Promise<object[]>(resolve => { finish = () => resolve([{}]) })
+    const load = vi.fn(() => pending)
+    Object.defineProperty(document, 'fonts', { configurable: true, value: { load } })
+    try {
+      const props = createProps()
+      const {rerender} = render(<TerminalView {...props} preferences={{...props.preferences, fontFamily:'Rocker JetBrains Mono'}}/>)
+      expect(load).toHaveBeenCalledWith('400 13px "Rocker JetBrains Mono"')
+      expect(xterm.terminals[0].options.fontFamily).toBe('monospace')
+      rerender(<TerminalView {...props}/>)
+      finish()
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      expect(xterm.terminals).toHaveLength(1)
+      expect(xterm.terminals[0].options.fontFamily).toBe('JetBrains Mono, monospace')
+    } finally {
+      if (previous) Object.defineProperty(document, 'fonts', previous)
+      else Reflect.deleteProperty(document, 'fonts')
+    }
+  })
+
   it("keeps one xterm instance while applying live appearance preferences", async () => {
     const { rerender } = render(<TerminalView {...createProps()} />)
     const terminal = xterm.terminals[0]

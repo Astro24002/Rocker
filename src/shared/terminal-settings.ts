@@ -1,4 +1,7 @@
 export const terminalTypes = ['xterm-256color', 'xterm', 'vt100'] as const
+// Keep bundled families distinct from a user's same-named local installation.
+export const bundledTerminalFonts = ['Rocker JetBrains Mono', 'Rocker Cascadia Mono'] as const
+export const defaultTerminalFont = bundledTerminalFonts[0]
 export const terminalFontSizeRange = { min: 12, max: 18, default: 13 } as const
 
 export function clampTerminalFontSize(value: number): number {

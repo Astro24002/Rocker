@@ -11,10 +11,7 @@ import { useTerminalPaste } from './use-terminal-paste'
 import { highlightViewport } from './terminal-highlights'
 import { attachTerminalGrid } from './terminal-grid'
 
-function terminalFontFamily(preferred: string): string {
-  const family = preferred.trim()
-  return !family || /(?:^|,)\s*monospace$/i.test(family) ? family || "monospace" : `${family}, monospace`
-}
+import { initialFontFamily, isBundledFont, loadBundledFont, terminalFontFamily } from './terminal-font'
 
 export interface TerminalViewProps {
   session: SshWorkspaceSession
@@ -71,7 +68,7 @@ export function TerminalView(props: TerminalViewProps) {
       cursorBlink: propsRef.current.preferences.cursorBlink,
       cursorStyle: propsRef.current.preferences.cursorStyle,
       disableStdin: propsRef.current.session.state !== "connected",
-      fontFamily: terminalFontFamily(propsRef.current.preferences.fontFamily),
+      fontFamily: initialFontFamily(propsRef.current.preferences.fontFamily),
       fontSize: propsRef.current.preferences.fontSize,
       lineHeight: 1,
       customGlyphs: true,
@@ -79,6 +76,21 @@ export function TerminalView(props: TerminalViewProps) {
       theme: readRockerTerminalTheme(container)
     })
     const terminalOptions = terminal.options
+    let selectedFont: string | undefined
+    const applyFont = (name: string) => {
+      if (selectedFont === name) return
+      selectedFont = name
+      const family = initialFontFamily(name)
+      if (!isBundledFont(name) || family !== 'monospace') {
+        terminalOptions.fontFamily = family
+        return
+      }
+      void loadBundledFont(name).then(ready => {
+        if (terminalRef.current !== terminal || selectedFont !== name) return
+        terminalOptions.fontFamily = ready ? terminalFontFamily(name) : 'monospace'
+        scheduleFit()
+      })
+    }
     const fitAddon = new FitAddon()
     terminal.loadAddon(fitAddon)
     terminal.open(container)
@@ -99,7 +111,7 @@ export function TerminalView(props: TerminalViewProps) {
         dispose: () => terminal.dispose(),
         setDisableStdin: (disabled) => { terminal.options.disableStdin = disabled },
         setPreferences: (preferences) => {
-          terminalOptions.fontFamily = terminalFontFamily(preferences.fontFamily)
+          applyFont(preferences.fontFamily)
           terminalOptions.fontSize = preferences.fontSize
           terminalOptions.drawBoldTextInBrightColors = preferences.brightBold !== false
           terminalOptions.scrollback = preferences.scrollback
