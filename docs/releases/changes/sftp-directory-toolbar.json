@@ -1,0 +1,8 @@
+{
+  "summary": "功能区与终端附属 SFTP 统一使用单栏刷新、隐藏文件文字开关与 208px 常驻搜索，保留当前筛选与排序。PF 与 SFTP 共享滑块样式。",
+  "code": ["src/features/sftp/SftpWorkspacePage.tsx", "src/features/sftp/StandaloneFiles.tsx", "src/features/sftp/source-picker.css", "src/features/ports/ForwardingRow.tsx", "src/features/ports/forwarding.css", "src/styles/base.css", "src/styles/text-switch.css", "src/styles/components.css", "src/styles/layout.css", "src/i18n/en.ts", "src/i18n/zh-CN.ts", "scripts/verify-electron-local.mjs"],
+  "docs": ["README.md", "README.zh-CN.md"],
+  "tests": ["src/app/App.test.tsx", "src/features/workspace/WorkspaceLandingViews.test.tsx", "src/styles/ui-quality.test.ts"],
+  "verification": "旧实现在刷新与 switch 回归上失败；首次类型检查发现夹具缺 workspaceId，补齐后通过。首轮全量仅旧固定 58px 断言失败，改验 58/94px 布局，npm run verify 复测通过。中英文浏览器验证双入口、独立刷新、空格键、减少动画及 375–660px 栏宽。首轮回环在跨页用例等待旧 checkbox 超时，更新定位后 node scripts/verify-openssh-local.mjs --agent --electron 通过，实测本地与远程新增文件、保留查询、跨页状态和 PF 启停。",
+  "risk": "Windows/macOS 安装版、外部主机与原生缩放待验。沿用现有目录读取与传输生命周期，无数据迁移。"
+}
