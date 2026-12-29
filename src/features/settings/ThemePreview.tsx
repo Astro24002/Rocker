@@ -1,7 +1,8 @@
 import { useId } from "react"
 import { useI18n } from "../../i18n"
+import type { ThemeId } from '../../shared/themes'
 
-export function ThemePreview({ themeId = "forest" }: { themeId?: "forest" | "dracula" | "paper" }) {
+export function ThemePreview({ themeId = "forest" }: { themeId?: ThemeId }) {
   const { t } = useI18n()
   const titleId = useId()
 

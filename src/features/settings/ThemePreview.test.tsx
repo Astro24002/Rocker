@@ -15,8 +15,8 @@ describe("ThemePreview", () => {
   })
 
   it("reflects an explicitly selected theme", () => {
-    render(<I18nProvider><ThemePreview themeId="paper" /></I18nProvider>)
+    render(<I18nProvider><ThemePreview themeId="forest" /></I18nProvider>)
 
-    expect(screen.getByText("Paper Light")).toBeInTheDocument()
+    expect(screen.getByText("Rocker Forest").closest('section')).toHaveAttribute('data-theme', 'forest')
   })
 })

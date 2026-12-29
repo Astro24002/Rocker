@@ -27,6 +27,9 @@ describe("SettingsView", () => {
   it("switches tabs with the keyboard and shows only the selected panel", () => {
     render(<I18nProvider><SettingsView locale="en" settings={settings} onLocaleChange={vi.fn()} onUpdate={vi.fn()} onExportDiagnostics={vi.fn(async () => ({ canceled: true }))} /></I18nProvider>)
     const general = screen.getByRole("tab", { name: "General" })
+    const theme = screen.getByRole('combobox', {name:'Theme'})
+    expect(theme).toBeEnabled()
+    expect(Array.from(theme.querySelectorAll('option'), item => item.value)).toEqual(['forest'])
     expect(general).toHaveAttribute("aria-selected", "true")
     fireEvent.keyDown(general, { key: "ArrowRight" })
     expect(screen.getByRole("tab", { name: "Terminal" })).toHaveFocus()

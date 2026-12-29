@@ -52,7 +52,9 @@ Passwords and passphrases are excluded unless you opt in and confirm. Only use t
 
 ## SSH terminal on main (unreleased)
 
-Rocker Forest uses a graphite workspace and soft green text on a neutral black terminal. The title bar and selected session match the terminal or its attached SFTP view. Host theme overrides and explicit colors from remote applications still take precedence.
+On main, Rocker Forest is the only built-in theme. Settings keeps the theme picker. Hosts can inherit the global theme or explicitly select Forest. Old Dracula and Paper settings fall back to Forest globally and inherit the global theme per host. The next settings save removes retired overrides.
+
+The terminal keeps its neutral black background and four green presets at their original weight. Other text gets a subtle 0.32 px outline in its existing color. The default remains local Consolas at 13 px with a system monospace fallback. No font files are bundled.
 
 Selecting text copies it. Right-click pastes; Shift + right-click opens the menu. To copy manually, turn off **Select text to copy & right-click to paste** under **Settings → Terminal** and confirm. Selected text, including sensitive output, can reach the system clipboard.
 

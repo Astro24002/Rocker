@@ -84,14 +84,15 @@ describe("HostEditor", () => {
   it("keeps identity above SSH and secondary settings collapsed without losing values", () => {
     const onSave = vi.fn()
     const profile = { ...baseProfile, platform: "ubuntu", port: 2222, notes: "Build", themeColor: "ocean" } as const
-    render(<I18nProvider><HostEditor open profile={profile} hosts={[profile]} themeOverride="paper" onClose={vi.fn()} onSave={onSave} onChooseIdentityFile={vi.fn()} /></I18nProvider>)
+    render(<I18nProvider><HostEditor open profile={profile} hosts={[profile]} themeOverride="forest" onClose={vi.fn()} onSave={onSave} onChooseIdentityFile={vi.fn()} /></I18nProvider>)
     const ssh = screen.getByRole("region", { name: "SSH connection" })
     fireEvent.click(screen.getByRole('button',{name:'Rename host'}))
     expect(ssh).not.toContainElement(screen.getByLabelText("Label"))
     expect(ssh).toContainElement(screen.getByLabelText("Address"))
     expect(within(ssh).getByRole("spinbutton", { name: /Port/ })).toHaveValue(2222)
     expect(within(ssh).getByLabelText("Username")).toHaveValue("root")
-    expect(screen.getByLabelText("Host theme")).toHaveValue("paper")
+    expect(screen.getByLabelText("Host theme")).toHaveValue("forest")
+    expect(Array.from(screen.getByLabelText('Host theme').querySelectorAll('option'), item => item.value)).toEqual(['', 'forest'])
     fireEvent.change(screen.getByLabelText("Charset"), { target: { value: "gb18030" } })
     expect(screen.queryByLabelText('Notes')).toBeNull()
     fireEvent.click(screen.getByRole('button',{name:'Favorite Host'}))
@@ -116,11 +117,11 @@ describe("HostEditor", () => {
   })
   it("saves a changed workspace theme only when the host is submitted", async () => {
     const onSave = vi.fn()
-    render(<I18nProvider><HostEditor open profile={baseProfile} hosts={[baseProfile]} themeOverride="paper" onClose={vi.fn()} onSave={onSave} onChooseIdentityFile={vi.fn(async () => undefined)} /></I18nProvider>)
-    fireEvent.change(screen.getByLabelText("Host theme"), { target: { value: "dracula" } })
+    render(<I18nProvider><HostEditor open profile={baseProfile} hosts={[baseProfile]} themeOverride="forest" onClose={vi.fn()} onSave={onSave} onChooseIdentityFile={vi.fn(async () => undefined)} /></I18nProvider>)
+    fireEvent.change(screen.getByLabelText("Host theme"), { target: { value: "" } })
     expect(onSave).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ id: "host-a" }), {}, "dracula"))
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ id: "host-a" }), {}, ""))
   })
   it("starts with SSH fields and UTF-8 defaults", () => {
     renderEditor()

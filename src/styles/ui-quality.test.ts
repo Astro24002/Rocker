@@ -74,8 +74,7 @@ describe("UI quality stylesheet contract", () => {
       expect(forest).toContain(`--sftp-workspace-${surface}: var(--workspace-bg);`)
     }
     expect(layoutStyles).toMatch(/--sftp-line-subtle:\s*var\(--sftp-workspace-line-subtle\);/)
-    expect(tokenStyles).toMatch(/\[data-theme="dracula"\]\s*\{[^}]*--sftp-workspace-canvas:\s*var\(--workspace-bg\);[^}]*--sftp-workspace-header:\s*var\(--workspace-bg\);/)
-    expect(tokenStyles).toMatch(/\[data-theme="paper"\]\s*\{[^}]*--sftp-workspace-canvas:\s*var\(--workspace-bg\);[^}]*--sftp-workspace-header:\s*var\(--raised\);/)
+    expect(tokenStyles).not.toMatch(/data-theme="(dracula|paper)"/)
   })
 
   it("matches the window chrome to SFTP only while that workspace is active", () => {

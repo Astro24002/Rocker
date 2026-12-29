@@ -3,6 +3,7 @@ import { clampTerminalFontSize, terminalDefaults, terminalFontSizeRange, termina
 import { StorageBlockedError, type LoadResult, type StorageDiagnosticSink } from "./storage-result"
 import type { AppSettings } from "./types"
 import { normalizeSidebarWidth } from "../../src/shared/sidebar-width"
+import { isThemeId } from '../../src/shared/themes'
 
 export const defaultSettings: AppSettings = {
   locale: "en",
@@ -114,10 +115,6 @@ function isScrollback(value: unknown): value is AppSettings["scrollback"] {
 
 function isCursorStyle(value: unknown): value is AppSettings["cursorStyle"] {
   return value === "block" || value === "underline" || value === "bar"
-}
-
-function isThemeId(value: unknown): value is AppSettings["globalThemeId"] {
-  return value === "forest" || value === "dracula" || value === "paper"
 }
 
 export function isHostSort(value: unknown): value is AppSettings["hostSort"] {

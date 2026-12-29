@@ -1,3 +1,6 @@
+import type { ThemeId } from '../../src/shared/themes'
+export type { ThemeId }
+
 export type AuthMethod = "password" | "privateKey" | "agent"
 
 export type HostPlatform = "ubuntu" | "debian" | "linux"
@@ -5,8 +8,6 @@ export type HostPlatform = "ubuntu" | "debian" | "linux"
 export type HostCharset = "utf-8" | "gb18030" | "iso-8859-1"
 
 export type HostThemeColor = "rocker" | "amber" | "ocean" | "slate"
-
-export type ThemeId = "forest" | "dracula" | "paper"
 
 export type HostSort = "name-asc" | "name-desc" | "recent" | "favorites"
 
