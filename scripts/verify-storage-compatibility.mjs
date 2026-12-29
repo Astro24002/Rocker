@@ -12,6 +12,14 @@ const references = ["v0.7.2", "v0.8.0", ...Array.from({ length: 9 }, (_, index) 
 const repository = resolve(".")
 const directory = await mkdtemp(join(tmpdir(), "rocker-storage-compatibility-"))
 const results = []
+const terminalDefaults = {
+  copyOnSelect: true, brightBold: true, terminalType: 'xterm-256color', highlightKeywords: true,
+  keywordColors: ['#ff7775','#f6ca59','#9ed56b','#65adff','#a598ff','#ee85b9'], detectHostOs: true, keepaliveSeconds: 15
+}
+const terminalEdits = { copyOnSelect: false, keepaliveSeconds: 0, terminalType: 'vt100', detectHostOs: false }
+function withTerminal(snapshot, edits = {}) {
+  return { ...snapshot, settings: { ...terminalDefaults, ...snapshot.settings, ...edits } }
+}
 try {
   for (const reference of references) {
     const commit = execFileSync("git", ["rev-parse", `${reference}^{commit}`], { cwd: repository, encoding: "utf8" }).trim()
@@ -30,10 +38,10 @@ try {
     const before = await previous.snapshot(data)
     assert.equal(before.workspace.windows[0].sessions.length, 3)
     const withSidebar = (snapshot, sidebarFontSize) => ({ ...snapshot, settings: { ...snapshot.settings, sidebarFontSize } })
-    assert.deepEqual(await current.snapshot(data), withSidebar(before, 14), `${reference}: default sidebar size preserves legacy configuration`)
+    assert.deepEqual(await current.snapshot(data), withTerminal(withSidebar(before, 14)), `${reference}: new defaults preserve legacy configuration`)
     const backup = join(directory, `${reference}-backup`)
     await cp(data, backup, { recursive: true })
-    await current.rewrite(data, true)
+    await current.rewrite(data, true, terminalEdits)
     const after = await current.snapshot(data)
     const expected = structuredClone(before)
     expected.hosts[0].notes += " (upgraded)"
@@ -46,11 +54,11 @@ try {
       maximized: false,
       sessions: []
     }
-    assert.deepEqual(after, withSidebar(expected, 12), `${reference}: upgrade clears runtime sessions and preserves configuration`)
+    assert.deepEqual(after, withTerminal(withSidebar(expected, 12), terminalEdits), `${reference}: upgrade clears runtime sessions and preserves configuration`)
     const supportsSidebar = Object.hasOwn(before.settings, "sidebarFontSize")
     assert.deepEqual(await previous.snapshot(data), supportsSidebar ? withSidebar(expected, 12) : expected, `${reference}: old readers must read current writes`)
     await previous.rewrite(data, false)
-    assert.deepEqual(await current.snapshot(data), withSidebar(expected, supportsSidebar ? 12 : 14), `${reference}: old writes remain readable after rollback`)
+    assert.deepEqual(await current.snapshot(data), withTerminal(withSidebar(expected, supportsSidebar ? 12 : 14)), `${reference}: old writes remain readable after rollback`)
     assert.deepEqual(await previous.snapshot(backup), before, `${reference}: independent backup remains unchanged`)
     await current.verifyImportRecovery(data, false)
     await current.verifyImportRecovery(data, true)
@@ -155,10 +163,10 @@ export async function snapshot(directory) {
   }
 }
 
-export async function rewrite(directory, coldStart) {
+export async function rewrite(directory, coldStart, terminalEdits = {}) {
   const s = stores(directory)
   for (const host of await s.hosts.list()) await s.hosts.save({ ...host, ...(coldStart ? { notes: host.notes + " (upgraded)" } : {}) })
-  await s.settings.update({ ...await s.settings.get(), ...(coldStart ? { terminalFontSize: 19, sidebarFontSize: 12, locale: "en" } : {}) })
+  await s.settings.update({ ...await s.settings.get(), ...terminalEdits, ...(coldStart ? { terminalFontSize: 19, sidebarFontSize: 12, locale: "en" } : {}) })
   for (const rule of await s.forwarding.list()) await s.forwarding.save({ ...rule, ...(coldStart ? { name: rule.name + " upgraded" } : {}) })
   await s.credentials.replace(await s.credentials.entries())
   await s.vault.set(await s.vault.get())

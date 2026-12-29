@@ -2461,14 +2461,14 @@ describe("desktop workspace shell", () => {
       expect(bridge.settings.update).toHaveBeenCalledTimes(1)
 
       fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
-      fireEvent.click(screen.getByRole("checkbox", { name: "Cursor blink" }))
+      fireEvent.click(screen.getByRole("checkbox", { name: "Terminal bell" }))
       fireEvent.click(screen.getByRole("tab", { name: "Connection" }))
-      fireEvent.change(screen.getByRole("combobox", { name: "Connection timeout" }), { target: { value: "30" } })
+      fireEvent.change(screen.getByRole("spinbutton", { name: "Connection timeout" }), { target: { value: "30" } })
       await act(async () => { vi.advanceTimersByTime(300) })
       expect(bridge.settings.update).toHaveBeenCalledTimes(1)
 
       await act(async () => {
-        writes[0].resolve(settingsSnapshot({ scrollback: 50000, cursorBlink: true, connectionTimeout: 15 }))
+        writes[0].resolve(settingsSnapshot({ scrollback: 50000, terminalBell: true, connectionTimeout: 15 }))
         await Promise.resolve()
         await Promise.resolve()
       })
@@ -2476,28 +2476,28 @@ describe("desktop workspace shell", () => {
       fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
       expect(screen.getByRole("combobox", { name: "Scrollback lines" })).toHaveValue("50000")
       fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
-      expect(screen.getByRole("checkbox", { name: "Cursor blink" })).not.toBeChecked()
+      expect(screen.getByRole("checkbox", { name: "Terminal bell" })).not.toBeChecked()
       fireEvent.click(screen.getByRole("tab", { name: "Connection" }))
-      expect(screen.getByRole("combobox", { name: "Connection timeout" })).toHaveValue("30")
+      expect(screen.getByRole("spinbutton", { name: "Connection timeout" })).toHaveValue(30)
 
       await act(async () => {
-        writes[1].resolve(settingsSnapshot({ scrollback: 10000, cursorBlink: true, connectionTimeout: 30 }))
+        writes[1].resolve(settingsSnapshot({ scrollback: 10000, terminalBell: true, connectionTimeout: 30 }))
         await Promise.resolve()
         await Promise.resolve()
       })
       expect(bridge.settings.update).toHaveBeenCalledTimes(3)
 
       await act(async () => {
-        writes[2].resolve(settingsSnapshot({ scrollback: 10000, cursorBlink: false, connectionTimeout: 30 }))
+        writes[2].resolve(settingsSnapshot({ scrollback: 10000, terminalBell: false, connectionTimeout: 30 }))
         await Promise.resolve()
         await Promise.resolve()
       })
       fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
       expect(screen.getByRole("combobox", { name: "Scrollback lines" })).toHaveValue("50000")
       fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
-      expect(screen.getByRole("checkbox", { name: "Cursor blink" })).not.toBeChecked()
+      expect(screen.getByRole("checkbox", { name: "Terminal bell" })).not.toBeChecked()
       fireEvent.click(screen.getByRole("tab", { name: "Connection" }))
-      expect(screen.getByRole("combobox", { name: "Connection timeout" })).toHaveValue("30")
+      expect(screen.getByRole("spinbutton", { name: "Connection timeout" })).toHaveValue(30)
       expect(screen.queryByText("settings storage is unavailable")).not.toBeInTheDocument()
     } finally {
       vi.useRealTimers()
@@ -2514,7 +2514,7 @@ describe("desktop workspace shell", () => {
     await waitFor(() => expect(workspace().sessions).toHaveLength(1))
     fireEvent.click(screen.getByRole("button", { name: "Settings" }))
     fireEvent.click(screen.getByRole("tab", { name: "Connection" }))
-    fireEvent.change(screen.getByRole("combobox", { name: "Connection timeout" }), { target: { value: "30" } })
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Connection timeout" }), { target: { value: "30" } })
     fireEvent.click(screen.getByRole("tab", { name: "Connection" }))
     fireEvent.click(screen.getByRole("checkbox", { name: "Automatic reconnect" }))
 
@@ -2548,7 +2548,7 @@ describe("desktop workspace shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }))
     await waitFor(() => expect(bridge.bootstrap.retry).toHaveBeenCalledWith(["settings"]))
     fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
-    fireEvent.change(screen.getByRole("combobox", { name: "Cursor style" }), { target: { value: "underline" } })
+    fireEvent.change(screen.getByRole("combobox", { name: "Terminal font" }), { target: { value: "Courier New" } })
 
     await act(async () => {
       retry.resolve({ settings: { health: blockedHealth("settings"), value: undefined } })
@@ -2559,8 +2559,8 @@ describe("desktop workspace shell", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     expect(screen.getByRole("combobox", { name: "Scrollback lines" })).toHaveValue("50000")
     fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
-    expect(screen.getByRole("combobox", { name: "Cursor style" })).toHaveValue("underline")
-    expect(terminalHarness.controller.applyPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ scrollback: 50000, cursorStyle: "underline" }))
+    expect(screen.getByRole("combobox", { name: "Terminal font" })).toHaveValue("Courier New")
+    expect(terminalHarness.controller.applyPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ scrollback: 50000, fontFamily: "Courier New" }))
   })
 
   it("flushes a pending appearance update when the workspace unmounts", async () => {
@@ -2602,6 +2602,8 @@ describe("desktop workspace shell", () => {
     expect(terminalHarness.controller.applyPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ fontSize: 24 }))
 
     fireEvent.change(fontSize, { target: { value: "" } })
+    expect(fontSize).toHaveValue(null)
+    fireEvent.blur(fontSize)
     expect(fontSize).toHaveValue(10)
     expect(terminalHarness.controller.applyPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ fontSize: 10 }))
   })

@@ -8,6 +8,8 @@ import { NavItem } from "./NavItem"
 import { IconButton } from "./IconButton"
 import { isCompactSidebar, normalizeSidebarWidth } from "../shared/sidebar-width"
 import rockerMark from "../../build/icon.svg"
+import ubuntu from '../assets/platforms/ubuntu.svg'
+import debian from '../assets/platforms/debian.svg'
 import { filesFor, isSftpSession, isSshSession, sessionKind, type SessionKind, type TransferBadge, type WorkspaceSession } from "../features/terminal/session-state"
 import { sessionRoute, type NavKey, type WorkspaceNavKey } from "../app/navigation/workspace-navigation"
 
@@ -250,8 +252,10 @@ function SessionKindIcon({ session }: { session: WorkspaceSession }): ReactEleme
   const unread = isSshSession(session) && session.hasUnreadActivity
   const badge = filesFor(session)?.transferBadge
   const Icon = isSftpSession(session) ? FolderClosed : Server
+  const platform = isSshSession(session) && session.detectedPlatform
+  const icon = platform === 'ubuntu' ? ubuntu : platform === 'debian' ? debian : undefined
   return <span aria-hidden="true" className="session-type-icon" data-activity={unread || badge ? "true" : undefined} title={label}>
-    <Icon size={14} />
+    {icon ? <img width={14} height={14} src={icon} alt="" /> : <Icon size={14} />}
     {badge && <TransferRing badge={badge} />}
     {unread && <span className="session-activity-dot" />}
   </span>

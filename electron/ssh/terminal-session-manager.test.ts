@@ -10,6 +10,17 @@ const owner7: RuntimeOwner = { webContentsId: 7, rendererGeneration: 1 }
 const owner8: RuntimeOwner = { webContentsId: 8, rendererGeneration: 1 }
 
 describe("TerminalSessionManager", () => {
+  it.each([true,false])('uses the requested PTY and respects OS detection=%s', async detectHostOs => {
+    const {sessions, transport, shellFactory, events} = createSessionHarness({detectHostOs})
+    const probe = vi.spyOn(transport.connections,'execOnConnection').mockResolvedValue('ID=ubuntu\nID_LIKE=debian')
+    const sessionId = '11111111-1111-4111-8111-111111111111'
+    await sessions.open({sessionId,hostId:'host-a',cols:80,rows:24,owner:owner7})
+    expect(shellFactory.started[0]).toMatchObject({term:'vt100'})
+    expect(probe).toHaveBeenCalledTimes(detectHostOs ? 1 : 0)
+    expect(events.filter(e=>e.kind==='platform')).toEqual(detectHostOs ? [{kind:'platform',sessionId,channelGeneration:1,platform:'ubuntu'}] : [])
+    await sessions.close(sessionId)
+  })
+
   it.each(['/bin/fish', '/bin/sh'])('falls back to a regular PTY for unsupported shells or denied exec: %s', async shell => {
     const { sessions, transport, channels, shellFactory } = createSessionHarness({ initialDirectory: '/srv/example' })
     const probe = vi.spyOn(transport.connections, 'execOnConnection').mockResolvedValue(shell)
@@ -640,6 +651,7 @@ interface FakeChannel {
 }
 
 interface HarnessOptions {
+  detectHostOs?: boolean
   initialDirectory?: string
   deferShellCallbacks?: boolean
   deferConnectionResolution?: boolean
@@ -662,6 +674,7 @@ function createSessionHarness(options: HarnessOptions = {}) {
     options.initialDirectory
   )
   const sessions = new TerminalSessionManager({
+    readPreferences: options.detectHostOs === undefined ? undefined : async () => ({terminalType:'vt100',detectHostOs:options.detectHostOs}),
     connections: transport.connections,
     onEvent: (event) => ownedEvents.push(event)
   })
@@ -680,7 +693,7 @@ function createShellFactory(channels: Map<number, FakeChannel>, deferred: boolea
       const channel = createFakeChannel()
       channels.set(generation, channel)
       const start = (error?: Error) => callback(error, error ? undefined : channel)
-      started.push({ cols: shellOptions.cols })
+      started.push({...shellOptions})
       if (deferred) pending.push(start)
       else queueMicrotask(start)
     },

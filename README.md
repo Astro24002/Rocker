@@ -42,6 +42,14 @@ Add a named key in **Settings → Credentials**, then choose **Set a key** on a 
 
 Eight dots indicate a saved password, regardless of its length. The eye shows it for up to ten seconds in the active window. Viewing alone does not change it. The Favorites filter and sort order persist across restarts.
 
+## SSH terminal on main (unreleased)
+
+Selecting text copies it. Right-click pastes; Shift + right-click opens the menu. To copy manually, turn off **Select text to copy & right-click to paste** under **Settings → Terminal** and confirm. Selected text, including sensitive output, can reach the system clipboard.
+
+When the remote program enables bracketed paste, Rocker passes a multiline block to xterm once, without adding Enter. The remote program controls editing and execution. Otherwise, even a trailing newline requires confirmation. Esc cancels. Clipboard escape sequences also trigger a warning.
+
+Preview the terminal font and size together, customize keyword colors and review the optional read-only OS detection script. The terminal type applies to new shells. **Settings → Connection** sets the SSH keepalive interval for new connections (15 seconds by default, 0 to disable).
+
 ## Standalone SFTP on main (unreleased)
 
 Open SFTP from the sidebar and choose Local or a saved host in either pane. Neither pane reads a directory until you choose a source. The other pane’s source stays visible but disabled. You can browse two different hosts side by side; copying directly between remote hosts is not supported yet. Opening SFTP from Hosts still pairs Local with that host. Terminal SFTP is unchanged.

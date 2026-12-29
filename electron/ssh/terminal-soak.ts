@@ -111,7 +111,7 @@ export async function runTerminalSoak(options: TerminalSoakOptions = {}): Promis
     if (event.kind === "output") {
       sessions.ackOutput(event.packet.sessionId, event.packet.channelGeneration, event.packet.sequence)
       terminalEvents.push({ kind: event.kind, sessionId: event.packet.sessionId, channelGeneration: event.packet.channelGeneration })
-    } else {
+    } else if (event.kind === 'state') {
       terminalEvents.push({ kind: event.kind, sessionId: event.sessionId, channelGeneration: event.channelGeneration, state: event.state, notice: event.notice })
     }
     observe()

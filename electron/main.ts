@@ -203,6 +203,7 @@ async function startApplication(): Promise<void> {
     onEvent: (event) => recordConnectionDiagnostic(diagnostics, event)
   })
   const sessions = new TerminalSessionManager({
+    readPreferences: () => settings.get(),
     connections,
     async savePassword(owner, { profile, previous, password }, current) {
       const assertActive = () => {

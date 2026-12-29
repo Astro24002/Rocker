@@ -450,6 +450,13 @@ describe("SshConnectionManager", () => {
     expect(clients[0].end).not.toHaveBeenCalled()
   })
 
+  it.each([0,30])('honors explicit SSH keepalive seconds %s including disabled', async keepaliveSeconds => {
+    const {configs, manager, request} = createConnectionHarness({keepaliveSeconds})
+    const lease = await manager.acquire({...request, owner:owner11, kind:'terminal'})
+    expect(configs[0].keepaliveInterval).toBe(keepaliveSeconds * 1000)
+    await manager.release(lease.id)
+  })
+
   it("uses the production SSH keepalive policy by default", async () => {
     const { configs, manager, request } = createConnectionHarness({})
 
@@ -1380,6 +1387,7 @@ interface FakeExecChannel {
 }
 
 interface HarnessOptions {
+  keepaliveSeconds?: number
   resolve?: SshConnectionManagerOptions["resolve"]
   storedFingerprint?: string
   nextFingerprint?: string
@@ -1507,6 +1515,7 @@ function createConnectionHarness(options: HarnessOptions) {
         ...(options.identityFile ? { identityFile: options.identityFile } : {}),
         ...(options.agent ? { agent: options.agent } : {}),
         readyTimeoutMs: options.readyTimeoutMs ?? 15_000,
+        keepaliveSeconds: options.keepaliveSeconds,
         securityContextKey,
         ...(knownHostKeyFingerprint ? { knownHostKeyFingerprint } : {})
       }

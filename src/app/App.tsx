@@ -111,6 +111,7 @@ function Workspace() {
   } = bootstrap
   const settingsMutationsAvailable = capabilities.settingsWritable
   const terminalPreferences = useMemo(() => terminalPreferencesForSettings(settings), [
+    settings.locale, settings.copyOnSelect, settings.brightBold, settings.highlightKeywords, settings.keywordColors,
     settings.terminalFont,
     settings.terminalFontSize,
     settings.scrollback,
@@ -262,6 +263,7 @@ function Workspace() {
 
   const hostList = (
     <HostList
+      detectedPlatforms={new Map(workspace.sessions.filter(isSshSession).filter(s => s.detectedPlatform).map(s => [s.hostId, s.detectedPlatform]))}
       hosts={hosts}
       directSelection={lastDirectHost}
       disabled={!capabilities.hostMutationsAvailable}
@@ -369,8 +371,6 @@ function Workspace() {
                   <TerminalSearchOverlay controller={activeSearchController} open={searchOpen} onClose={() => setSearchOpen(false)} onRestoreFocus={restoreCurrentFocus} />
                 </>}
                 preferences={terminalPreferences}
-                confirmMultilinePaste={settings.confirmMultilinePaste}
-                multilinePasteConfirmation={t("terminal.multilinePasteConfirmation")}
                 {...bindings}
                 onResize={handleTerminalResize}
                 onContextMenu={openTerminalContextMenu}

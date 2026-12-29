@@ -1,4 +1,5 @@
 import { JsonStore } from "./json-store"
+import { terminalDefaults, terminalSettingsPatch } from '../../src/shared/terminal-settings'
 import { StorageBlockedError, type LoadResult, type StorageDiagnosticSink } from "./storage-result"
 import type { AppSettings } from "./types"
 import { normalizeSidebarWidth } from "../../src/shared/sidebar-width"
@@ -17,7 +18,8 @@ export const defaultSettings: AppSettings = {
   scrollback: 10000,
   cursorStyle: "bar",
   cursorBlink: true,
-  terminalBell: true,
+  ...terminalDefaults,
+  terminalBell: false,
   connectionTimeout: 15,
   autoReconnect: true,
   reconnectMode: "limited",
@@ -72,7 +74,9 @@ export function normalizeSettings(value: unknown): AppSettings | undefined {
     scrollback: isScrollback(settings.scrollback) ? settings.scrollback : defaultSettings.scrollback,
     cursorStyle: isCursorStyle(settings.cursorStyle) ? settings.cursorStyle : defaultSettings.cursorStyle,
     cursorBlink: settings.cursorBlink === false ? false : true,
-    terminalBell: settings.terminalBell === false ? false : true,
+    ...terminalDefaults,
+    ...terminalSettingsPatch(value),
+    terminalBell: settings.terminalBell === true,
     connectionTimeout: clamp(settings.connectionTimeout ?? defaultSettings.connectionTimeout, 5, 120, 15),
     autoReconnect: settings.autoReconnect !== false,
     reconnectMode: settings.reconnectMode === "continuous" ? "continuous" : "limited",

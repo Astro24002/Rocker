@@ -61,7 +61,7 @@ export class ConnectionConfig {
       port: resolved.port,
       username: resolved.username,
       readyTimeout: resolved.readyTimeoutMs,
-      keepaliveInterval: this.keepalivePolicy.intervalMs,
+      keepaliveInterval: resolved.keepaliveSeconds === undefined ? this.keepalivePolicy.intervalMs : resolved.keepaliveSeconds * 1_000,
       keepaliveCountMax: this.keepalivePolicy.countMax,
       hostHash: "sha256",
       hostVerifier

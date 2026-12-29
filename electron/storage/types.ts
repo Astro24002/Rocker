@@ -129,7 +129,7 @@ export interface StoredForwardingDocument {
   profiles: ForwardingProfile[]
 }
 
-export interface AppSettings {
+export interface AppSettings extends Partial<import('../../src/shared/terminal-settings').TerminalSettings> {
   locale: "en" | "zh-CN"
   sidebarWidth: number
   sidebarFontSize?: 12 | 14
