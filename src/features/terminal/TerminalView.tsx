@@ -9,7 +9,7 @@ import { readRockerTerminalTheme } from "./terminal-theme"
 import { TerminalController, type TerminalPreferences } from "./terminal-controller"
 import { useTerminalPaste } from './use-terminal-paste'
 import { highlightViewport } from './terminal-highlights'
-import { attachTerminalGrid, shellLineHeight } from './terminal-grid'
+import { attachTerminalGrid } from './terminal-grid'
 
 function terminalFontFamily(preferred: string): string {
   const family = preferred.trim()
@@ -73,7 +73,7 @@ export function TerminalView(props: TerminalViewProps) {
       disableStdin: propsRef.current.session.state !== "connected",
       fontFamily: terminalFontFamily(propsRef.current.preferences.fontFamily),
       fontSize: propsRef.current.preferences.fontSize,
-      lineHeight: shellLineHeight,
+      lineHeight: 1,
       customGlyphs: true,
       scrollback: propsRef.current.preferences.scrollback,
       theme: readRockerTerminalTheme(container)

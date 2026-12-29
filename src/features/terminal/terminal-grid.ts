@@ -1,16 +1,7 @@
 import { WebglAddon } from '@xterm/addon-webgl'
 import type { IDisposable, Terminal } from '@xterm/xterm'
 
-export const shellLineHeight = 1.2
-
 export function attachTerminalGrid(terminal: Terminal, scheduleFit: () => void) {
-  const bufferChange = terminal.buffer.onBufferChange(buffer => {
-    const height = buffer.type === 'alternate' ? 1 : shellLineHeight
-    if (terminal.options.lineHeight === height) return
-    terminal.options.lineHeight = height
-    scheduleFit()
-  })
-
   let renderer: WebglAddon | undefined
   let contextLoss: IDisposable | undefined
   let check: number | undefined
@@ -54,7 +45,6 @@ export function attachTerminalGrid(terminal: Terminal, scheduleFit: () => void) 
     dispose() {
       window.removeEventListener('resize', checkCanvas)
       window.clearTimeout(check)
-      bufferChange.dispose()
       contextLoss?.dispose()
       // Terminal.dispose owns addons still registered at unmount.
       renderer = undefined
