@@ -54,7 +54,7 @@ Passwords and passphrases are excluded unless you opt in and confirm. Only use t
 
 On main, Rocker Forest is the only built-in theme. Settings keeps the theme picker. Hosts can inherit the global theme or explicitly select Forest. Old Dracula and Paper settings fall back to Forest globally and inherit the global theme per host. The next settings save removes retired overrides.
 
-The terminal keeps its neutral black background and four green presets at their original weight. Other text gets a subtle 0.32 px outline in its existing color. The default remains local Consolas at 13 px with a system monospace fallback. No font files are bundled.
+The terminal keeps its neutral black background and four green presets at their original weight. Other text gets a subtle 0.32 px outline in its existing color. On `main`, new profiles use bundled JetBrains Mono at 13 px. **Settings → Terminal** also offers bundled Cascadia Mono, detected common local fonts and system monospace. Existing choices (including Consolas) are preserved. Missing fonts fall back to system monospace; CJK coverage depends on local fonts. Both bundled families work offline. [JetBrains Mono license](public/licenses/JetBrainsMono-OFL.txt) · [Cascadia Mono license](public/licenses/CascadiaMono-OFL.txt).
 
 Selecting text copies it. Right-click pastes; Shift + right-click opens the menu. To copy manually, turn off **Select text to copy & right-click to paste** under **Settings → Terminal** and confirm. Selected text, including sensitive output, can reach the system clipboard.
 

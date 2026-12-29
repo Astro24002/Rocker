@@ -14,8 +14,14 @@ describe("SettingsStore", () => {
       expect(normalizeSettings({ ...defaultSettings, terminalFontSize })).toEqual({ ...defaultSettings, terminalFontSize: expected })
     })
 
-  it("defaults new settings to Consolas and preserves an existing font preference", () => {
-    expect(defaultSettings.terminalFont).toBe("Consolas")
+  it('defaults only new or empty preferences to bundled JetBrains Mono', () => {
+    expect(defaultSettings.terminalFont).toBe('Rocker JetBrains Mono')
+    for (const terminalFont of [undefined, '  ']) {
+      expect(normalizeSettings({ ...defaultSettings, terminalFont })?.terminalFont).toBe(defaultSettings.terminalFont)
+    }
+    for (const terminalFont of ['Consolas', 'Cascadia Mono', 'Rocker Cascadia Mono', 'monospace']) {
+      expect(normalizeSettings({ ...defaultSettings, terminalFont })?.terminalFont).toBe(terminalFont)
+    }
     const normalized = normalizeSettings({
       locale: "en",
       sidebarWidth: 220,

@@ -3,7 +3,8 @@ import { Check, ChevronDown, ChevronRight, Minus, Plus } from 'lucide-react'
 import type { AppSettings } from '../../app/types'
 import { useI18n } from '../../i18n'
 import { TerminalDialog } from '../../components/TerminalDialog'
-import { keywordColors, platformScript, terminalDefaults, terminalFontSizeRange, terminalTypes } from '../../shared/terminal-settings'
+import { bundledTerminalFonts, keywordColors, platformScript, terminalDefaults, terminalFontSizeRange, terminalTypes } from '../../shared/terminal-settings'
+import { hasSystemFont, isBundledFont, loadBundledFont, systemFontCandidates, terminalFontFamily } from '../terminal/terminal-font'
 import './terminal-settings.css'
 
 interface Props {
@@ -26,8 +27,8 @@ function Toggle({ title, checked, change, disabled, heading }: {
   return heading ? <h2>{row}</h2> : row
 }
 
-function Choice<T extends string | number>({ title, value, change, disabled, options, labels, compact }: {
-  title: string; value: T; change(value: T): void; disabled: boolean; options: readonly T[]; labels?: string[]; compact?: boolean
+function Choice<T extends string | number>({ title, value, change, disabled, options, labels }: {
+  title: string; value: T; change(value: T): void; disabled: boolean; options: readonly T[]; labels?: string[]
 }) {
   const field = <div className="term-choice">
     <select aria-label={title} disabled={disabled} value={value} onChange={event => {
@@ -36,7 +37,7 @@ function Choice<T extends string | number>({ title, value, change, disabled, opt
     }}>{options.map((option, i) => <option key={option} value={option}>{labels?.[i] ?? option}</option>)}</select>
     <ChevronDown aria-hidden size={16}/>
   </div>
-  return compact ? field : <div className="term-row"><span>{title}</span>{field}</div>
+  return <div className="term-row"><span>{title}</span>{field}</div>
 }
 
 function NumberInput({ value, title, disabled, min, max, change, seconds }: {
@@ -68,40 +69,58 @@ function NumberInput({ value, title, disabled, min, max, change, seconds }: {
 }
 
 const punctuation = Array.from({ length: 94 }, (_, i) => String.fromCharCode(i + 33)).filter(c => !/[a-z0-9]/i.test(c)).join('')
-const fonts = ['Consolas', 'JetBrains Mono', 'Source Code Pro', 'SFMono-Regular', 'Courier New']
 const scrollback = [1000, 5000, 10000, 25000, 50000] as const
 
 function FontCard({ settings, disabled, onUpdate }: Props) {
   const {t} = useI18n()
   const {terminalFont: font, terminalFontSize: size} = settings
   const { min, max } = terminalFontSizeRange
-  const [missing, setMissing] = useState(false)
+  const [available, setAvailable] = useState<string[]>([])
+  const [missing, setMissing] = useState<string>()
   useEffect(() => {
-    if (typeof FontFace === 'undefined') return
     let active = true
-    const source = font.replace(/["\\\r\n]/g, '')
-    new FontFace('LocalFontCheck', `local("${source}")`).load().then(
-      () => { if (active) setMissing(false) }, () => { if (active) setMissing(true) })
+    void Promise.all(systemFontCandidates.map(hasSystemFont)).then(results => {
+      if (active) setAvailable(systemFontCandidates.filter((_, i) => results[i]))
+    })
+    return () => { active = false }
+  }, [])
+  useEffect(() => {
+    let active = true
+    const check = isBundledFont(font) ? loadBundledFont(font) : hasSystemFont(font)
+    void check.then(ok => { if (active) setMissing(ok ? undefined : font) })
     return () => { active = false }
   }, [font])
+  const local = new Set([...available, 'monospace'])
+  if (!isBundledFont(font)) local.add(font)
   const updateSize = (terminalFontSize: number) => onUpdate({ terminalFontSize })
   return <Card title={t('settings.terminalFont')}>
     <div className="term-font-controls">
-      <Choice compact title={t('settings.terminalFont')} disabled={disabled} options={fonts.includes(font) ? fonts : [font, ...fonts]}
-        value={font} change={terminalFont => onUpdate({ terminalFont })}/>
+      <div className="term-choice">
+        <select aria-label={t('settings.terminalFont')} disabled={disabled} value={font} onChange={event => {
+          if (!disabled && event.target.value) onUpdate({ terminalFont: event.target.value })
+        }}>
+          <optgroup label={t('settings.fontBuiltIn')}>
+            {bundledTerminalFonts.map(name => <option key={name} value={name}>{name.slice('Rocker '.length)} · {t('settings.fontBuiltIn')}</option>)}
+          </optgroup>
+          <optgroup label={t('settings.fontSystem')}>
+            {Array.from(local, name => <option key={name} value={name}>{name === 'monospace' ? t('settings.fontSystemDefault') : name}</option>)}
+          </optgroup>
+        </select>
+        <ChevronDown aria-hidden size={16}/>
+      </div>
       <span>{t('settings.fontSize')}</span>
       <button aria-label={t('settings.smaller')} disabled={disabled || size <= min} onClick={() => updateSize(size - 1)}><Minus size={17}/></button>
       <NumberInput title={t('settings.fontSize')} value={size} change={updateSize} min={min} max={max} disabled={disabled}/>
       <button aria-label={t('settings.larger')} disabled={disabled || size >= max} onClick={() => updateSize(size + 1)}><Plus size={17}/></button>
     </div>
-    <div className="term-sample" style={{fontFamily:`${font}, monospace`, fontSize:size}}>
+    <div className="term-sample" style={{fontFamily:missing === font ? 'monospace' : terminalFontFamily(font), fontSize:size}}>
       <div><b>rock@G11</b>:<em>~/rocker</em>$ ssh root@192.0.2.11 -p 27001</div>
       <div>ABCDEFGHIJKLMNOPQRSTUVWXYZ{'  '}abcdefghijklmnopqrstuvwxyz</div>
       <div>0123456789{'  '}<span>0O  1lI|  2Z  5S  8B  rn m</span></div>
       <div>{punctuation}</div>
       <div>中文终端，文件路径：/home/用户/文档  <em>← ↑ ↓ →  ├── └──</em></div>
     </div>
-    {missing && <small role="status">{font} · {t('settings.fontFallback')}</small>}
+    {missing === font && <small role="status">{font} · {t('settings.fontFallback')}</small>}
   </Card>
 }
 

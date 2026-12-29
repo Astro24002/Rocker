@@ -514,6 +514,19 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await page.evaluate(() => window.rocker.settings.update({ globalThemeId: 'paper' }))
     assert.equal(await page.evaluate(async () => (await window.rocker.settings.get()).globalThemeId), 'forest')
     assert.deepEqual(await readOutput(), output)
+    await settings.getByRole('tab', { name: 'Terminal', exact: true }).click()
+    const font = settings.getByRole('combobox', { name: 'Terminal font' })
+    assert.equal(await font.inputValue(), 'Rocker JetBrains Mono')
+    const originalTerminal = await terminalRows.elementHandle()
+    for (const family of ['Rocker JetBrains Mono', 'Rocker Cascadia Mono', 'monospace', 'Rocker JetBrains Mono']) {
+      if (await font.inputValue() !== family) await font.selectOption(family)
+      await page.waitForFunction(({ rows, family }) => rows.isConnected &&
+        getComputedStyle(rows.firstElementChild).fontFamily.replaceAll('"', '').split(',')[0] === family &&
+        (family === 'monospace' || Array.from(document.fonts).some(face => face.family.replaceAll('"', '') === family && face.status === 'loaded')),
+        { rows: originalTerminal, family }, { timeout: 10000 })
+      assert.deepEqual((await readOutput()).text, output.text)
+    }
+    assert.deepEqual(await readOutput(), output)
     await button("Settings").click()
     assert.equal(app.windows().length, 2)
     await page.evaluate(() => window.rocker.app.openSettings("trust"))
