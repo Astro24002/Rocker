@@ -276,10 +276,17 @@ svg { flex-shrink: 0; }
     .pf-filters-line .history-filters [role=group]+[role=group]::before { margin-inline: 6px; }
   }
   @container (max-width: 1310px) {
-    .pf-filters-line .scan span { display: none; }
     .pf-filters-line .scan { padding-inline: 9px; }
     .pf-filters-line { gap: 6px; }
     .pf-filters-line .history-filters button { padding-inline: 5px; }
+  }
+  @container (max-width: 1240px) {
+    .pf-filters-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+    .pf-filters-line .history-filters { display: contents; }
+    .pf-filters-line [role=group] { padding: 3px; flex-wrap: wrap; row-gap: 4px; }
+    .pf-filters-line [role=group]+[role=group] { grid-column: 1 / -1; }
+    .pf-filters-line [role=group]+[role=group]::before { display: none; }
+    .pf-filters-line .scan { grid-area: 1 / 2; align-self: start; margin-top: 3px; }
   }
   @container (max-width: 811px) {
     .pf-filters-line { margin-block: 9px; }

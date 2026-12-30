@@ -1,4 +1,4 @@
-import { ChevronRight, Laptop, Plus, RefreshCw, Search, Server } from "lucide-react"
+import { ChevronRight, Laptop, Plus, Radar, RefreshCw, Search, Server } from "lucide-react"
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { RockerBridge } from "../../../electron/ipc/bridge-contract"
 import type { AppSettings, DiscoveredPort, ForwardingProfileView, HostProfile } from "../../app/types"
@@ -199,7 +199,7 @@ function ForwardingPage({ host, hosts, forwarding, discovery, bridge, bindAddres
           </div>
         </div>
         <button className="scan" title={scanLabel} aria-label={scanLabel} disabled={!sshAvailable || !!discovery.busy} onClick={() => { setDiscovering(true); discovery.scan() }}>
-          <RefreshCw size={14} className={discovery.busy ? "is-spinning" : ""}/><span>{scanLabel}</span>
+          <Radar size={16} aria-hidden className={discovery.busy ? "is-spinning" : ""}/><span>{scanLabel}</span>
         </button>
       </div> : statusFilters}
       {missingHost && <div role="alert" className="inline-error">{t("ports.hostUnavailable")}</div>}

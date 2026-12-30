@@ -54,9 +54,7 @@
 .svc-control { gap: 4px; flex-direction: column; padding-block: 4px; display: flex; justify-content: center; align-items: center; --sheet: var(--raised); --signal: var(--text-secondary); }
 .service-picker .svc-control[data-state=forwarding] { --signal: var(--success); }
 .service-picker [data-state=error] .pf-text-switch { --signal: var(--danger); --tip: var(--danger); }
-.service-picker .svc-control .svc-new { --tip: var(--accent); --signal: var(--text-secondary); background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
-.service-picker .svc-control .svc-new i { color: var(--accent); background: var(--accent-soft); box-shadow: none; }
-.service-picker .svc-control .svc-new:enabled:hover { --signal: var(--accent); }
+.service-picker .svc-new:is(:hover,:focus-visible) { --tip: var(--accent); --signal: var(--accent); }
 .service-picker .svc-control button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .svc-empty { overflow-wrap: anywhere; padding: 56px 22px; text-align: center; color: var(--text-secondary); }
 @media (max-width: 520px) {

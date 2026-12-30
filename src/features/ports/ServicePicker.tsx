@@ -123,7 +123,7 @@ export function ServicePicker({ host, initialTerm, forwarding, discovery, sshAva
             <ForwardingSwitch row={row} host={host} busy={forwarding.busy.has(row.profile.id)}
               sshAvailable={sshAvailable} act={action => act(row, action)}/>
           </div>) : <div className="svc-control">
-            <button className="pf-text-switch svc-new" title={t("ports.new")} onClick={() => forward(service)}
+            <button className="pf-text-switch text-switch svc-new" title={t("ports.new")} onClick={() => forward(service)}
               aria-label={`${t("ports.forwardPort")} ${service.remotePort}`}>
               <span>{t("ports.unconfigured")}</span><i aria-hidden><Plus size={13} strokeWidth={2.4}/></i>
             </button>

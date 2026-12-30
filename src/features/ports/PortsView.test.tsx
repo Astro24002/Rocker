@@ -300,6 +300,33 @@ describe("PF feature", () => {
     expect(ports.startProfile).toHaveBeenCalledOnce()
   })
 
+  it("distinguishes scanning from refresh with a labelled radar before any scan", async () => {
+    const { mount, ports } = fixture()
+    mount(hosts[0])
+    const scan = await screen.findByRole("button", { name: "Scan remote services" })
+    expect(scan).toHaveTextContent("Scan remote services")
+    expect(scan.querySelector("svg")).toHaveClass("lucide-radar")
+    expect(ports.scan).not.toHaveBeenCalled()
+  })
+
+  it("shares switch styling without making an unconfigured service a live toggle", async () => {
+    const { mount, ports } = fixture()
+    ports.scan.mockResolvedValue([minio, { ...minio, id: "postgres", remotePort: 5432 }])
+    mount(hosts[0])
+    fireEvent.click(await screen.findByRole("button", { name: "Scan remote services" }))
+    const picker = within(screen.getByRole("dialog"))
+    const create = await picker.findByRole("button", { name: "Forward port 9000" })
+    fireEvent.click(picker.getByRole("checkbox", { name: "Show all ports" }))
+    expect(picker.getByRole("switch")).toHaveClass("text-switch")
+    expect(create).toHaveClass("text-switch")
+    expect(create).not.toHaveAttribute("aria-checked")
+    expect(create.querySelector("i svg")).toHaveClass("lucide-plus")
+    fireEvent.click(create)
+    expect(screen.getByLabelText("Remote port")).toHaveValue(9000)
+    expect(ports.createProfile).not.toHaveBeenCalled()
+    expect(ports.startProfile).not.toHaveBeenCalled()
+  })
+
   it("scopes discovered services by host and address independently of the main filters", async () => {
     const { mount, ports } = fixture()
     ports.scan.mockResolvedValue([9000, 8080, 5432, 3000, 9090].map(remotePort =>
