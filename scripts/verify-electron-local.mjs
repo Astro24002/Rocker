@@ -457,6 +457,26 @@ export async function verifyElectron({ repository, directory, username, port, fi
     assert.equal(await rowHeight(), shellHeight)
     assert.match(await terminalRows.textContent(), /INITIAL_local-desktop/)
     console.log('ROCKER_GRID=PASS real-pty,dom,alternate,restore', {shellHeight,alternateHeight})
+    // Exercise the real PTY, parser and context menu without touching the desktop clipboard.
+    await page.evaluate(() => {
+      let value = ''
+      Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
+        writeText: async text => { value = text }, readText: async () => value
+      }})
+    })
+    try {
+      const encoded = Buffer.from('OSC52_OK').toString('base64')
+      await commandLine(`printf '\\033[?1049h\\033[H\\033]52;c;${encoded.slice(0,4)}'; sleep 0.1; printf '${encoded.slice(4)}\\007COPY_%s\\n' READY; read -r line; printf '\\033[?1049lROUND_%s\\n' "$line"`)
+      await terminalRows.filter({hasText:'COPY_READY'}).waitFor()
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'OSC52_OK')
+      await page.locator('.terminal-surface[data-visible="true"] .xterm-screen').click({button:'right'})
+      await terminalRows.filter({hasText:'OSC52_OK'}).waitFor()
+      await page.keyboard.press('Enter')
+      await terminalRows.filter({hasText:'ROUND_OSC52_OK'}).waitFor()
+      console.log('ROCKER_OSC52=PASS real-pty,alternate,split-write,isolated-clipboard,right-click')
+    } finally {
+      await page.evaluate(() => Reflect.deleteProperty(navigator, 'clipboard'))
+    }
     await commandLine(`bind 'set enable-bracketed-paste on'; printf 'MODE_%s\\n' ENABLED`)
     await terminalRows.filter({hasText:'MODE_ENABLED'}).waitFor()
     await pasteBlock("printf 'BLOCK_%s\\n' FIRST\r\n\n  printf 'BLOCK_%s\\n' SECOND\n")

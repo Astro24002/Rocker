@@ -32,6 +32,7 @@ export interface TerminalFitAdapter {
 }
 
 export interface TerminalControllerCallbacks {
+  isForeground?(): boolean
   onInput(data: string): void
   onResize(dimensions: TerminalDimensions): void
   onAck(channelGeneration: number, sequence: number): void
@@ -39,6 +40,7 @@ export interface TerminalControllerCallbacks {
 
 interface QueuedWrite {
   bytes: Uint8Array
+  clipboardEpoch?: number
   packet?: Pick<TerminalOutputPacket, "channelGeneration" | "sequence">
 }
 
@@ -49,6 +51,9 @@ export class TerminalController {
   private disposed = false
   private writing = false
   private writingGeneration?: number
+  private clipboardEpoch = 0
+  private writingEpoch?: number
+  private partialOsc?: { epoch?: number }
   private directory?: { authority: string; path: string }
   private readonly queue: QueuedWrite[] = []
   private lastDimensions?: TerminalDimensions
@@ -70,6 +75,7 @@ export class TerminalController {
     if (this.disposed || !Number.isSafeInteger(generation) || generation < 0 || generation <= this.channelGeneration) return
     if (this.channelGeneration > 0) this.terminal.resetPasteMode?.()
     this.channelGeneration = generation
+    this.partialOsc = undefined
     this.directory = undefined
     this.nextSequence = 1
     for (let index = this.queue.length - 1; index >= 0; index -= 1) {
@@ -89,10 +95,21 @@ export class TerminalController {
     this.nextSequence += 1
     this.queue.push({
       bytes: packet.bytes,
+      clipboardEpoch: this.connected && this.callbacks.isForeground?.() ? this.clipboardEpoch : undefined,
       packet: { channelGeneration: packet.channelGeneration, sequence: packet.sequence }
     })
     this.flush()
     return true
+  }
+
+  public revokeClipboard(): void {
+    this.clipboardEpoch++
+  }
+
+  // A background packet must not gain clipboard access while waiting for xterm.
+  public canWriteClipboard(): boolean {
+    return !this.disposed && this.connected && this.writingGeneration === this.channelGeneration &&
+      this.writingEpoch === this.clipboardEpoch && this.callbacks.isForeground?.() === true
   }
 
   // An OSC 7 URI is an untrusted hint for a remote directory read, never a local URL.
@@ -128,7 +145,10 @@ export class TerminalController {
   public setConnected(connected: boolean): void {
     if (this.disposed) return
     this.connected = connected
-    if (!connected) this.directory = undefined
+    if (!connected) {
+      this.directory = undefined
+      this.revokeClipboard()
+    }
     this.terminal.setDisableStdin(!connected)
   }
 
@@ -172,6 +192,10 @@ export class TerminalController {
     if (!item) return
     this.writing = true
     this.writingGeneration = item.packet?.channelGeneration
+    // xterm only reports the completed OSC. Reject the whole completing packet if
+    // an earlier fragment crossed a focus boundary; never retain the text here.
+    this.writingEpoch = !this.partialOsc || this.partialOsc.epoch === item.clipboardEpoch ? item.clipboardEpoch : undefined
+    this.partialOsc = mayContinueOsc(item.bytes, !!this.partialOsc) ? { epoch: this.writingEpoch } : undefined
     this.terminal.write(item.bytes, () => {
       this.writing = false
       this.writingGeneration = undefined
@@ -182,6 +206,19 @@ export class TerminalController {
       this.flush()
     })
   }
+}
+
+function mayContinueOsc(bytes: Uint8Array, pending: boolean): boolean {
+  // OSC starts with ESC ] or UTF-8 C2 9D. A trailing introducer may itself be split.
+  if (bytes.at(-1) === 0xc2) return true
+  const esc = bytes.lastIndexOf(0x1b)
+  const c1 = bytes.lastIndexOf(0x9d)
+  const start = Math.max(esc, c1)
+  if (start < 0 && !pending) return false
+  if (bytes.includes(0x07, start + 1) || bytes.includes(0x9c, start + 1)) return false
+  if (start < 0) return pending
+  if (start === esc) return esc === bytes.length - 1 || bytes[esc + 1] === 0x5d
+  return c1 === 0 || bytes[c1 - 1] === 0xc2
 }
 
 function isValidDimensions(value: TerminalDimensions | undefined): value is TerminalDimensions {

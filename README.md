@@ -60,6 +60,8 @@ On `main`, new profiles use bundled JetBrains Mono at 13 px. **Settings → Term
 
 Selecting text copies it. Right-click pastes; Shift + right-click opens the menu. To copy manually, turn off **Select text to copy & right-click to paste** under **Settings → Terminal** and confirm. Selected text, including sensitive output, can reach the system clipboard.
 
+In the development build, remote programs can copy text via OSC 52 (up to 100 KiB of UTF-8 per write). Any output in the focused, active SSH terminal can replace your clipboard **without a prompt**, independently of local copy-on-select. Check the contents before pasting. Rocker ignores clipboard queries and never pastes automatically. If the program captures the mouse without sending OSC 52, hold Shift while dragging to select locally.
+
 When the remote program enables bracketed paste, Rocker passes a multiline block to xterm once, without adding Enter. The remote program controls editing and execution. Otherwise, even a trailing newline requires confirmation. Esc cancels. Clipboard escape sequences also trigger a warning.
 
 Shells and alternate-screen applications both use 1.0 line height. Rocker prefers WebGL for continuous lines and blocks and falls back to DOM rendering without reconnecting. **Settings → Terminal** previews the font and size together. Choose 12–18px in 1px steps (default 13px). Older or imported sizes outside this range use the nearest limit. This does not change the sidebar.
