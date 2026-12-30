@@ -70,7 +70,7 @@ You can customize keyword colors and review the optional read-only OS detection 
 
 ## SFTP on main (unreleased)
 
-Open SFTP from the sidebar and choose Local or a saved host in either pane. Neither pane reads a directory until you choose a source. The other pane’s source stays visible but disabled. You can browse two different hosts side by side; copying directly between remote hosts is not supported yet. Opening SFTP from Hosts still pairs Local with that host.
+Open SFTP from the sidebar and choose Local or a saved host in either pane. Neither pane reads a directory until you choose a source. The other pane’s source stays visible but disabled. In the development build, drag a file or folder between two remote panes to copy it via Rocker. The source stays intact. On a name conflict, save a sibling such as `project_copy` or `report_copy_2.txt`, overwrite one file, or merge folders recursively. A merge keeps destination-only files. It commits files individually, so cancellation does not undo finished files. New folders and files appear under their final names after staging. Check for hidden `.rocker-*.part` remnants if a connection drops. See the [copy rules](docs/architecture.md#remote-copy). Opening SFTP from Hosts still pairs Local with that host.
 
 Drag files or folders from your desktop file manager into a connected remote file list, including the right pane of terminal SFTP. Drop on a folder to upload there, or on the list to use the current directory. The drop location, not keyboard focus, selects the host. Local and unconnected panes do not accept external uploads. Save virtual items to disk first.
 

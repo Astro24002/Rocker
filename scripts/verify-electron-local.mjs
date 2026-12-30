@@ -260,6 +260,14 @@ export async function verifyElectron({ repository, directory, username, port, fi
     // Some headless Linux runners have no Desktop directory. Use only the isolated fixture.
     const desktop = join(directory, "local-desktop")
     await mkdir(join(desktop, "sample-folder"), { recursive: true })
+    // Two saved profiles point to the isolated loopback account, in separate directories.
+    const from = join(directory, "relay-tree")
+    const to = join(desktop, "relay-tree")
+    await mkdir(join(from, "nested"), { recursive: true })
+    await mkdir(join(to, "nested"), { recursive: true })
+    await writeFile(join(from, "nested", "update.txt"), "new remote payload")
+    await writeFile(join(to, "nested", "update.txt"), "old")
+    await writeFile(join(to, "nested", "keep.txt"), "target only")
     await app.evaluate(({ app }, path) => app.setPath("desktop", path), desktop)
     await page.reload()
     const host = button(`Fixture, SSH, ${username}`)
@@ -373,6 +381,44 @@ export async function verifyElectron({ repository, directory, username, port, fi
     assert.equal(await readFile(join(desktop, 'standalone.txt'), 'utf8'), 'left only')
     assert.deepEqual(await page.evaluate(id => window.rocker.sftp.listTransfers(id), id), [])
     console.log('ROCKER_SFTP_DUAL_DROP=PASS standalone,left-target,right-focus,contents')
+    const rightRemote = pair.last()
+    for (const part of homedir().split('/').filter(Boolean).reverse()) {
+      await rightRemote.locator('[aria-current=location]').filter({ hasText: part }).waitFor()
+      await rightRemote.getByRole('button', { name: 'Parent folder' }).click()
+    }
+    prefix = ''
+    for (const part of desktop.split('/').filter(Boolean)) {
+      prefix += `/${part}`
+      await rightRemote.locator(`[data-entry-path=${JSON.stringify(prefix)}]`).dblclick()
+    }
+    await rightRemote.locator(`[data-entry-path=${JSON.stringify(to)}]`).waitFor()
+    const dragTree = async () => {
+      await rightRemote.locator(`[data-entry-path=${JSON.stringify(to)}]`).waitFor()
+      await leftRemote.locator(`[data-entry-path=${JSON.stringify(from)}][draggable=true]`).waitFor()
+      const area = rightRemote.locator('.sftp-file-table-body')
+      const bounds = await area.boundingBox()
+      await leftRemote.locator(`[data-entry-path=${JSON.stringify(from)}]`).dragTo(area, {
+        targetPosition: { x: 24, y: bounds.height - 24 }
+      })
+    }
+    await dragTree()
+    const conflict = page.locator('dialog.copy-decision')
+    await conflict.waitFor({ timeout: 5000 })
+    assert.ok(await conflict.getByRole("radio", { name: "Save a copy" }).isChecked())
+    await conflict.getByRole("radio", { name: "Merge and overwrite" }).check()
+    assert.equal(await readFile(join(to, "nested", "update.txt"), "utf8"), "old")
+    await conflict.getByRole("button", { name: "Confirm merge" }).click()
+    await standalone.last().getByText("Folder merged", { exact: true }).waitFor({ timeout: 10000 })
+    assert.equal(await readFile(join(to, "nested", "update.txt"), "utf8"), "new remote payload")
+    assert.equal(await readFile(join(to, "nested", "keep.txt"), "utf8"), "target only")
+    await dragTree()
+    await conflict.waitFor({ timeout: 5000 })
+    assert.ok(await conflict.getByRole("radio", { name: "Save a copy" }).isChecked())
+    await conflict.getByRole("button", { name: "Save copy" }).click()
+    await rightRemote.locator(`[data-entry-path=${JSON.stringify(to + "_copy")}]`).waitFor({ timeout: 10000 })
+    assert.equal(await readFile(join(to + "_copy", "nested", "update.txt"), "utf8"), "new remote payload")
+    assert.equal(await readFile(join(from, "nested", "update.txt"), "utf8"), "new remote payload")
+    console.log("ROCKER_SFTP_RELAY=PASS drag,confirm,merge,keep-target,sibling-copy,source-preserved")
     const closeFiles = async source => {
       await source.focus()
       await page.keyboard.press('Control+Shift+p')
@@ -393,7 +439,9 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await pair.nth(1).getByRole('row', { name: /sample-folder/ }).waitFor()
     await button("Hosts").click()
     await menu(host, "Open SFTP")
-    await home.waitFor()
+    // The right pane was navigated to the fixture above. Reuse must preserve its location.
+    await standalone.locator('[aria-current=location]').filter({ hasText: basename(desktop) }).waitFor()
+    await standalone.locator(`[data-pane=remote] [data-entry-path=${JSON.stringify(to + "_copy")}]`).waitFor()
     assert.equal(await standalone.getAttribute("data-session-id"), id)
     assert.equal(await button("SFTP").getAttribute("aria-current"), "page")
     assert.equal(await page.locator('.session-activate-button').count(), 0)

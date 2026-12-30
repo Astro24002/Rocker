@@ -389,6 +389,20 @@ describe("registerIpcHandlers", () => {
     await expect(invokeFrom(21, ipcChannels.portsOpenWorkspace, sessionId, "")).rejects.toThrow()
   })
 
+  it("validates both remote copy forms and ignores renderer-supplied ownership and targets", async () => {
+    const harness = createHarness()
+    registerIpcHandlers(harness.dependencies)
+    const invoke = (data: unknown) => invokeFrom(21, ipcChannels.sftpCopyRemote, data)
+    const copy = { sourceWorkspaceId: "source", workspaceId: "target", sourcePath: "/file", directory: "/" }
+    for (const request of [null, { ...copy, directory: 22 }, { ...copy, sourceWorkspaceId: "" },
+      { selectionId: "a", choice: "replaceDirectory" }]) await expect(invoke(request)).rejects.toThrow()
+    expect(harness.sftp.copyRemote).not.toHaveBeenCalled()
+    await invoke({ ...copy, owner: owner22, overwrite: true })
+    expect(harness.sftp.copyRemote).toHaveBeenCalledWith(copy, owner21)
+    await invoke({ selectionId: "a", choice: "copy", directory: "/other" })
+    expect(harness.sftp.copyRemote).toHaveBeenLastCalledWith({ selectionId: "a", choice: "copy" }, owner21)
+  })
+
   it("validates SFTP dismissals and binds them to the calling renderer", async () => {
     const harness = createHarness()
     registerIpcHandlers(harness.dependencies)
@@ -1816,6 +1830,7 @@ function createHarness() {
     open: vi.fn(),
     rename: vi.fn(),
     move: vi.fn(),
+    copyRemote: vi.fn(),
     selectUpload: vi.fn(),
     selectDownload: vi.fn(),
     onEvent: vi.fn(() => vi.fn())

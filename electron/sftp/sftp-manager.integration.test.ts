@@ -30,7 +30,116 @@ afterEach(async () => {
   for (const fixture of closing) expect(fixture.resourceSnapshot()).toMatchObject({ clients: 0, sessions: 0, shells: 0, forwards: 0, sftpChannels: 0, sftpHandles: 0, sftpWritesWaiting: 0 })
 })
 
+async function complete(manager: SftpManager, result: Awaited<ReturnType<SftpManager["copyRemote" | "retryTransfer"]>>) {
+  if (result.kind !== "started") throw new Error("Expected transfer")
+  const task = () => manager.listTransfers(owner).find(item => item.id === result.task.id)!
+  await waitFor(() => !["queued", "running"].includes(task().status), 8000)
+  expect(task().status, task().error).toBe("completed")
+}
+
 describe("SftpManager", () => {
+  it("relays files in both directions and only merges colliding files after confirmation", async () => {
+    const a = await createSshTestServer({ sftpFiles: { "/project/sub/a": "updated", "/project/new": "new", "/build.zip": "archive" } })
+    fixtures.push(a)
+    const b = await createSshTestServer({ sftpFiles: { "/project/sub/a": "old", "/project/sub/keep": "keep", "/build.zip": "old", "/build_copy.zip": "old" } })
+    fixtures.push(b)
+    const { manager } = createManager(a.port, b.port)
+    await manager.open("left", "a", owner)
+    await manager.open("right", "b", owner)
+    const request = { sourceWorkspaceId: "left", workspaceId: "right", sourcePath: "/project", directory: "/" }
+    const conflict = await manager.copyRemote(request, owner)
+    if (conflict.kind !== "conflict") throw new Error("Missing confirmation")
+    expect(conflict).toMatchObject({ entryType: "directory", copyName: "project_copy" })
+    expect(manager.listTransfers(owner)).toHaveLength(0)
+    const confirm = { selectionId: conflict.selectionId, choice: "overwrite" } as const
+    await expect(manager.copyRemote(confirm, { ...owner, rendererGeneration: 3 })).rejects.toThrow()
+    await complete(manager, await manager.copyRemote(confirm, owner))
+    await expect(manager.copyRemote(confirm, owner)).rejects.toThrow()
+    expect((await manager.list("right", "/project/sub", owner)).entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "a", size: 7 }), expect.objectContaining({ name: "keep", size: 4 })
+    ]))
+    expect((await manager.list("right", "/project", owner)).entries.some(e => e.name === "new")).toBe(true)
+    const file = await manager.copyRemote({ ...request, sourcePath: "/build.zip" }, owner)
+    if (file.kind !== "conflict") throw new Error("Expected file conflict")
+    expect(file.copyName).toBe("build_copy_2.zip")
+    await complete(manager, await manager.copyRemote({ selectionId: file.selectionId, choice: "copy" }, owner))
+    expect((await manager.list("right", "/", owner)).entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "build.zip", size: 3 }), expect.objectContaining({ name: "build_copy_2.zip", size: 7 })
+    ]))
+    await complete(manager, await manager.copyRemote({ ...request, sourceWorkspaceId: "right", workspaceId: "left", directory: "/docs" }, owner))
+    expect((await manager.list("left", "/docs/project/sub", owner)).entries.some(e => e.name === "keep")).toBe(true)
+    expect((await manager.list("left", "/project/sub", owner)).entries.map(e => e.name)).toEqual(["a"])
+    await expect(manager.copyRemote({ ...request, workspaceId: "left" }, owner)).rejects.toThrow()
+    await expect(manager.copyRemote({ ...request, sourcePath: "/../escape" }, owner)).rejects.toThrow()
+  }, 45000)
+
+  it("refuses a changed file, a claimed copy name and a type collision without replacing the target", async () => {
+    const a = await createSshTestServer({ sftpFiles: { "/report": "new", "/mixed": "file", "/dir/a": "new", "/dir/b": "file" } })
+    fixtures.push(a)
+    const b = await createSshTestServer({ sftpFiles: {
+      "/report": "old", "/newer": "changed since prompt", "/mixed/child": "keep", "/dir/a": "keep", "/dir/b/child": "keep"
+    } })
+    fixtures.push(b)
+    const { manager } = createManager(a.port, b.port)
+    await manager.open("left", "a", owner)
+    await manager.open("right", "b", owner)
+    const request = { sourceWorkspaceId: "left", workspaceId: "right", sourcePath: "/report", directory: "/" }
+    await expect(manager.copyRemote({ ...request, sourcePath: "/mixed" }, owner)).rejects.toThrow("conflict")
+    const prepare = async (sourcePath = "/report") => {
+      const conflict = await manager.copyRemote({ ...request, sourcePath }, owner)
+      if (conflict.kind !== "conflict") throw new Error("Missing confirmation")
+      return conflict.selectionId
+    }
+    const rejectCopy = async (selectionId: string, choice: "overwrite" | "copy") => {
+      const result = await manager.copyRemote({ selectionId, choice }, owner)
+      if (result.kind !== "started") throw new Error("Expected a queued copy")
+      await waitFor(() => manager.listTransfers(owner).some(t => t.id === result.task.id && t.status === "failed"), 8000)
+    }
+    expect(await manager.copyRemote({ selectionId: await prepare(), choice: "cancel" }, owner)).toEqual({ kind: "skipped" })
+    expect(manager.resourceSnapshot().selections).toBe(0)
+    const replace = await prepare()
+    const sibling = await prepare()
+    await manager.rename("right", "/report", "/report_copy", owner)
+    await manager.rename("right", "/newer", "/report", owner)
+    await rejectCopy(replace, "overwrite")
+    await rejectCopy(sibling, "copy")
+    await rejectCopy(await prepare("/dir"), "overwrite")
+    expect((await manager.list("right", "/", owner)).entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "report", size: 20 }), expect.objectContaining({ name: "report_copy", size: 3 })
+    ]))
+    expect((await manager.list("right", "/dir", owner)).entries).toContainEqual(expect.objectContaining({ name: "a", size: 4 }))
+    expect((await manager.list("right", "/dir/b", owner)).entries[0].name).toBe("child")
+  }, 30000)
+
+  it("stages a remote copy, cancels without a partial final file, and retries with independent leases", async () => {
+    const a = await createSshTestServer({ sftpFiles: { "/large.bin": "z".repeat(160000) } })
+    fixtures.push(a)
+    const barrier = new SftpWriteBarrier()
+    barriers.push(barrier)
+    barrier.hold("/.rocker-*.part")
+    const b = await createSshTestServer({ sftpWriteBarrier: barrier })
+    fixtures.push(b)
+    const { manager } = createManager(a.port, b.port)
+    await manager.open("left", "a", owner)
+    await manager.open("right", "b", owner)
+    const result = await manager.copyRemote({ sourceWorkspaceId: "left", workspaceId: "right", sourcePath: "/large.bin", directory: "/" }, owner)
+    if (result.kind !== "started") throw new Error("Missing copy")
+    await withDeadline(barrier.waitUntilReached("/.rocker-*.part"), "staged write", 5000)
+    const listing = async () => (await manager.list("right", "/", owner)).entries.map(e => e.name)
+    expect(await listing()).toContainEqual(expect.stringMatching(/^\.rocker-[a-f0-9-]+\.part$/))
+    expect(await listing()).not.toContain("large.bin")
+    await manager.cancelTransfer(result.task.id, owner)
+    expect(await listing()).not.toContain("large.bin")
+    expect((await listing()).some(name => name.endsWith(".part"))).toBe(false)
+    barrier.releaseAll()
+    const retry = await manager.retryTransfer(result.task.id, owner)
+    await manager.close("left", owner)
+    await complete(manager, retry)
+    expect(await listing()).toContain("large.bin")
+    expect(manager.listTransfers(owner)[0]).toMatchObject({ direction: "copy", bytesTransferred: 160000, attempt: 2 })
+  }, 15000)
+
+
   it("starts only one transfer when the same download selection is submitted concurrently", async () => {
     const fixture = await createSshTestServer()
     fixtures.push(fixture)
@@ -667,7 +776,7 @@ describe("SftpManager", () => {
   })
 })
 
-function createManager(port: number): { manager: SftpManager; connectionManager: SshConnectionManager } {
+function createManager(port: number, secondPort = port): { manager: SftpManager; connectionManager: SshConnectionManager } {
   const resolved: ResolvedConnectionRequest = {
     host: "127.0.0.1",
     port,
@@ -679,7 +788,7 @@ function createManager(port: number): { manager: SftpManager; connectionManager:
   }
   const trusted = new Set<string>()
   const connectionManager = new SshConnectionManager({
-    resolve: async () => resolved,
+    resolve: async request => ({ ...resolved, port: request.hostId === 'b' ? secondPort : port }),
     inspectHostKey: async (_request, fingerprint) => trusted.has(fingerprint) ? { status: "match", fingerprint } : { status: "unknown", fingerprint },
     promptForHostKey: async () => true,
     trustHostKey: async (_host, _port, fingerprint) => { trusted.add(fingerprint) }

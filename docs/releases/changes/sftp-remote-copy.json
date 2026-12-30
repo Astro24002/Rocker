@@ -1,0 +1,36 @@
+{
+  "summary": "独立 SFTP 双远程双向拖放复制。副本默认 _copy，递增编号用尽后秒级时间戳兜底。单文件可覆盖，目录只合并。目标隐藏暂存，传输由窗口所属的主进程队列管理。",
+  "code": [
+    "electron/sftp/remote-copy.ts",
+    "src/features/sftp/RemoteCopyDialog.tsx",
+    "src/features/sftp/remote-copy.css",
+    "electron/application/quit-confirmation.ts",
+    "electron/ipc/bridge-contract.ts",
+    "electron/ipc/sftp-handlers.ts",
+    "electron/preload.ts",
+    "electron/sftp/file-commit.ts",
+    "electron/sftp/sftp-manager.ts",
+    "electron/sftp/types.ts",
+    "electron/ssh/test-fixtures/ssh-server.ts",
+    "scripts/verify-electron-local.mjs",
+    "src/app/bridge.ts",
+    "src/app/sessions/use-session-activity.ts",
+    "src/app/workspace/ContentStage.tsx",
+    "src/features/sftp/SftpWorkspacePage.tsx",
+    "src/i18n/en.ts",
+    "src/i18n/zh-CN.ts"
+  ],
+  "docs": [
+    "README.md",
+    "README.zh-CN.md",
+    "docs/architecture.md"
+  ],
+  "tests": [
+    "electron/sftp/remote-copy.test.ts",
+    "electron/ipc/register.test.ts",
+    "electron/sftp/sftp-manager.integration.test.ts",
+    "src/features/workspace/WorkspaceLandingViews.test.tsx"
+  ],
+  "verification": "基线 daae208 缺少复制入口和确认框，新增回归先失败。测试先暴露混合类型冲突前已写入，增加整树预检后双服务器三项通过。IPC、命名和工作区 140 项通过。Electron 回环修正刷新等待与复用路径断言后通过，最终 npm run verify（1570 通过，1 项长测跳过，含类型、全量测试、构建和存储兼容性）及 node scripts/verify-openssh-local.mjs --agent --electron 通过。浏览器原型中英文、360/1160 宽度通过。",
+  "risk": "合并逐文件提交，失败不回滚先前提交。断网可能残留隐藏暂存项。外部并发改写、路径别名和同秒同大小变化不能完全识别。Windows/macOS、外部主机及长测待验。"
+}

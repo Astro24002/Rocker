@@ -95,13 +95,13 @@ export async function verifyCommittedFile(
 }
 
 export async function commitUpload(
-  sftp: SFTPWrapper, path: string, options: FileCommit & { cleanupOnFreshChannel(path: string): Promise<void> }
+  sftp: SFTPWrapper, path: string, options: FileCommit & { anonymousPart?: boolean; cleanupOnFreshChannel(path: string): Promise<void> }
 ): Promise<FileVersion> {
   const { signal, size, overwrite, write } = options
   const original = await remoteVersion(sftp, path, signal)
   checkTarget(options.confirmedTarget ?? original, original, overwrite)
   const name = posix.basename(path)
-  const suffix = Buffer.byteLength(name) <= 160 ? "-" + name : ""
+  const suffix = !options.anonymousPart && Buffer.byteLength(name) <= 160 ? "-" + name : ""
   const temporary = posix.join(posix.dirname(path), ".rocker-" + randomUUID() + suffix + ".part")
   const handle = await sftpOperation<Buffer>(sftp, signal, done => sftp.open(temporary, "wx", 0o600, done))
   let committed = false

@@ -33,7 +33,7 @@ export function ContentStage({ stageRef, activeNav, workspace, hosts, bridge, th
     const peer = panes[side === "left" ? "right" : "left"]
     const peerHost = typeof peer === "object" ? workspace.sessions.find(entry => entry.id === peer.id)?.hostId : undefined
     const blocked = peerHost ? `host:${peerHost}` : peer === "local" ? "local" : undefined
-    return { side, single: split, onChooseSource, blocked }
+    return { side, single: split, onChooseSource, blocked, peerWorkspaceId: typeof peer === "object" ? peer.id : undefined }
   }
   if (browsing) for (const side of sides) {
     if (panes[side] !== "hosts") continue
