@@ -60,6 +60,8 @@ On `main`, new profiles use bundled JetBrains Mono at 13 px. **Settings → Term
 
 Selecting text copies it. Right-click pastes; Shift + right-click opens the menu. To copy manually, turn off **Select text to copy & right-click to paste** under **Settings → Terminal** and confirm. Selected text, including sensitive output, can reach the system clipboard.
 
+In the development build, remote programs can copy text via OSC 52 (up to 100 KiB of UTF-8 per write). Any output in the focused, active SSH terminal can replace your clipboard **without a prompt**, independently of local copy-on-select. Check the contents before pasting. Rocker ignores clipboard queries and never pastes automatically. If the program captures the mouse without sending OSC 52, hold Shift while dragging to select locally.
+
 When the remote program enables bracketed paste, Rocker passes a multiline block to xterm once, without adding Enter. The remote program controls editing and execution. Otherwise, even a trailing newline requires confirmation. Esc cancels. Clipboard escape sequences also trigger a warning.
 
 Shells and alternate-screen applications both use 1.0 line height. Rocker prefers WebGL for continuous lines and blocks and falls back to DOM rendering without reconnecting. **Settings → Terminal** previews the font and size together. Choose 12–18px in 1px steps (default 13px). Older or imported sizes outside this range use the nearest limit. This does not change the sidebar.
@@ -84,7 +86,9 @@ Combine search with one status and one remote port range. Each range counts all 
 
 The overview and host page use the same text switch to start, stop, resume or retry a forward. Instead of a three-dot menu, select the remote port or rule name to edit, inspect the log, copy the saved SSH command or delete the rule. Deleting a running rule also stops its listener. Select the local port to copy its address.
 
-**Scan remote services** copies the search text from the host page. Range and status filters stay on that page. The dialog initially shows only services without a saved rule. Choose **New** to review a prefilled rule before saving. If a search matches configured ports, select **Show** in the hint or enable **Show all ports** to control existing forwards.
+Look for the radar icon and **Scan remote services** on the host page. In narrow windows the port ranges move below the button so its label stays visible. The dialog copies your search text but not the range or status filters.
+
+The dialog initially shows only services without a saved rule. **New** matches the size of the status switches but has a plus sign. It opens a prefilled rule without starting a forward. If a search matches configured ports, select **Show** in the hint or enable **Show all ports** to control existing forwards.
 
 **Clear** in the search field clears only the dialog text and keeps the checkbox setting. **Rescan** preserves both. Closing the dialog leaves the host page filters and running forwards intact.
 

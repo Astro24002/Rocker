@@ -10,6 +10,7 @@ import { TerminalController, type TerminalPreferences } from "./terminal-control
 import { useTerminalPaste } from './use-terminal-paste'
 import { highlightViewport } from './terminal-highlights'
 import { attachTerminalGrid } from './terminal-grid'
+import { copyOsc52 } from './osc52'
 
 import { initialFontFamily, isBundledFont, loadBundledFont, terminalFontFamily } from './terminal-font'
 
@@ -103,9 +104,9 @@ export function TerminalView(props: TerminalViewProps) {
       {
         write: (bytes, done) => terminal.write(bytes, done),
         resetPasteMode: () => {
-          // Return a replacement shell to the normal buffer without clearing scrollback.
+          // Cancel any unfinished escape sequence before resetting the replacement shell.
           resettingPaste.current = true
-          terminal.write('\x1b[?47l\x1b[?2004l', () => { if (terminalRef.current === terminal) resettingPaste.current = false })
+          terminal.write('\x18\x1b[?47l\x1b[?2004l', () => { if (terminalRef.current === terminal) resettingPaste.current = false })
         },
         focus: () => terminal.focus(),
         dispose: () => terminal.dispose(),
@@ -130,6 +131,11 @@ export function TerminalView(props: TerminalViewProps) {
         }
       },
       {
+        isForeground: () => {
+          const current = propsRef.current
+          return current.visible && current.activeId === props.session.id && current.session.state === 'connected' &&
+            document.visibilityState === 'visible' && document.hasFocus() && container.contains(document.activeElement)
+        },
         onInput: (data) => propsRef.current.onInput(data),
         onResize: (dimensions) => propsRef.current.onResize(dimensions),
         onAck: (channelGeneration, sequence) => propsRef.current.onAck(channelGeneration, sequence)
@@ -142,6 +148,13 @@ export function TerminalView(props: TerminalViewProps) {
       controller.reportDirectory(uri)
       return true
     })
+    const clipboardHandler = terminal.parser?.registerOscHandler(52, data => {
+      if (controller.canWriteClipboard()) void copyOsc52(data)
+      return true
+    })
+    const revokeClipboard = () => controller.revokeClipboard()
+    container.addEventListener('focusout', revokeClipboard)
+    window.addEventListener('blur', revokeClipboard)
     terminalRef.current = terminal
     controllerRef.current = controller
     propsRef.current.onController(props.session.id, controller)
@@ -215,6 +228,9 @@ export function TerminalView(props: TerminalViewProps) {
       observer?.disconnect()
       grid.dispose()
       directoryHandler?.dispose()
+      clipboardHandler?.dispose()
+      container.removeEventListener('focusout', revokeClipboard)
+      window.removeEventListener('blur', revokeClipboard)
       dataDisposable.dispose()
       bell.dispose()
       void audio?.close()

@@ -409,11 +409,22 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await menu(host, "Open Forwarding")
     await page.locator('.pf-screen[data-mode="host"] .scan:enabled').waitFor()
     assert.equal(await discoveredTarget.count(), 0)
-    await button("Scan remote services").click()
+    await page.setViewportSize({ width: 900, height: 640 })
+    const scanButton = button("Scan remote services")
+    assert.equal(await scanButton.innerText(), "Scan remote services")
+    assert.equal(await scanButton.locator('span').isVisible(), true)
+    await scanButton.press('Enter')
     await discoveredTarget.waitFor()
+    const switchSize = control => control.evaluate(node => {
+      const knob = node.querySelector('i')
+      return [node.offsetWidth, node.offsetHeight, knob.offsetWidth, knob.offsetHeight]
+    })
+    const newSize = await switchSize(discoveredTarget)
+    assert.deepEqual(newSize, [112, 28, 18, 18])
     assert.equal(await page.locator('[data-session-id], .terminal-surface').count(), 0)
     await page.keyboard.press("Escape")
     await picker.waitFor({ state: "detached" })
+    await page.setViewportSize(viewport)
     await button("Hosts").click()
     await host.dblclick()
     await waitForSshHistory(page, 1)
@@ -446,6 +457,26 @@ export async function verifyElectron({ repository, directory, username, port, fi
     assert.equal(await rowHeight(), shellHeight)
     assert.match(await terminalRows.textContent(), /INITIAL_local-desktop/)
     console.log('ROCKER_GRID=PASS real-pty,dom,alternate,restore', {shellHeight,alternateHeight})
+    // Exercise the real PTY, parser and context menu without touching the desktop clipboard.
+    await page.evaluate(() => {
+      let value = ''
+      Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
+        writeText: async text => { value = text }, readText: async () => value
+      }})
+    })
+    try {
+      const encoded = Buffer.from('OSC52_OK').toString('base64')
+      await commandLine(`printf '\\033[?1049h\\033[H\\033]52;c;${encoded.slice(0,4)}'; sleep 0.1; printf '${encoded.slice(4)}\\007COPY_%s\\n' READY; read -r line; printf '\\033[?1049lROUND_%s\\n' "$line"`)
+      await terminalRows.filter({hasText:'COPY_READY'}).waitFor()
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'OSC52_OK')
+      await page.locator('.terminal-surface[data-visible="true"] .xterm-screen').click({button:'right'})
+      await terminalRows.filter({hasText:'OSC52_OK'}).waitFor()
+      await page.keyboard.press('Enter')
+      await terminalRows.filter({hasText:'ROUND_OSC52_OK'}).waitFor()
+      console.log('ROCKER_OSC52=PASS real-pty,alternate,split-write,isolated-clipboard,right-click')
+    } finally {
+      await page.evaluate(() => Reflect.deleteProperty(navigator, 'clipboard'))
+    }
     await commandLine(`bind 'set enable-bracketed-paste on'; printf 'MODE_%s\\n' ENABLED`)
     await terminalRows.filter({hasText:'MODE_ENABLED'}).waitFor()
     await pasteBlock("printf 'BLOCK_%s\\n' FIRST\r\n\n  printf 'BLOCK_%s\\n' SECOND\n")
@@ -685,6 +716,7 @@ export async function verifyElectron({ repository, directory, username, port, fi
     assert.equal(await serviceSearch.inputValue(), "")
     await targetRow.locator('[role=switch]:enabled[aria-checked=true]').click()
     await targetRow.locator('[role=switch]:enabled[aria-checked=false]').waitFor()
+    assert.deepEqual(await switchSize(targetRow.getByRole('switch')), newSize)
     assert.equal(await rangeCount.innerText(), "1")
     assert.equal(await liveCount.innerText(), "0")
     await targetRow.getByRole("switch").press("Space")

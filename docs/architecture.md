@@ -32,6 +32,7 @@
 
 - [共享偏好](../src/shared/terminal-settings.ts)定义字段、范围及只读脚本。设置 IPC 仅传合法更新，旧快照按字段补默认值，不重写旧光标或显式铃声。`confirmMultilinePaste` 仅为旧格式保留，不能关闭新保护。
 - [粘贴入口](../src/features/terminal/use-terminal-paste.tsx)在窗口失焦、可见性、活动会话或通道代次变化后丢弃旧请求。只通过当前 xterm 的 `paste` 进入原输入链路。换代清除旧的括号模式。用户确认前不向 PTY 写入，不记录剪贴板内容。
+- [OSC 52](../src/features/terminal/osc52.ts) 仅在渲染进程处理。控制器在输出入队和 xterm 解析时检查活动终端、焦点与通道代次。只接受 `c` 或默认目标、最多 100 KiB 的 UTF-8 纯文本，通过 `writeText` 异步写入；不响应查询，不经过粘贴入口，不阻塞输出确认。见[设计与信任边界](design/specs/2026-12-30-rocker-osc52.md)。
 - [高亮](../src/features/terminal/terminal-highlights.ts)只在可见普通缓冲区按帧装饰默认前景色单元，每视口最多 512 处。不修改输出、搜索索引或复制文本。跨物理行拆开的词不合并。
 - 主进程对新 SSH transport 设置保活，对新 PTY 声明 `TERM`，不替换 xterm 引擎。优先读取已有平台和 SSH 提示，允许探测且信息不足时才在同一连接另开只读 exec（1.5 秒、4096 字节），不向交互终端输入命令。按 Client 缓存，按会话代次发送平台枚举，不持久化原文。失败时不阻断登录。详见[设计](design/specs/2026-12-28-rocker-terminal-settings.md)。
 

@@ -1,0 +1,14 @@
+{
+  "summary": "PF 主机详情使用雷达图标和完整探测文字，窄窗端口区间换行；远程服务弹窗内未配置按钮恢复与状态开关一致的尺寸，保留加号和预填新建行为。",
+  "code": [
+    "src/features/ports/PortsView.tsx",
+    "src/features/ports/forwarding.css",
+    "src/features/ports/ServicePicker.tsx",
+    "src/features/ports/service-picker.css",
+    "scripts/verify-electron-local.mjs"
+  ],
+  "docs": ["README.md", "README.zh-CN.md"],
+  "tests": ["src/features/ports/PortsView.test.tsx"],
+  "verification": "51bed1f 上新增的两项测试首轮失败（刷新图标、缺少公共开关样式）；修复后 PF 35 项通过。npm run check:sync、npm run verify（1554 通过、1 跳过，构建和历史存储通过）、git diff --check 通过。Chromium 中英文示例数据检查 375–1440px 共 10 档，文字可见，未配置和其他状态同尺寸，键盘可打开预填编辑器。Linux node scripts/verify-openssh-local.mjs --agent --electron 通过，含 900×640 实际探测入口、按钮及圆点尺寸、预填、启停、端口释放和 HTTP 回环。",
+  "risk": "仅调整 PF 主机详情及探测弹窗，未修改共享开关、转发租约、IPC 或存储。Windows/macOS 实机和授权外部主机尚未验证。"
+}
