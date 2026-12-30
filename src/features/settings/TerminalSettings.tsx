@@ -1,10 +1,10 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Check, ChevronDown, ChevronRight, Minus, Plus } from 'lucide-react'
 import type { AppSettings } from '../../app/types'
 import { useI18n } from '../../i18n'
 import { TerminalDialog } from '../../components/TerminalDialog'
-import { bundledTerminalFonts, keywordColors, platformScript, terminalDefaults, terminalFontSizeRange, terminalTypes } from '../../shared/terminal-settings'
-import { hasSystemFont, isBundledFont, loadBundledFont, systemFontCandidates, terminalFontFamily } from '../terminal/terminal-font'
+import { bundledTerminalFonts, keywordColors, platformScript, resolveTerminalFont, terminalDefaults, terminalFontSizeRange, terminalTypes } from '../../shared/terminal-settings'
+import { terminalFontFamily } from '../terminal/terminal-font'
 import './terminal-settings.css'
 
 interface Props {
@@ -73,25 +73,9 @@ const scrollback = [1000, 5000, 10000, 25000, 50000] as const
 
 function FontCard({ settings, disabled, onUpdate }: Props) {
   const {t} = useI18n()
-  const {terminalFont: font, terminalFontSize: size} = settings
+  const font = resolveTerminalFont(settings.terminalFont)
+  const size = settings.terminalFontSize
   const { min, max } = terminalFontSizeRange
-  const [available, setAvailable] = useState<string[]>([])
-  const [missing, setMissing] = useState<string>()
-  useEffect(() => {
-    let active = true
-    void Promise.all(systemFontCandidates.map(hasSystemFont)).then(results => {
-      if (active) setAvailable(systemFontCandidates.filter((_, i) => results[i]))
-    })
-    return () => { active = false }
-  }, [])
-  useEffect(() => {
-    let active = true
-    const check = isBundledFont(font) ? loadBundledFont(font) : hasSystemFont(font)
-    void check.then(ok => { if (active) setMissing(ok ? undefined : font) })
-    return () => { active = false }
-  }, [font])
-  const local = new Set([...available, 'monospace'])
-  if (!isBundledFont(font)) local.add(font)
   const updateSize = (terminalFontSize: number) => onUpdate({ terminalFontSize })
   return <Card title={t('settings.terminalFont')}>
     <div className="term-font-controls">
@@ -99,12 +83,7 @@ function FontCard({ settings, disabled, onUpdate }: Props) {
         <select aria-label={t('settings.terminalFont')} disabled={disabled} value={font} onChange={event => {
           if (!disabled && event.target.value) onUpdate({ terminalFont: event.target.value })
         }}>
-          <optgroup label={t('settings.fontBuiltIn')}>
-            {bundledTerminalFonts.map(name => <option key={name} value={name}>{name.slice('Rocker '.length)} · {t('settings.fontBuiltIn')}</option>)}
-          </optgroup>
-          <optgroup label={t('settings.fontSystem')}>
-            {Array.from(local, name => <option key={name} value={name}>{name === 'monospace' ? t('settings.fontSystemDefault') : name}</option>)}
-          </optgroup>
+          {bundledTerminalFonts.map(name => <option key={name} value={name}>{name.slice('Rocker '.length)}</option>)}
         </select>
         <ChevronDown aria-hidden size={16}/>
       </div>
@@ -113,14 +92,13 @@ function FontCard({ settings, disabled, onUpdate }: Props) {
       <NumberInput title={t('settings.fontSize')} value={size} change={updateSize} min={min} max={max} disabled={disabled}/>
       <button aria-label={t('settings.larger')} disabled={disabled || size >= max} onClick={() => updateSize(size + 1)}><Plus size={17}/></button>
     </div>
-    <div className="term-sample" style={{fontFamily:missing === font ? 'monospace' : terminalFontFamily(font), fontSize:size}}>
+    <div className="term-sample" style={{fontFamily:terminalFontFamily(font), fontSize:size}}>
       <div><b>rock@G11</b>:<em>~/rocker</em>$ ssh root@192.0.2.11 -p 27001</div>
       <div>ABCDEFGHIJKLMNOPQRSTUVWXYZ{'  '}abcdefghijklmnopqrstuvwxyz</div>
       <div>0123456789{'  '}<span>0O  1lI|  2Z  5S  8B  rn m</span></div>
       <div>{punctuation}</div>
       <div>中文终端，文件路径：/home/用户/文档  <em>← ↑ ↓ →  ├── └──</em></div>
     </div>
-    {missing === font && <small role="status">{font} · {t('settings.fontFallback')}</small>}
   </Card>
 }
 

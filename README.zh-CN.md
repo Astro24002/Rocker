@@ -58,7 +58,7 @@ macOS 包未使用 Developer ID 签名。该版本的双平台实机安装、升
 
 `main` 的 Forest 终端保留中性黑底，调深两档 ANSI 蓝色。常规字（400）使用同色描边：四种 Forest 绿色为 0.12 px，其余颜色为 0.20 px。粗体（700）无描边，不受「粗体文字使用亮色」开关影响。
 
-`main` 新配置默认使用内置 JetBrains Mono 13 px。「设置 → 终端」还可选择内置 Cascadia Mono、检测到的常用本机字体或系统默认等宽。已有选择（包括 Consolas）保持不变，缺失时回退到系统等宽；中文补字依赖本机字体。两款内置字体均可离线使用。[JetBrains Mono 许可](public/licenses/JetBrainsMono-OFL.txt) · [Cascadia Mono 许可](public/licenses/CascadiaMono-OFL.txt)。
+开发版「设置 → 终端」只提供五款离线字体：JetBrains Mono（默认 13 px）、Cascadia Mono、Fira Code、Source Code Pro、IBM Plex Mono。菜单只显示名称，预览区使用所选字体。旧配置同名时使用内置版本，其他系统字体显示为 JetBrains Mono，不主动改写偏好。中文补字仍依赖系统。[字体许可](public/licenses/)。普通下拉框统一选中标记和键盘交互，SFTP 来源及 PF 主机切换不变。
 
 选中文本即复制，右键粘贴，Shift + 右键打开菜单。选中的敏感输出也可能进入系统剪贴板。需要手动复制时，在「设置 → 终端」关闭「选中即复制，右键粘贴」并确认。
 

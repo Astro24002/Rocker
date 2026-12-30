@@ -1,0 +1,33 @@
+{
+  "summary": "统一普通下拉框，终端仅列出五款内置字体名称，新增 Fira Code、Source Code Pro、IBM Plex Mono 与各自许可。",
+  "code": [
+    "src/assets/fonts/FiraCode-Bold.woff2",
+    "src/assets/fonts/FiraCode-Regular.woff2",
+    "src/assets/fonts/IBMPlexMono-Bold.woff2",
+    "src/assets/fonts/IBMPlexMono-Regular.woff2",
+    "src/assets/fonts/SourceCodePro-Bold.ttf.woff2",
+    "src/assets/fonts/SourceCodePro-Regular.ttf.woff2",
+    "src/styles/select.css",
+    "scripts/verify-electron-local.mjs",
+    "src/app/preferences.ts",
+    "src/features/hosts/HostEditor.tsx",
+    "src/features/settings/TerminalSettings.tsx",
+    "src/features/terminal/terminal-font.ts",
+    "src/i18n/en.ts",
+    "src/i18n/zh-CN.ts",
+    "src/shared/terminal-settings.ts",
+    "src/styles/base.css",
+    "src/styles/terminal-fonts.css"
+  ],
+  "docs": [
+    "README.md",
+    "README.zh-CN.md",
+    "docs/architecture.md"
+  ],
+  "tests": [
+    "src/app/App.test.tsx",
+    "src/features/settings/SettingsView.test.tsx"
+  ],
+  "verification": "f76d273 上三项新用例先失败。首轮全量和 Electron 分别发现旧系统字体选项、旧下拉框颜色断言。更新为内置选择及独立配色检查后，npm run check:sync、npm run verify（1561 通过，1 项长测跳过，含构建及历史存储核验）、git diff --check、node scripts/verify-openssh-local.mjs --agent --electron 均通过。实测五款字体原位切换、保留终端内容和两次 Escape 分别关闭菜单及编辑窗。Chromium 中英文 375/780/1160px 通过。六个新增字体文件共 459200 字节，构建含五份 OFL。",
+  "risk": "旧系统字体渲染回退，用户主动切换前不改写。系统补字及 Windows/macOS 原生缩放待验。"
+}

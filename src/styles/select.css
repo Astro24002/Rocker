@@ -1,0 +1,92 @@
+/* Only native choices use this treatment. Dedicated host pickers remain independent. */
+#root select {
+  min-width: 0;
+  max-width: 100%;
+  height: 39px;
+  padding: 0 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: 11px;
+  background: var(--field);
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+#root select:enabled:hover { background: var(--sidebar-hover); border-color: var(--text-muted); }
+#root select:disabled { cursor: default; opacity: .55; }
+#root select:is(:open, :focus-visible) {
+  border-color: var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 0;
+}
+#root .term-choice select { width: 100%; }
+#root .term-row .term-choice { width: 212px; }
+#root .term-font-controls select { height: 44px; font-size: 15px; }
+#root .host-filter-select { background: none; border: none; padding: 0; }
+#root .host-filter-select select { height: 32px; font-size: 13px; }
+@supports (appearance: base-select) {
+  #root .term-choice > svg { display: none; }
+  #root select, #root select::picker(select) { appearance: base-select; }
+  #root select { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  #root select::picker-icon {
+    content: '';
+    width: 10px;
+    height: 10px;
+    background: var(--text-muted);
+    clip-path: polygon(0 32%, 12% 20%, 50% 57%, 88% 20%, 100% 32%, 50% 82%);
+    flex: none;
+  }
+  #root select:open::picker-icon { background: var(--accent); rotate: 180deg; }
+  #root select::picker(select) {
+    margin-block: 6px;
+    padding: 5px;
+    border: 1px solid var(--line-strong);
+    border-radius: 15px;
+    corner-shape: squircle;
+    background: #30363b;
+    color: var(--text-primary);
+    box-shadow: var(--overlay-shadow-soft);
+    max-height: min(290px, 48vh);
+    max-width: calc(100vw - 18px);
+    scrollbar-width: thin;
+  }
+  #root select option {
+    font: inherit;
+    font-size: 14px;
+    color: var(--text-primary);
+    background: transparent;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    min-height: 36px;
+    padding: 7px 10px;
+    border-radius: 10px;
+    cursor: pointer;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  #root select option + option { margin-top: 2px; }
+  #root select option:checked { background: #354e44; color: #b3efc9; }
+  #root select option::checkmark { display: none; }
+  #root select option:checked::after {
+    content: '';
+    margin-left: auto;
+    margin-right: 4px;
+    width: 6px;
+    height: 11px;
+    rotate: 45deg;
+    border: solid var(--accent);
+    border-width: 0 2px 2px 0;
+    flex: none;
+  }
+  #root select option:is(:focus-visible, :hover):not(:checked, :disabled) { background: var(--overlay); color: white; }
+  #root select option:disabled { opacity: .5; cursor: default; }
+}
+@media (max-width: 600px) {
+  .term-font-controls { flex-wrap: wrap; }
+  .term-font-controls .term-choice { flex-basis: 100%; }
+  .settings-list .setting-row { flex-wrap: wrap; }
+  .settings-list .setting-control { max-width: 100%; }
+}
