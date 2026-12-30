@@ -2631,7 +2631,7 @@ describe("desktop workspace shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }))
     await waitFor(() => expect(bridge.bootstrap.retry).toHaveBeenCalledWith(["settings"]))
     fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
-    fireEvent.change(screen.getByRole("combobox", { name: "Terminal font" }), { target: { value: "Courier New" } })
+    fireEvent.change(screen.getByRole("combobox", { name: "Terminal font" }), { target: { value: "Rocker Fira Code" } })
 
     await act(async () => {
       retry.resolve({ settings: { health: blockedHealth("settings"), value: undefined } })
@@ -2642,8 +2642,8 @@ describe("desktop workspace shell", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
     expect(screen.getByRole("combobox", { name: "Scrollback lines" })).toHaveValue("50000")
     fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
-    expect(screen.getByRole("combobox", { name: "Terminal font" })).toHaveValue("Courier New")
-    expect(terminalHarness.controller.applyPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ scrollback: 50000, fontFamily: "Courier New" }))
+    expect(screen.getByRole("combobox", { name: "Terminal font" })).toHaveValue("Rocker Fira Code")
+    expect(terminalHarness.controller.applyPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ scrollback: 50000, fontFamily: "Rocker Fira Code" }))
   })
 
   it("flushes a pending appearance update when the workspace unmounts", async () => {

@@ -5,6 +5,7 @@
 @import "./feature-pages.css";
 @import "./forest.css";
 @import "./terminal-fonts.css";
+@import "./select.css";
 
 * {
   box-sizing: border-box;

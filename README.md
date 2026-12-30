@@ -56,7 +56,7 @@ On main, Rocker Forest is the only built-in theme. Settings keeps the theme pick
 
 On `main`, Forest keeps its neutral black background and uses deeper ANSI blues. Regular text (400) has a matching outline: 0.12 px for the four Forest greens and 0.20 px for other colors. Bold text (700) has no outline, regardless of the bright colors preference.
 
-On `main`, new profiles use bundled JetBrains Mono at 13 px. **Settings → Terminal** also offers bundled Cascadia Mono, detected common local fonts and system monospace. Existing choices (including Consolas) are preserved. Missing fonts fall back to system monospace; CJK coverage depends on local fonts. Both bundled families work offline. [JetBrains Mono license](public/licenses/JetBrainsMono-OFL.txt) · [Cascadia Mono license](public/licenses/CascadiaMono-OFL.txt).
+The development build offers five offline fonts under **Settings → Terminal**: JetBrains Mono (default, 13 px), Cascadia Mono, Fira Code, Source Code Pro and IBM Plex Mono. The menu lists names only; the preview uses the selected font. Matching legacy names use the bundled font, other system choices display JetBrains Mono without rewriting the preference. CJK fallback depends on local fonts. [Font licenses](public/licenses/). Standard dropdowns share keyboard controls and a check mark. Dedicated SFTP and forwarding host pickers are unchanged.
 
 Selecting text copies it. Right-click pastes; Shift + right-click opens the menu. To copy manually, turn off **Select text to copy & right-click to paste** under **Settings → Terminal** and confirm. Selected text, including sensitive output, can reach the system clipboard.
 

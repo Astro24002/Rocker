@@ -1,5 +1,5 @@
 import type { AppSettings } from "./types"
-import { clampTerminalFontSize, defaultTerminalFont, terminalDefaults, terminalFontSizeRange } from '../shared/terminal-settings'
+import { clampTerminalFontSize, defaultTerminalFont, resolveTerminalFont, terminalDefaults, terminalFontSizeRange } from '../shared/terminal-settings'
 import type { TerminalPreferences } from "../features/terminal/terminal-controller"
 
 export const defaultSettings: AppSettings = {
@@ -33,7 +33,7 @@ export function terminalPreferencesForSettings(settings: AppSettings): TerminalP
     brightBold: settings.brightBold,
     highlightKeywords: settings.highlightKeywords,
     keywordColors: settings.keywordColors,
-    fontFamily: settings.terminalFont,
+    fontFamily: resolveTerminalFont(settings.terminalFont),
     fontSize: clampTerminalFontSize(settings.terminalFontSize),
     scrollback: settings.scrollback,
     cursorStyle: settings.cursorStyle,

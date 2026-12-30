@@ -400,6 +400,16 @@ export async function verifyElectron({ repository, directory, username, port, fi
     await closeFiles(rightSource)
     await pickerHost.waitFor()
     await button("Hosts").click()
+    await menu(host, "Edit Host")
+    const charset = page.locator('.host-editor select:visible').last()
+    await charset.click()
+    assert.ok(await charset.evaluate(node => node.matches(':open')))
+    await page.keyboard.press('Escape')
+    assert.ok(await charset.isVisible())
+    assert.ok(await charset.evaluate(node => !node.matches(':open')))
+    await page.keyboard.press('Escape')
+    await page.locator('.host-editor').waitFor({ state: 'detached' })
+    console.log('ROCKER_SELECT_ESCAPE=PASS picker,editor')
     console.log("ROCKER_SFTP_LOCAL=PASS idle,search,host-picker,Enter,duplicate-guard,host-reuse,close,geometry", geometry)
     target.listen(0, "127.0.0.1")
     await once(target, "listening")
@@ -551,11 +561,14 @@ export async function verifyElectron({ repository, directory, username, port, fi
     const font = settings.getByRole('combobox', { name: 'Terminal font' })
     assert.equal(await font.inputValue(), 'Rocker JetBrains Mono')
     const originalTerminal = await terminalRows.elementHandle()
-    for (const family of ['Rocker JetBrains Mono', 'Rocker Cascadia Mono', 'monospace', 'Rocker JetBrains Mono']) {
+    const families = ['JetBrains Mono', 'Cascadia Mono', 'Fira Code', 'Source Code Pro', 'IBM Plex Mono']
+    assert.deepEqual(await font.locator('option').allTextContents(), families)
+    for (const name of [...families, families[0]]) {
+      const family = 'Rocker ' + name
       if (await font.inputValue() !== family) await font.selectOption(family)
       await page.waitForFunction(({ rows, family }) => rows.isConnected &&
         getComputedStyle(rows.firstElementChild).fontFamily.replaceAll('"', '').split(',')[0] === family &&
-        (family === 'monospace' || Array.from(document.fonts).some(face => face.family.replaceAll('"', '') === family && face.status === 'loaded')),
+        Array.from(document.fonts).some(face => face.family.replaceAll('"', '') === family && face.status === 'loaded'),
         { rows: originalTerminal, family }, { timeout: 10000 })
       assert.deepEqual((await readOutput()).text, output.text)
     }
@@ -570,8 +583,11 @@ export async function verifyElectron({ repository, directory, username, port, fi
     ])
     await reopened.locator('.settings-window[data-theme="forest"]').waitFor({ timeout: 10000 })
     assert.equal(await reopened.getByRole('combobox', { name: 'Sidebar font size' }).inputValue(), '12')
-    assert.equal(await reopened.getByRole('combobox', { name: 'Theme', exact: true }).evaluate(el =>
-      getComputedStyle(el).backgroundColor === getComputedStyle(document.querySelector('.theme-preview')).backgroundColor), true)
+    await reopened.mouse.move(0, 0)
+    assert.deepEqual(await reopened.getByRole('combobox', { name: 'Theme', exact: true }).evaluate(el => {
+      const style = getComputedStyle(el)
+      return [style.backgroundColor, style.height, style.borderRadius, style.appearance]
+    }), ['rgb(40, 45, 49)', '39px', '11px', 'base-select'])
     await reopened.getByRole("combobox", { name: "Theme", exact: true }).selectOption("forest", { timeout: 10000 })
     await page.locator('.app-shell[data-theme="forest"]').waitFor()
     assert.equal(await reopened.locator('.theme-preview[data-theme="forest"]').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(59, 65, 71)')
