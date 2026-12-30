@@ -84,7 +84,9 @@ Combine search with one status and one remote port range. Each range counts all 
 
 The overview and host page use the same text switch to start, stop, resume or retry a forward. Instead of a three-dot menu, select the remote port or rule name to edit, inspect the log, copy the saved SSH command or delete the rule. Deleting a running rule also stops its listener. Select the local port to copy its address.
 
-**Scan remote services** copies the search text from the host page. Range and status filters stay on that page. The dialog initially shows only services without a saved rule. Choose **New** to review a prefilled rule before saving. If a search matches configured ports, select **Show** in the hint or enable **Show all ports** to control existing forwards.
+Look for the radar icon and **Scan remote services** on the host page. In narrow windows the port ranges move below the button so its label stays visible. The dialog copies your search text but not the range or status filters.
+
+The dialog initially shows only services without a saved rule. **New** matches the size of the status switches but has a plus sign. It opens a prefilled rule without starting a forward. If a search matches configured ports, select **Show** in the hint or enable **Show all ports** to control existing forwards.
 
 **Clear** in the search field clears only the dialog text and keeps the checkbox setting. **Rescan** preserves both. Closing the dialog leaves the host page filters and running forwards intact.
 

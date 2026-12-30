@@ -17,6 +17,7 @@
 
 | 主题 | 设计依据 | 实施或验证 |
 | --- | --- | --- |
+| PF 探测控件 | [雷达入口与未配置按钮](specs/2026-12-30-rocker-pf-discovery-controls.md) | [实施与验收](plans/2026-12-30-rocker-pf-discovery-controls.md)，未发布 |
 | PF 总览与 SFTP | [文字开关与外部拖放](specs/2026-12-29-pf-overview-sftp-drop.md) | [实施与验收](plans/2026-12-29-pf-overview-sftp-drop.md)，主干未发布，实机待验 |
 | Forest 配色 | [中性黑终端、柔和绿字与石墨灰工作区](specs/2026-12-29-rocker-forest-terminal.md) | [实施与验收](plans/2026-12-29-rocker-forest-terminal.md)，主干未发布，实机待验 |
 | Forest 字重 | [常规字分色描边、粗体无描边](specs/2026-12-29-forest-regular-ink.md) | [实施与验收](plans/2026-12-29-forest-regular-ink.md)，未发布 |
