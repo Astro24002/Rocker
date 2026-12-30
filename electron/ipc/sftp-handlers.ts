@@ -64,6 +64,21 @@ export function registerSftpHandlers(dependencies: IpcDependencies, handle: Regi
     if (typeof path !== "string" || typeof nextPath !== "string") throw new Error("Invalid SFTP rename request")
     await dependencies.sftp.rename(workspaceId, path, nextPath, owner)
   })
+  handle(ipcChannels.sftpCopyRemote, async (event, request: unknown) => {
+    const owner = currentOwnerForWebContents(dependencies, event.sender.id)
+    if (!isPlainRecord(request)) throw new Error("Invalid SFTP copy request")
+    if ("selectionId" in request) {
+      const { selectionId, choice } = request
+      assertId(selectionId, "SFTP selection")
+      if (choice !== "copy" && choice !== "overwrite" && choice !== "cancel") throw new Error("Invalid SFTP copy choice")
+      return dependencies.sftp.copyRemote({ selectionId, choice }, owner)
+    }
+    const { sourceWorkspaceId, workspaceId, sourcePath, directory } = request
+    assertId(sourceWorkspaceId, "SFTP source workspace")
+    assertId(workspaceId, "SFTP workspace")
+    if (typeof sourcePath !== "string" || typeof directory !== "string") throw new Error("Invalid SFTP copy path")
+    return dependencies.sftp.copyRemote({ sourceWorkspaceId, workspaceId, sourcePath, directory }, owner)
+  })
   handle(ipcChannels.sftpMove, async (event, workspaceId: unknown, path: unknown, nextPath: unknown, kind: unknown) => {
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
     assertId(workspaceId, "SFTP workspace")

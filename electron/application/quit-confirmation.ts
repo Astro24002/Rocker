@@ -33,7 +33,7 @@ export function quitConfirmation(zh: boolean, activity: QuitActivity): MessageBo
       const state = f.status === "forwarding" ? "" : f.status === "starting" ? (zh ? " · 启动中" : " · Starting") : (zh ? " · 暂停" : " · Suspended")
       return `${f.hostId ? name(f.hostId) : (zh ? "临时转发" : "Temporary")} · ${f.localPort} → ${f.remotePort}${state}`
     }))
-  const directions = zh ? { upload: "上传", download: "下载", move: "移动" } : { upload: "Upload", download: "Download", move: "Move" }
+  const directions = zh ? { upload: "上传", download: "下载", move: "移动", copy: "跨主机复制" } : { upload: "Upload", download: "Download", move: "Move", copy: "Remote copy" }
   add("SFTP", activity.transfers.map(t => `${name(t.hostId)} · ${directions[t.direction]}${t.status === "queued" ? (zh ? " · 排队中" : " · Queued") : ""}`))
   return {
     type: "question", title: "Rocker", message: zh ? "确定退出 Rocker 吗？" : "Quit Rocker?",

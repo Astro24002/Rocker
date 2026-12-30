@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 import type { RockerBridge } from "../../../electron/ipc/bridge-contract"
 import type { SftpTransferTask } from "../../../electron/sftp/types"
 import { I18nProvider } from "../../i18n"
@@ -29,6 +29,34 @@ const session: SftpWorkspaceSession = {
 }
 
 describe("SftpWorkspaceView", () => {
+  it.each(["directory", "file"] as const)("confirms %s copies only between the two standalone panes", async entryType => {
+    const bridge = createBridge()
+    const proto = HTMLDialogElement.prototype
+    const { showModal, close } = proto
+    onTestFinished(() => { Object.assign(proto, { showModal, close }) })
+    proto.showModal = function () { this.open = true }
+    proto.close = function () { this.open = false }
+    const conflict = { kind: "conflict" as const, selectionId: "ticket", entryType, directory: "/", name: "project", copyName: "project_copy_2" }
+    vi.mocked(bridge.sftp.copyRemote).mockResolvedValueOnce(conflict).mockResolvedValue({ kind: "skipped" })
+    const { container } = render(<I18nProvider><SftpWorkspacePage single peerWorkspaceId="peer" hosts={[host]}
+      selectedSession={{ ...session, state: "connected" }} bridge={bridge} onPatch={vi.fn()} /></I18nProvider>)
+    const drop = (workspaceId: string) => fireEvent.drop(container.querySelector(".sftp-file-table-body")!, {
+      dataTransfer: { ...createDataTransfer(), types: ["application/x-rocker-sftp-remote-path"],
+        getData: () => JSON.stringify({ workspaceId, path: "/project", name: "project", kind: entryType }) }
+    })
+    drop("unrelated")
+    expect(bridge.sftp.copyRemote).not.toHaveBeenCalled()
+    drop("peer")
+    const dialog = within(await screen.findByRole("dialog"))
+    expect(dialog.getByRole("radio", { name: "Save a copy" })).toBeChecked()
+    expect(dialog.getByText("project_copy_2")).toBeVisible()
+    fireEvent.click(dialog.getByRole("radio", { name: entryType === "file" ? "Overwrite" : "Merge and overwrite" }))
+    expect(bridge.sftp.copyRemote).toHaveBeenCalledTimes(1)
+    expect(bridge.sftp.copyRemote).toHaveBeenCalledWith({ sourceWorkspaceId: "peer", workspaceId: session.id, sourcePath: "/project", directory: "/" })
+    fireEvent.click(dialog.getByRole("button", { name: entryType === "file" ? "Confirm overwrite" : "Confirm merge" }))
+    expect(bridge.sftp.copyRemote).toHaveBeenLastCalledWith({ selectionId: "ticket", choice: "overwrite" })
+    expect(bridge.sftp.move).not.toHaveBeenCalled()
+  })
   it("starts at the local desktop with a Hosts chooser on the right", async () => {
     const onOpen = vi.fn()
     const bridge = createBridge()
@@ -604,6 +632,29 @@ describe("SftpWorkspaceView", () => {
     }
   })
 
+  it("locks only an active relay source and ignores an older snapshot after completion", async () => {
+    const bridge = createBridge()
+    const file = { name: "report.csv", path: "/report.csv", type: "file" as const }
+    const task: SftpTransferTask = {
+      id: "relay", workspaceId: "target", hostId: "target-host", direction: "copy", name: file.name,
+      remotePath: file.path, sourcePath: file.path, sourceWorkspaceId: session.id, sourceHostId: host.id,
+      status: "running", bytesTransferred: 0, attempt: 1, createdAt: "2026-12-30T00:00:00Z", updatedAt: "2026-12-30T00:00:00Z"
+    }
+    let resolveSnapshot!: (tasks: SftpTransferTask[]) => void
+    vi.mocked(bridge.sftp.listTransfers).mockReturnValue(new Promise(resolve => { resolveSnapshot = resolve }))
+    render(<I18nProvider><SftpWorkspacePage single peerWorkspaceId="target" hosts={[host]} bridge={bridge}
+      selectedSession={{ ...session, browser: { ...session.browser, entries: [file] } }} onPatch={vi.fn()} /></I18nProvider>)
+    const listener = vi.mocked(bridge.events.onSftpEvent).mock.calls[0][0]
+    const row = await screen.findByRole("row", { name: /report.csv/ })
+    act(() => listener({ kind: "transfer", task }))
+    expect(row).toHaveAttribute("draggable", "false")
+    expect(screen.queryByRole("contentinfo")).not.toBeInTheDocument()
+    act(() => listener({ kind: "transfer", task: { ...task, status: "completed" } }))
+    expect(row).toHaveAttribute("draggable", "true")
+    await act(async () => resolveSnapshot([task]))
+    expect(row).toHaveAttribute("draggable", "true")
+  })
+
   it("keeps a failed dismissal retryable and ignores the late snapshot after clearing", async () => {
     const bridge = createBridge()
     const task: SftpTransferTask = {
@@ -855,6 +906,7 @@ function createBridge(): RockerBridge {
       list: vi.fn(async (workspaceId: string, path: string) => ({ workspaceId, path, entries: [] })),
       mkdir: vi.fn(async () => undefined),
       rename: vi.fn(async () => undefined),
+      copyRemote: vi.fn(),
       move: vi.fn(),
       remove: vi.fn(async () => undefined),
       chooseUpload: vi.fn(async () => undefined),

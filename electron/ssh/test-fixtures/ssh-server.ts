@@ -74,7 +74,7 @@ export class SftpWriteBarrier {
   }
 
   public async pause(remotePath: string, signal: AbortSignal): Promise<void> {
-    const gate = this.gates.get(remotePath)
+    const gate = this.gates.get(remotePath) ?? (/^\/\.rocker-[a-f0-9-]{36}\.part$/.test(remotePath) ? this.gates.get("/.rocker-*.part") : undefined)
     if (!gate) return
     if (!gate.entered) {
       gate.entered = true

@@ -303,6 +303,7 @@ function createBrowserPreviewBridge(): RockerBridge {
       },
       mkdir: async () => undefined,
       rename: async () => undefined,
+      copyRemote: async () => { throw new Error("Remote copies are unavailable in browser preview") },
       move: async () => { throw new Error("SFTP moves are unavailable in browser preview") },
       remove: async () => undefined,
       chooseUpload: async () => { throw new Error("SFTP uploads are unavailable in browser preview") },

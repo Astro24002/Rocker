@@ -35,7 +35,8 @@ import {
   type ReactNode
 } from "react"
 import type { RockerBridge } from "../../../electron/ipc/bridge-contract"
-import type { SftpTransferTask } from "../../../electron/sftp/types"
+import { RemoteCopyDialog } from "./RemoteCopyDialog"
+import type { RemoteCopyConflict, RemoteCopyRequest, SftpTransferTask } from "../../../electron/sftp/types"
 import type { HostProfile } from "../../app/types"
 import type { PaneSide } from "../../app/navigation/workspace-navigation"
 import { mergeTransfers, useSessionActivity } from "../../app/sessions/use-session-activity"
@@ -49,6 +50,7 @@ import type { SftpDirectoryEntry, SftpWorkspaceSession, WorkspaceSessionPatch } 
 interface SftpWorkspacePageProps {
   side?: PaneSide
   single?: boolean
+  peerWorkspaceId?: string
   blocked?: string
   onChooseSource?(side: PaneSide, source: HostProfile | "local" | "hosts"): void
   sharedLocal?: ReturnType<typeof useLocalDirectory>
@@ -149,13 +151,15 @@ interface FilePaneProps {
 }
 
 export function SftpWorkspacePage({ active = true, attached = false, sharedLocal, hosts, selectedSession, bridge, onOpen, onPatch, samplePreview = false,
-  side = "right", single = false, blocked, onChooseSource }: SftpWorkspacePageProps): ReactElement {
+  side = "right", single = false, peerWorkspaceId, blocked, onChooseSource }: SftpWorkspacePageProps): ReactElement {
   const { t } = useI18n()
   const standalone = Boolean(sharedLocal)
   const ownLocal = useLocalDirectory(bridge, !standalone)
   const setSessionLocalHidden = ownLocal.setShowHidden
   const { localRootPath, localDirectory, navigateLocal, setLocalRefreshNonce, showHidden, setShowHidden } = sharedLocal ?? ownLocal
   const [verify, setVerify] = useState(false)
+  const [remoteConflicts, setRemoteConflicts] = useState<(RemoteCopyConflict & { peer: string })[]>([])
+  const pendingCopy = remoteConflicts[0]
   const [conflicts, setConflicts] = useState<{ path: string; decide(choice: "skip" | "copy" | true): void }[]>([])
   const conflict = conflicts[0]
   const conflictDialog = useRef<HTMLDialogElement>(null)
@@ -214,10 +218,11 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
   )
   const movingRemoteIds = useMemo(() => new Set(
     activeTransfers
-      .filter((task) => task.direction === "move" || task.direction === "download")
-      .map((task) => task.direction === "move" ? task.sourcePath : task.remotePath)
+      .filter(task => task.direction !== "upload")
+      .map(task => task.direction === "move" || (task.direction === "copy" && task.sourceWorkspaceId === selectedSession?.id)
+        ? task.sourcePath : task.remotePath)
       .filter((path): path is string => path !== undefined)
-  ), [activeTransfers])
+  ), [activeTransfers, selectedSession?.id])
   const busyLocalIds = useMemo(() => new Set(
     activeTransfers
       .filter((task) => task.direction === "upload" || task.direction === "download")
@@ -287,7 +292,10 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
     dismissedDuringSnapshot.current = dismissed
     void bridge.sftp.listTransfers(selectedSession.id).then((tasks) => {
       if (!active) return
-      const visible = tasks.filter(task => task.workspaceId === selectedSession.id && !dismissed.has(task.id))
+      const visible = tasks.filter(task => {
+        const busySource = task.sourceWorkspaceId === selectedSession.id && (task.status === "queued" || task.status === "running")
+        return (task.workspaceId === selectedSession.id || busySource) && !dismissed.has(task.id)
+      })
       setTransfers(current => mergeTransfers(current, visible))
     }).catch(() => {
       // Keep live events when the initial snapshot is temporarily unavailable.
@@ -307,10 +315,19 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
         onPatch(selectedSession.id, { kind: "sftp", state: event.workspace.state === "ready" ? "connected" : "disconnected" })
         return
       }
-      if (event.kind !== "transfer" || event.task.workspaceId !== selectedSession.id) return
+      if (event.kind !== "transfer") return
+      if (event.task.sourceWorkspaceId === selectedSession.id) {
+        if (event.task.status === "queued" || event.task.status === "running") rememberTransfer(event.task)
+        else {
+          dismissedDuringSnapshot.current?.add(event.task.id)
+          setTransfers(current => current.filter(task => task.id !== event.task.id))
+        }
+        return
+      }
+      if (event.task.workspaceId !== selectedSession.id) return
       rememberTransfer(event.task)
       if (event.task.status !== "completed" && event.task.status !== "failed" && event.task.status !== "cancelled") return
-      if (event.task.direction === "move" || event.task.direction === "upload") {
+      if (event.task.direction !== "download") {
         setRefreshNonce((current) => current + 1)
       } else if (event.task.direction === "download") {
         setLocalRefreshNonce((current) => current + 1)
@@ -463,6 +480,27 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
     setDropActivePane(undefined)
   }
 
+  const copyRemote = async (request: RemoteCopyRequest): Promise<void> => {
+    setActionError(undefined)
+    try {
+      const result = await bridge.sftp.copyRemote(request)
+      if (result.kind === "conflict" && "sourceWorkspaceId" in request) {
+        setRemoteConflicts(items => [...items, { ...result, peer: request.sourceWorkspaceId }])
+      } else if (result.kind === "started") {
+        rememberTransfer(result.task)
+        setSelectedRemoteId(undefined)
+      }
+    } catch (reason) {
+      setActionError(reason instanceof Error ? reason.message : String(reason))
+    }
+  }
+
+  useEffect(() => {
+    if (!active || !pendingCopy || pendingCopy.peer === peerWorkspaceId) return
+    setRemoteConflicts(items => items.filter(item => item.selectionId !== pendingCopy.selectionId))
+    void bridge.sftp.copyRemote({ selectionId: pendingCopy.selectionId, choice: "cancel" }).catch(() => undefined)
+  }, [active, pendingCopy, peerWorkspaceId, bridge])
+
   const handleRemoteDrop = (event: DragEvent<HTMLDivElement>, targetDirectory = remotePath): void => {
     event.preventDefault()
     setDropActivePane(undefined)
@@ -471,6 +509,10 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
     const remotePayload = external ? undefined : readRemoteDragPayload(event)
     if (remotePayload) {
       if (remotePayload.workspaceId !== selectedSession?.id) {
+        if (active && single && !attached && selectedSession?.state === "connected" && peerWorkspaceId && remotePayload.workspaceId === peerWorkspaceId) {
+          void copyRemote({ sourceWorkspaceId: peerWorkspaceId, workspaceId: selectedSession.id, sourcePath: remotePayload.path, directory: targetDirectory })
+          return
+        }
         setActionError(t("session.sftp.differentHost"))
         return
       }
@@ -528,7 +570,8 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
     const hasLocalEntry = hasDataTransferType(event, localFileDragType) || hasDataTransferType(event, "Files")
     if (!hasRemoteEntry && !hasLocalEntry) return
     event.preventDefault()
-    event.dataTransfer.dropEffect = hasLocalEntry ? "copy" : "move"
+    const peer = single && hasDataTransferType(event, "application/x-rocker-sftp-" + (side === "left" ? "right" : "left"))
+    event.dataTransfer.dropEffect = hasLocalEntry || peer ? "copy" : "move"
   }
 
   const handleLocalDragStart = (entry: FilePaneEntry, event: DragEvent<HTMLDivElement>): void => {
@@ -547,6 +590,7 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
       return
     }
     event.dataTransfer.effectAllowed = "copyMove"
+    if (single && peerWorkspaceId) event.dataTransfer.setData("application/x-rocker-sftp-" + side, "1")
     event.dataTransfer.setData(remoteFileDragType, JSON.stringify({
       workspaceId: selectedSession.id,
       path: entry.path,
@@ -806,6 +850,11 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
     <section className="sftp-workspace-shell" data-standalone={standalone} data-attached={attached}
       onDragEnterCapture={guardExternalDrop} onDragOverCapture={guardExternalDrop} onDropCapture={guardExternalDrop}
       aria-label={samplePreview ? `${t("workspace.sftp.preview")}, ${t("workspace.sftp.sampleData")}` : t("session.sftp.title")}>
+      {active && pendingCopy && pendingCopy.peer === peerWorkspaceId && <RemoteCopyDialog key={pendingCopy.selectionId}
+        conflict={pendingCopy} host={remoteTitle} decide={choice => {
+          setRemoteConflicts(items => items.slice(1))
+          void copyRemote({ selectionId: pendingCopy.selectionId, choice })
+        }} />}
       {conflict && <dialog className="sftp-conflict" ref={conflictDialog} aria-label={t("session.sftp.overwritePrompt")}
         onCancel={event => { event.preventDefault(); decide("skip") }}>
         <strong>{t("session.sftp.overwritePrompt")}</strong>
@@ -821,7 +870,8 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
           {side === "left" ? [remotePane, localPane] : [localPane, remotePane]}
         </div>
         {active && <SftpTransferFooter
-          transfers={transfers.filter(isTransferVisible)}
+          hosts={hosts}
+          transfers={transfers.filter(task => task.workspaceId === selectedSession?.id && isTransferVisible(task))}
           bridge={bridge}
           remoteTitle={remoteTitle}
           onUpdate={rememberTransfer}
@@ -1272,7 +1322,8 @@ function FileRow({ entry, search, selected, onSelect, onOpen, onDragStart, onDra
   )
 }
 
-function SftpTransferFooter({ transfers, bridge, remoteTitle, onUpdate, onTaskError, onDismiss }: {
+function SftpTransferFooter({ transfers, bridge, hosts, remoteTitle, onUpdate, onTaskError, onDismiss }: {
+  hosts: readonly HostProfile[]
   transfers: readonly SftpTransferTask[]
   bridge: RockerBridge
   remoteTitle: string
@@ -1341,7 +1392,7 @@ function SftpTransferFooter({ transfers, bridge, remoteTitle, onUpdate, onTaskEr
   const operationLabel = getTransferOperationLabel(primaryTask, t)
   const progress = getTransferProgress(primaryTask)
   const terminal = primaryTask.status === "completed" || primaryTask.status === "failed" || primaryTask.status === "cancelled"
-  const description = getTransferRoute(primaryTask, remoteTitle)
+  const description = getTransferRoute(primaryTask, remoteTitle, hosts)
   const dismissLabel = (task: SftpTransferTask): string => t(task.status === "completed" ? "session.sftp.dismissTransfer" : "session.sftp.dismissRetry")
   const retry = (task: SftpTransferTask): void => {
     void bridge.sftp.retryTransfer(task.id).then((result) => {
@@ -1356,7 +1407,7 @@ function SftpTransferFooter({ transfers, bridge, remoteTitle, onUpdate, onTaskEr
     <footer className="sftp-transfer-footer" aria-label={t("session.sftp.transfers")}>
       <div className="sftp-transfer-task" data-direction={primaryTask.direction} data-status={primaryTask.status}>
         <span aria-hidden="true" className="sftp-transfer-status-dot" />
-        {primaryTask.direction === "upload" ? <Copy aria-hidden="true" size={15} /> : primaryTask.direction === "move" ? <ArrowRightLeft aria-hidden="true" size={15} /> : <Download aria-hidden="true" size={15} />}
+        {primaryTask.direction === "upload" || primaryTask.direction === "copy" ? <Copy aria-hidden="true" size={15} /> : primaryTask.direction === "move" ? <ArrowRightLeft aria-hidden="true" size={15} /> : <Download aria-hidden="true" size={15} />}
         <strong>{operationLabel}</strong>
         <span className="sftp-transfer-description" title={description}>{description}</span>
         <span className="sftp-transfer-progress-track" role="progressbar" aria-label={`${primaryTask.name} ${statusLabel}`} aria-valuemin={0} aria-valuemax={100} {...(progress === undefined ? {} : { "aria-valuenow": progress })}>
@@ -1397,7 +1448,7 @@ function SftpTransferFooter({ transfers, bridge, remoteTitle, onUpdate, onTaskEr
             return <article className={`sftp-transfer-list-item${task.error ? " has-error" : ""}`} data-selected={task.id === primaryTask.id || undefined} data-status={task.status} key={task.id}>
               <button aria-pressed={task.id === primaryTask.id} className="sftp-transfer-list-select" type="button" onClick={() => { setPrimaryTaskId(task.id); setTaskListOpen(false); taskListTriggerRef.current?.focus() }}>
                 <strong>{getTransferOperationLabel(task, t)} · {task.name}</strong>
-                <span>{getTransferRoute(task, remoteTitle)}</span>
+                <span>{getTransferRoute(task, remoteTitle, hosts)}</span>
                 <span className="sftp-transfer-list-status">{getTransferStatusLabel(task, t)}{taskProgress === undefined ? "" : ` · ${taskProgress}%`}</span>
                 <span aria-hidden="true" className="sftp-transfer-list-progress"><span className={taskIsTerminal ? undefined : taskProgress === undefined ? "is-indeterminate" : undefined} style={taskIsTerminal ? { width: "100%" } : taskProgress === undefined ? undefined : { width: `${taskProgress}%` }} /></span>
               </button>
@@ -1423,14 +1474,19 @@ function isTransferVisible(task: SftpTransferTask): boolean {
 }
 
 function getTransferOperationLabel(task: SftpTransferTask, t: ReturnType<typeof useI18n>["t"]): string {
-  if (task.direction === "upload") return task.entryType === "directory" ? t("session.sftp.copyFolder") : t("session.sftp.copy")
+  if (task.direction === "upload" || task.direction === "copy") return task.entryType === "directory" ? t("session.sftp.copyFolder") : t("session.sftp.copy")
   if (task.direction === "move") return task.entryType === "directory" ? t("session.sftp.moveFolder") : t("session.sftp.move")
   return task.entryType === "directory" ? t("session.sftp.downloadFolder") : t("session.sftp.download")
 }
 
 function getTransferStatusLabel(task: SftpTransferTask, t: ReturnType<typeof useI18n>["t"]): string {
   if (task.status === "queued") return t("session.sftp.transferStatus.queued")
-  if (task.status === "completed") return t("session.sftp.transferStatus.completed")
+  if (task.status === "completed") {
+    if (task.copyAction === "merge") return t("session.sftp.merged")
+    if (task.copyAction === "copy") return t("session.sftp.savedCopy")
+    if (task.copyAction === "overwrite") return t("session.sftp.overwritten")
+    return t("session.sftp.transferStatus.completed")
+  }
   if (task.status === "failed") return t("session.sftp.transferStatus.failed")
   if (task.status === "cancelled") return t("session.sftp.transferStatus.cancelled")
   if (task.verifying) return t("session.sftp.verifying")
@@ -1441,7 +1497,11 @@ function getTransferProgress(task: SftpTransferTask): number | undefined {
   return task.totalBytes && task.totalBytes > 0 ? Math.min(100, Math.round(task.bytesTransferred / task.totalBytes * 100)) : undefined
 }
 
-function getTransferRoute(task: SftpTransferTask, remoteTitle: string): string {
+function getTransferRoute(task: SftpTransferTask, remoteTitle: string, hosts: readonly HostProfile[]): string {
+  if (task.direction === "copy") {
+    const source = hosts.find(host => host.id === task.sourceHostId)
+    return `${source ? source.name + ":" : ""}${task.sourcePath ?? task.name} → ${remoteTitle}:${task.remotePath}`
+  }
   if (task.direction === "move") return `${remoteTitle}:${task.sourcePath ?? task.name} → ${remoteTitle}:${task.remotePath}`
   if (task.direction === "download") return `${remoteTitle}:${task.remotePath} → ${task.localPath ?? task.name}`
   return `${task.sourcePath ?? task.name} → ${remoteTitle}:${task.remotePath}`
