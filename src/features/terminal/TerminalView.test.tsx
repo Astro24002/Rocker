@@ -3,7 +3,7 @@ import type { ComponentProps } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { SshWorkspaceSession } from "./session-state"
 import { TerminalView } from "./TerminalView"
-import type { TerminalPreferences } from "./terminal-controller"
+import type { TerminalController, TerminalPreferences } from "./terminal-controller"
 import "../../styles/base.css"
 import { ROCKER_TERMINAL_TOKEN_NAMES } from "./terminal-theme"
 
@@ -11,6 +11,13 @@ const xterm = vi.hoisted(() => {
   const terminals: FakeTerminal[] = []
 
   class FakeTerminal {
+    public readonly osc = new Map<number, (data: string) => boolean>()
+    public readonly parser = {
+      registerOscHandler: (id: number, handler: (data: string) => boolean) => {
+        this.osc.set(id, handler)
+        return {dispose: () => this.osc.delete(id)}
+      }
+    }
     public readonly element = document.createElement('div')
     public readonly buffer = {
       onBufferChange: vi.fn((_change: (buffer: {type: 'normal' | 'alternate'}) => void) => ({ dispose: vi.fn() }))
@@ -158,7 +165,7 @@ describe("TerminalView", () => {
     expect(screen.getByRole('dialog')).toBeVisible()
     rerender(<TerminalView {...props} session={{...session,channelGeneration:session.channelGeneration+1}}/>)
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(xterm.terminals[0].write).toHaveBeenCalledWith('\x1b[?47l\x1b[?2004l',expect.any(Function))
+    expect(xterm.terminals[0].write).toHaveBeenCalledWith('\x18\x1b[?47l\x1b[?2004l',expect.any(Function))
     rerender(<TerminalView {...props} session={{...session,state:'disconnected'}}/>)
     paste()
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -183,6 +190,65 @@ describe("TerminalView", () => {
     fireEvent.paste(screen.getByTestId('terminal-surface'), {clipboardData:{getData:()=>text}})
     expect(terminal.paste).toHaveBeenCalledExactlyOnceWith(text)
     expect(onInput).toHaveBeenCalledExactlyOnceWith(`\x1b[200~${text}\x1b[201~`)
+  })
+
+  it('accepts a remote OSC 52 copy without reading or sending anything until right-click', async () => {
+    let text = ''
+    const clipboard = {writeText: vi.fn(async (value: string) => { text = value }), readText: vi.fn(async () => text)}
+    Object.defineProperty(navigator, 'clipboard', {configurable: true, value: clipboard})
+    const onController = vi.fn()
+    const props = createProps({activeId: session.id, onController})
+    const {unmount} = render(<TerminalView {...props}/>)
+    const surface = screen.getByTestId('terminal-surface')
+    surface.focus()
+    const controller = onController.mock.calls[0][1] as TerminalController
+    const terminal = xterm.terminals[0]
+    terminal.write.mockImplementationOnce((_, done) => {
+      terminal.osc.get(52)?.('c;Y29weQ==')
+      terminal.osc.get(52)?.('c;?')
+      done?.()
+    })
+    controller.acceptOutput({sessionId: session.id, channelGeneration: 1, sequence: 1, bytes: Uint8Array.of(7)})
+    expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith('copy')
+    expect(clipboard.readText).not.toHaveBeenCalled()
+    expect(props.onInput).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.contextMenu(surface, {button: 2})
+    await waitFor(() => expect(props.onInput).toHaveBeenCalledExactlyOnceWith('copy'))
+    unmount()
+    expect(terminal.osc.has(52)).toBe(false)
+  })
+
+  it('isolates OSC 52 by focus and session, and acknowledges output even if clipboard access fails', async () => {
+    const clipboard = {writeText: vi.fn().mockRejectedValue(new Error('denied')), readText: vi.fn()}
+    Object.defineProperty(navigator, 'clipboard', {configurable: true, value: clipboard})
+    const onController = vi.fn()
+    const props = createProps({activeId: session.id, onController})
+    props.preferences.copyOnSelect = false
+    const {rerender} = render(<TerminalView {...props}/>)
+    const controller = onController.mock.calls[0][1] as TerminalController
+    const terminal = xterm.terminals[0]
+    terminal.write.mockImplementation((_, done) => {
+      terminal.osc.get(52)?.('c;YQ==')
+      done?.()
+    })
+    const send = (sequence: number) => controller.acceptOutput({sessionId: session.id, channelGeneration: 1, sequence, bytes: Uint8Array.of(7)})
+    send(1)
+    screen.getByTestId('terminal-surface').focus()
+    rerender(<TerminalView {...props} activeId="other"/>)
+    send(2)
+    rerender(<TerminalView {...props} visible={false}/>)
+    send(3)
+    rerender(<TerminalView {...props}/>)
+    vi.spyOn(document, 'hasFocus').mockReturnValueOnce(false)
+    send(4)
+    expect(clipboard.writeText).not.toHaveBeenCalled()
+    send(5)
+    await Promise.resolve()
+    expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith('a')
+    expect(props.onAck).toHaveBeenCalledTimes(5)
+    expect(clipboard.readText).not.toHaveBeenCalled()
+    expect(props.onInput).not.toHaveBeenCalled()
   })
 
   it('copies on a completed selection and drops a late right-click read across a view switch', async () => {

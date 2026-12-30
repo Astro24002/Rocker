@@ -1,0 +1,8 @@
+{
+  "summary": "前台活动 SSH 终端支持 OSC 52 只写本机剪贴板，远端复制无需弹窗，右键粘贴和多行保护沿用原规则。",
+  "code": ["src/features/terminal/TerminalView.tsx", "src/features/terminal/terminal-controller.ts", "src/features/terminal/osc52.ts", "scripts/verify-electron-local.mjs"],
+  "docs": ["README.md", "README.zh-CN.md", "docs/architecture.md"],
+  "tests": ["src/features/terminal/TerminalView.test.tsx", "src/features/terminal/terminal-controller.test.ts", "src/features/terminal/osc52.test.ts"],
+  "verification": "51bed1f 新增远端复制与右键粘贴回归首测失败，剪贴板写入为零；浏览器复现跨焦点分包写入，补测先失败再修复。最终终端专项 38 项通过。npm run check:sync、npm run verify（1561 通过、1 项长测跳过，构建、历史存储通过）、git diff --check 通过。Linux node scripts/verify-openssh-local.mjs --agent --electron 通过，ROCKER_OSC52=PASS（真实 PTY、备用屏幕、分包、隔离剪贴板、右键回显）。独立无头 Chromium 的 DOM 及软件 WebGL 测试通过，含鼠标接管、中文多行、括号粘贴、拒绝查询及失焦分包。",
+  "risk": "当前终端远端输出可无提示覆盖剪贴板，不保证来自用户选择。仅限 UTF-8 文本、单次 100 KiB，不回传本机剪贴板。Windows/macOS 原生剪贴板和外部主机 OpenCode 待验。"
+}
