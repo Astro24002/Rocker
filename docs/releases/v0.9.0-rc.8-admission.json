@@ -1,0 +1,26 @@
+{
+  "version": "0.9.0-rc.8",
+  "blockers": [],
+  "review": {
+    "base": "8b964c8b52dd6d294d09025bb1d4b463c9f5805d",
+    "scope": "从 RC7 移植主干 51bed1f 为 1daa264。产品代码与主干一致，本次仅新增 forest-regular-ink 记录，整版相对 v0.8.1 共 41 份。",
+    "regression": "主干 51bed1f CI 52668192820 通过，本地 npm run verify 1552 项通过，独立长测跳过 1 项，12 个历史版本存储往返通过。Electron/OpenSSH 回环和软件 WebGL 记录见 docs/design/plans/2026-12-29-forest-regular-ink.md。冻结提交另行复验。",
+    "audit": "生产依赖审计 0。打包工具链 tar@7.5.24 高危（归档与路径处理、资源限制），minimatch 中危（模式匹配），@electron/universal、app-builder-lib、dmg-builder、electron-builder、electron-builder-squirrel-windows 传递中危。仅使用可信输入和隔离构建环境。",
+    "soak": "仅 RC 标签执行 3 分钟 SSH 短测，正式版仍要求 30 分钟长测。"
+  },
+  "windows": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-30 维护者明确确认顺序发布 v0.9.0-rc.8，批准仅本次 Windows 待验事项例外，要求公开披露，自动门禁及三分钟 SSH 短测通过后预发布。",
+    "disclosure": "Windows 原生安装、升级回退、系统凭据、退出确认、两小时桌面负载、字体渲染及硬件 WebGL 未验收。空配置首启、多屏混合 DPI、任务栏、拔屏、盘符、重定向目录、拔盘、文件选择和资源管理器原生拖拽仍待实机复核。"
+  },
+  "macos": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-30 维护者明确确认顺序发布 v0.9.0-rc.8，批准仅本次 macOS 待验事项及签名公证例外，要求公开披露，自动门禁及三分钟 SSH 短测通过后预发布。",
+    "disclosure": "macOS 原生安装、升级回退、系统凭据、退出确认、两小时桌面负载、文件选择、Finder 原生拖拽、字体渲染及硬件 WebGL 未验收。未使用 Developer ID 签名和公证。"
+  },
+  "externalHosts": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-30 维护者明确确认顺序发布 v0.9.0-rc.8，批准仅本次外部主机待验及打包链 1 高 6 中例外，要求公开披露，自动门禁及三分钟 SSH 短测通过后预发布。",
+    "disclosure": "授权外部主机尚未验收。Linux Electron 和本机 OpenSSH 回环、Chromium 软件 WebGL 检查不能替代原生桌面和外部网络验收。"
+  }
+}

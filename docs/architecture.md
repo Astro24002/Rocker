@@ -25,7 +25,7 @@
 ## SSH 终端偏好（主干未发布）
 
 - [主题目录](../src/shared/themes.ts)统一存储校验、IPC 和选择器。旧主题在读取时回退，原文件在下一次保存设置时更新。详见[森林主题设计](design/specs/2026-12-29-forest-ink.md)。
-- Forest 的 DOM 回退通过 xterm 前景类名和内联 RGB 声明描边。WebGL 插件缺少公开的逐字形绘制入口，[构建适配](../build/terminal-ink.ts)只替换 addon-webgl 0.19 模块内两处字形缓存绘制调用。升级依赖时须复查适配和 DOM 选择器，复验两种渲染路径。描边不参与测量，也不写入终端缓冲区。
+- Forest [只描边常规字](design/specs/2026-12-29-forest-regular-ink.md)。DOM 回退按 `xterm-bold`、前景类名和内联 RGB 区分字形。WebGL 插件缺少公开的逐字形绘制入口，[构建适配](../build/terminal-ink.ts)只替换 addon-webgl 0.19 模块内两处字形缓存绘制调用，传入 `isBold()` 标记。升级依赖时须复查适配和 DOM 选择器，复验两种渲染路径。描边不参与测量，也不写入终端缓冲区。
 - [终端字体](design/specs/2026-12-29-terminal-type.md)沿用 `terminalFont`。`Rocker JetBrains Mono` 和 `Rocker Cascadia Mono` 对应本地资源，普通字体名仍调用系统字体。渲染进程预加载默认字体，切换时等待常规与粗体就绪后交给原 xterm 实例并重新拟合。卸载或切走字体后忽略过期回调。设置仅在本机检测候选，不读取用户字体目录。构建将 `src/assets/fonts` 引用打入渲染资源，`public/licenses` 复制到 `out/renderer/licenses` 后随应用分发。
 
 - [终端视图](../src/features/terminal/TerminalView.tsx)初始化时固定行高 1.0，切换 xterm 缓冲区不再触发行高重排。[终端网格](../src/features/terminal/terminal-grid.ts)在 WebGL 激活失败、上下文丢失或画布缩放异常时原位回退 DOM。沿用同一个控制器、搜索、缓冲区和 PTY，行列变化由原有 FitAddon 和尺寸去重链路处理。详见[设计](design/specs/2026-12-29-sftp-toolbar-terminal-density.md)。

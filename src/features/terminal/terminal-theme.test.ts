@@ -21,7 +21,7 @@ describe("Rocker terminal theme", () => {
       const forest = theme("forest")
       expect(forest).toMatchObject({
         background: "#1f1f1f", foreground: "#64bd86", selectionBackground: "#204d32",
-        green: "#59b97f", blue: "#71a8d8", red: "#ef9196", magenta: "#c995db", brightBlack: "#a1acb3"
+        green: "#59b97f", blue: "#518dd1", brightBlue: "#699dda", red: "#ef9196", magenta: "#c995db", brightBlack: "#a1acb3"
       })
       expect(style.textContent).not.toMatch(/data-theme="(paper|dracula)"/)
       expect(readRockerTerminalTheme()).toEqual(forest)
