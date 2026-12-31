@@ -134,6 +134,34 @@ describe("desktop packaging metadata", () => {
     expect(config).not.toMatch(/android|ios/i)
   })
 
+  it("reserves the NSIS directory chooser for new installations", () => {
+    const { nsis } = parseYaml(readFileSync("electron-builder.yml", "utf8")) as { nsis: Record<string, unknown> }
+    expect(nsis).toMatchObject({
+      oneClick: false,
+      perMachine: false,
+      selectPerMachineByDefault: false,
+      allowToChangeInstallationDirectory: false,
+      include: "build/windows-installer.nsh",
+      preCompressedFileExtensions: []
+    })
+    const script = readFileSync(String(nsis.include), "utf8").replaceAll("\r\n", "\n")
+    expect(script).toContain("!macro customInstallMode")
+    expect(script).toMatch(/!define MUI_PAGE_CUSTOMFUNCTION_PRE RockerDirectoryPre\s+!insertmacro MUI_PAGE_DIRECTORY/)
+    expect(script).toMatch(/Function RockerDirectoryPre[\s\S]*?\$rockerPath != ""\s+Abort/)
+  })
+
+  it("checks the payload before electron-builder writes uninstall and registration files", () => {
+    const script = readFileSync("build/windows-installer.nsh", "utf8").replaceAll("\r\n", "\n")
+    for (const arch of ["x64", "arm64"]) {
+      expect(script).toContain("!macro customFiles_" + arch + "\n  Call RockerVerifyPayload")
+    }
+    const templates = "node_modules/app-builder-lib/templates/nsis/"
+    const extract = readFileSync(templates + "include/extractAppPackage.nsh", "utf8")
+    expect(extract).toMatch(/!insertmacro decompress\s+!insertmacro custom_files_post_decompression/)
+    const install = readFileSync(templates + "include/installer.nsh", "utf8")
+    expect(install).toMatch(/!insertmacro extractEmbeddedAppPackage[\s\S]*?File "\/oname=\${UNINSTALL_FILENAME}/)
+  })
+
   it("uses the Rocker Dark palette for the packaged brand asset", () => {
     const iconSvg = readFileSync("build/icon.svg", "utf8")
 

@@ -1,0 +1,8 @@
+{
+  "summary": "Windows 默认仅当前用户安装。首次可选范围和目录，升级及修复保持原位置。完整同版本直接退出，拒绝降级、冲突记录和错误的 ARM64 包，缺少主程序或 app.asar 时不登记安装成功。",
+  "code": ["electron-builder.yml", "build/windows-installer.nsh", "scripts/verify-windows-installer.mjs"],
+  "docs": ["docs/maintenance/release-process.md"],
+  "tests": ["tests/packaging.test.ts"],
+  "verification": "2026-12-31 基线 31e711c。新增打包用例首次 2 项失败，修复后 37 项通过。Wine 11 x64 用 RC10 模板及合成文件复现 ARM64 包成功退出却只留卸载器。Wine 自带 PowerShell 占位程序误报应用运行，改用模板的 tasklist 路径，并修正测试前缀初始化和继承管道等待。node scripts/verify-windows-installer.mjs 五组通过。另检中英文更新确认页、取消、仅剩卸载器修复及旧模板 RC9 自选模拟盘带空格目录原位升级。npm run check:sync、npm run verify（1572 通过、1 项独立 SSH 长测跳过，含构建、存储复核）、git diff --check 通过。生产审计 0，npm run audit:release 报打包链 1 高 6 中。",
+  "risk": "Linux Wine 不能代替 Windows 原生安装，x64、ARM64、UAC、多用户、跨盘及真实客户端数据保留待验。关键文件只检查可读且非空，非完整性签名校验。旧版卸载后发生写入故障不自动回滚。"
+}

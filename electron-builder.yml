@@ -28,7 +28,12 @@ win:
 
 nsis:
   oneClick: false
-  allowToChangeInstallationDirectory: true
+  perMachine: false
+  selectPerMachineByDefault: false
+  # The include supplies a first-install-only directory page and checks both payloads.
+  allowToChangeInstallationDirectory: false
+  include: build/windows-installer.nsh
+  preCompressedFileExtensions: []
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: Rocker

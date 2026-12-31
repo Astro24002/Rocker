@@ -17,6 +17,7 @@
 
 | 主题 | 设计依据 | 实施或验证 |
 | --- | --- | --- |
+| Windows 安装与更新 | [识别和更新行为](specs/2026-12-31-windows-installer.md) | [实施计划](plans/2026-12-31-windows-installer.md)，未发布 |
 | 独立 SFTP 跨主机复制 | [冲突与目录合并](specs/2026-12-30-sftp-remote-copy.md) | [实施计划](plans/2026-12-30-sftp-remote-copy.md)，未发布 |
 | 通用下拉框与终端字体 | [五款字体与控件](specs/2026-12-30-rocker-select-fonts.md) | [实施计划](plans/2026-12-30-rocker-select-fonts.md)，未发布 |
 | SSH 远端复制 | [OSC 52 只写剪贴板](specs/2026-12-30-rocker-osc52.md) | [实施与验收](plans/2026-12-30-rocker-osc52.md)，未发布 |
