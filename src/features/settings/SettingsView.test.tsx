@@ -37,47 +37,22 @@ describe("SettingsView", () => {
     expect(screen.queryByRole("combobox", { name: "Theme" })).not.toBeInTheDocument()
   })
 
-  it('separates bundled fonts from an existing system font of the same name', () => {
+  it.each(['Consolas', 'Fira Code', 'Rocker IBM Plex Mono'])('selects only bundled families for legacy %s without rewriting preferences', (legacy) => {
     const onUpdate = vi.fn()
-    render(<I18nProvider><SettingsView locale="en" settings={settings} onLocaleChange={vi.fn()} onUpdate={onUpdate}
+    render(<I18nProvider><SettingsView locale="en" settings={{ ...settings, terminalFont: legacy }} onLocaleChange={vi.fn()} onUpdate={onUpdate}
       onExportDiagnostics={vi.fn(async () => ({ canceled: true }))} /></I18nProvider>)
     fireEvent.click(screen.getByRole('tab', { name: 'Terminal' }))
     const field = screen.getByRole('combobox', { name: 'Terminal font' })
-    expect(field).toHaveValue('JetBrains Mono')
-    expect(Array.from(field.querySelectorAll('optgroup'), group => group.label)).toEqual(['Built-in', 'System'])
-    for (const terminalFont of ['Rocker JetBrains Mono', 'Rocker Cascadia Mono', 'monospace']) {
+    const names = ['JetBrains Mono', 'Cascadia Mono', 'Fira Code', 'Source Code Pro', 'IBM Plex Mono']
+    expect(Array.from(field.querySelectorAll('option'), option => option.textContent)).toEqual(names)
+    expect(field.querySelector('optgroup')).toBeNull()
+    expect(field).toHaveValue(legacy === 'Consolas' ? 'Rocker JetBrains Mono' : legacy === 'Fira Code' ? 'Rocker Fira Code' : legacy)
+    expect(onUpdate).not.toHaveBeenCalled()
+    for (const name of names) {
+      const terminalFont = 'Rocker ' + name
       fireEvent.change(field, { target: { value: terminalFont } })
       expect(onUpdate).toHaveBeenLastCalledWith({ terminalFont })
     }
-  })
-
-  it('keeps a missing font without saving the fallback or offering unavailable candidates', async () => {
-    vi.stubGlobal('FontFace', class {
-      constructor(_family: string, private source: string) {}
-      async load() {
-        if (!this.source.includes('Menlo')) throw new Error('not available')
-      }
-    })
-    try {
-      const onUpdate = vi.fn()
-      render(<I18nProvider><SettingsView locale="en" settings={{...settings, terminalFont:'Consolas'}} onLocaleChange={vi.fn()}
-        onUpdate={onUpdate} onExportDiagnostics={vi.fn(async () => ({ canceled: true }))} /></I18nProvider>)
-      fireEvent.click(screen.getByRole('tab', {name:'Terminal'}))
-      expect(await screen.findByText(/Font unavailable/)).toHaveTextContent('Consolas')
-      expect(screen.getByRole('combobox', {name:'Terminal font'})).toHaveValue('Consolas')
-      expect(await screen.findByRole('option', {name:'Menlo'})).toBeEnabled()
-      expect(screen.queryByRole('option', {name:'Courier New'})).toBeNull()
-      expect(onUpdate).not.toHaveBeenCalled()
-    } finally {
-      vi.unstubAllGlobals()
-    }
-  })
-
-  it("shows the configured default terminal font", () => {
-    render(<I18nProvider><SettingsView locale="en" settings={{ ...settings, terminalFont: "Consolas" }} onLocaleChange={vi.fn()} onUpdate={vi.fn()} onExportDiagnostics={vi.fn(async () => ({ canceled: true }))} /></I18nProvider>)
-
-    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
-    expect(screen.getByRole("combobox", { name: "Terminal font" })).toHaveValue("Consolas")
   })
 
   it.each([12, 18])('enforces terminal size bounds at %ipx without adding a line height control', size => {
@@ -117,7 +92,7 @@ describe("SettingsView", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Connection" }))
     expect(screen.getByRole("checkbox", { name: "Automatic reconnect" })).toBeDisabled()
     fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
-    fireEvent.change(screen.getByRole("combobox", { name: "Terminal font" }), { target: { value: "Consolas" } })
+    fireEvent.change(screen.getByRole("combobox", { name: "Terminal font" }), { target: { value: "Rocker Fira Code" } })
     fireEvent.click(screen.getByRole("tab", { name: "General" }))
     fireEvent.click(screen.getByRole("button", { name: "简体中文" }))
     expect(onUpdate).not.toHaveBeenCalled()

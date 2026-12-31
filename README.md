@@ -56,7 +56,7 @@ On main, Rocker Forest is the only built-in theme. Settings keeps the theme pick
 
 On `main`, Forest keeps its neutral black background and uses deeper ANSI blues. Regular text (400) has a matching outline: 0.12 px for the four Forest greens and 0.20 px for other colors. Bold text (700) has no outline, regardless of the bright colors preference.
 
-On `main`, new profiles use bundled JetBrains Mono at 13 px. **Settings → Terminal** also offers bundled Cascadia Mono, detected common local fonts and system monospace. Existing choices (including Consolas) are preserved. Missing fonts fall back to system monospace; CJK coverage depends on local fonts. Both bundled families work offline. [JetBrains Mono license](public/licenses/JetBrainsMono-OFL.txt) · [Cascadia Mono license](public/licenses/CascadiaMono-OFL.txt).
+The development build offers five offline fonts under **Settings → Terminal**: JetBrains Mono (default, 13 px), Cascadia Mono, Fira Code, Source Code Pro and IBM Plex Mono. The menu lists names only; the preview uses the selected font. Matching legacy names use the bundled font, other system choices display JetBrains Mono without rewriting the preference. CJK fallback depends on local fonts. [Font licenses](public/licenses/). Standard dropdowns share keyboard controls and a check mark. Dedicated SFTP and forwarding host pickers are unchanged.
 
 Selecting text copies it. Right-click pastes; Shift + right-click opens the menu. To copy manually, turn off **Select text to copy & right-click to paste** under **Settings → Terminal** and confirm. Selected text, including sensitive output, can reach the system clipboard.
 
@@ -70,7 +70,7 @@ You can customize keyword colors and review the optional read-only OS detection 
 
 ## SFTP on main (unreleased)
 
-Open SFTP from the sidebar and choose Local or a saved host in either pane. Neither pane reads a directory until you choose a source. The other pane’s source stays visible but disabled. You can browse two different hosts side by side; copying directly between remote hosts is not supported yet. Opening SFTP from Hosts still pairs Local with that host.
+Open SFTP from the sidebar and choose Local or a saved host in either pane. Neither pane reads a directory until you choose a source. The other pane’s source stays visible but disabled. In the development build, drag a file or folder between two remote panes to copy it via Rocker. The source stays intact. On a name conflict, save a sibling such as `project_copy` or `report_copy_2.txt`, overwrite one file, or merge folders recursively. A merge keeps destination-only files. It commits files individually, so cancellation does not undo finished files. New folders and files appear under their final names after staging. Check for hidden `.rocker-*.part` remnants if a connection drops. See the [copy rules](docs/architecture.md#remote-copy). Opening SFTP from Hosts still pairs Local with that host.
 
 Drag files or folders from your desktop file manager into a connected remote file list, including the right pane of terminal SFTP. Drop on a folder to upload there, or on the list to use the current directory. The drop location, not keyboard focus, selects the host. Local and unconnected panes do not accept external uploads. Save virtual items to disk first.
 

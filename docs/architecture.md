@@ -26,7 +26,7 @@
 
 - [主题目录](../src/shared/themes.ts)统一存储校验、IPC 和选择器。旧主题在读取时回退，原文件在下一次保存设置时更新。详见[森林主题设计](design/specs/2026-12-29-forest-ink.md)。
 - Forest [只描边常规字](design/specs/2026-12-29-forest-regular-ink.md)。DOM 回退按 `xterm-bold`、前景类名和内联 RGB 区分字形。WebGL 插件缺少公开的逐字形绘制入口，[构建适配](../build/terminal-ink.ts)只替换 addon-webgl 0.19 模块内两处字形缓存绘制调用，传入 `isBold()` 标记。升级依赖时须复查适配和 DOM 选择器，复验两种渲染路径。描边不参与测量，也不写入终端缓冲区。
-- [终端字体](design/specs/2026-12-29-terminal-type.md)沿用 `terminalFont`。`Rocker JetBrains Mono` 和 `Rocker Cascadia Mono` 对应本地资源，普通字体名仍调用系统字体。渲染进程预加载默认字体，切换时等待常规与粗体就绪后交给原 xterm 实例并重新拟合。卸载或切走字体后忽略过期回调。设置仅在本机检测候选，不读取用户字体目录。构建将 `src/assets/fonts` 引用打入渲染资源，`public/licenses` 复制到 `out/renderer/licenses` 后随应用分发。
+- [终端字体](design/specs/2026-12-30-rocker-select-fonts.md)沿用 terminalFont。设置预览和终端通过 resolveTerminalFont 将旧值映射到五个内置族，不枚举系统字体，不迁移原值。新选择保留 Rocker 前缀以隔离本机同名字体。按需加载 400/700 后原位重新拟合；构建将字体及 public/licenses 一起分发。
 
 - [终端视图](../src/features/terminal/TerminalView.tsx)初始化时固定行高 1.0，切换 xterm 缓冲区不再触发行高重排。[终端网格](../src/features/terminal/terminal-grid.ts)在 WebGL 激活失败、上下文丢失或画布缩放异常时原位回退 DOM。沿用同一个控制器、搜索、缓冲区和 PTY，行列变化由原有 FitAddon 和尺寸去重链路处理。详见[设计](design/specs/2026-12-29-sftp-toolbar-terminal-density.md)。
 
@@ -40,7 +40,13 @@
 
 [窗口导航](../src/app/navigation/workspace-navigation.ts)用 `hosts` 表示空栏、`local` 表示本地、会话 ID 引用独立远程页。选择器与导航层都拒绝重复本地或同 Host ID。双栏只保存在窗口内；从 Hosts 或独立新窗口直达时指定本地和目标主机。
 
-[ContentStage](../src/app/workspace/ContentStage.tsx) 仅在选中本地后读取桌面，跨页保留本地目录、检索与隐藏文件开关。独立远程页按会话 ID 保持挂载，切换来源不释放后台连接和任务。关闭远程仍走既有传输确认。文件名高亮与日期格式只影响显示，实际路径和排序时间不变。SSH 附属和脱离终端的文件页不使用这组选择器。双远程仅浏览，不新增跨主机传输、IPC 或存储字段。
+[ContentStage](../src/app/workspace/ContentStage.tsx) 仅在选中本地后读取桌面，跨页保留本地目录、检索与隐藏文件开关。独立远程页按会话 ID 保持挂载，切换来源不释放后台连接和任务。关闭远程仍走既有传输确认。文件名高亮与日期格式只影响显示，实际路径和排序时间不变。SSH 附属和脱离终端的文件页不使用这组选择器。
+
+<a id="remote-copy"></a>
+
+**跨主机复制（开发版）**　见[设计](design/specs/2026-12-30-sftp-remote-copy.md)和[实施计划](design/plans/2026-12-30-sftp-remote-copy.md)。仅在独立 SFTP 拖到对侧不同主机时调用 `sftp.copyRemote`。主进程核对两个工作区的窗口和渲染代次，派生文件名，冲突返回一次性选择标识。取消或关闭任一工作区使未提交的选择失效。副本依次使用 `_copy`、`_copy_2` 至 `_copy_99`，全部占用时用本机时间 `_vYYMMDDHHmmss`，仍冲突则停止。文件保留最后一个扩展名。没有目录替换操作。
+
+目标任务复用传输队列，两端各取独立租约，按 64 KiB 分块读写，不在本机落盘。两端参与关闭保护，只在目标栏管理任务。新根目录和单个文件在同级隐藏 `.rocker-<uuid>.part` 中完成后改名。合并先检查目标树中涉及的类型，再逐文件提交。符号链接、特殊条目、类型冲突及可检测的版本变化中止复制。重试比对清单和已提交项，沿用原目标快照。检测依赖远端大小、修改时间和模式，无法排除同秒同大小修改、路径别名或外部进程并发改写。没有目录级事务或跨重启续传。取消时尽力清理本次暂存，断网后可能残留。原有本机上传下载、同栏移动、SSH 附属视图及存储格式不变。
 
 Windows 本地栏显式打开「此电脑」时，沿用 `sftpListLocal` 通道，附加可选视图参数 `computer`，不传文件路径。主进程校验平台与窗口所有权，通过 Electron 系统路径和[驱动器查询](../electron/sftp/windows-locations.ts)返回位置清单。静态 PowerShell 查询只读取固定盘卷标，失败回退为 `fsutil` 枚举盘符，不接收渲染端脚本。此视图没有目录路径和文件表格，不接受拖放。选择位置后用真实路径读取目录，忽略过期结果。路径栏只读，复制不触发导航或执行命令。
 

@@ -34,7 +34,7 @@ export function transferBadge(tasks: readonly SftpTransferTask[], now = Date.now
   if (running && running.direction !== "move") {
     const percent = running.totalBytes && running.totalBytes > 0
       ? Math.max(0, Math.min(100, Math.round(running.bytesTransferred / running.totalBytes * 100))) : undefined
-    return { kind: running.direction, percent }
+    return { kind: running.direction === "copy" ? "upload" : running.direction, percent }
   }
   if (queued || latest?.status !== "completed" || !(now - Date.parse(latest.updatedAt) < 60_000)) return
   // A batch consists of overlapping copies. A cancelled member prevents a success tick.
@@ -51,7 +51,7 @@ export function transferBadge(tasks: readonly SftpTransferTask[], now = Date.now
 export function useSessionActivity(workspaceId: string | undefined, tasks: readonly SftpTransferTask[],
   onPatch: (id: string, patch: WorkspaceSessionPatch) => void) {
   const owned = tasks.filter(task => task.workspaceId === workspaceId)
-  const activeTransferCount = owned.filter(ongoing).length
+  const activeTransferCount = tasks.filter(task => ongoing(task) && (task.workspaceId === workspaceId || task.sourceWorkspaceId === workspaceId)).length
   const { kind, percent } = transferBadge(owned) ?? {}
   useEffect(() => {
     if (workspaceId) {

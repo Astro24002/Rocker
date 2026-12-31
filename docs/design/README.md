@@ -17,6 +17,8 @@
 
 | 主题 | 设计依据 | 实施或验证 |
 | --- | --- | --- |
+| 独立 SFTP 跨主机复制 | [冲突与目录合并](specs/2026-12-30-sftp-remote-copy.md) | [实施计划](plans/2026-12-30-sftp-remote-copy.md)，未发布 |
+| 通用下拉框与终端字体 | [五款字体与控件](specs/2026-12-30-rocker-select-fonts.md) | [实施计划](plans/2026-12-30-rocker-select-fonts.md)，未发布 |
 | SSH 远端复制 | [OSC 52 只写剪贴板](specs/2026-12-30-rocker-osc52.md) | [实施与验收](plans/2026-12-30-rocker-osc52.md)，未发布 |
 | PF 探测控件 | [雷达入口与未配置按钮](specs/2026-12-30-rocker-pf-discovery-controls.md) | [实施与验收](plans/2026-12-30-rocker-pf-discovery-controls.md)，未发布 |
 | PF 总览与 SFTP | [文字开关与外部拖放](specs/2026-12-29-pf-overview-sftp-drop.md) | [实施与验收](plans/2026-12-29-pf-overview-sftp-drop.md)，主干未发布，实机待验 |

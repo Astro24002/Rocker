@@ -53,7 +53,21 @@ export interface SftpDownloadSelection {
   remotePath: string
 }
 
-export type SftpTransferDirection = "upload" | "download" | "move"
+export type RemoteCopyRequest =
+  | { sourceWorkspaceId: string; workspaceId: string; sourcePath: string; directory: string }
+  | { selectionId: string; choice: "copy" | "overwrite" | "cancel" }
+
+export interface RemoteCopyConflict {
+  kind: "conflict"
+  selectionId: string
+  entryType: "file" | "directory"
+  directory: string
+  name: string
+  copyName: string
+}
+
+export type RemoteCopyResult = RemoteCopyConflict | Exclude<SftpTransferStartResult, { kind: "overwrite-required" }>
+export type SftpTransferDirection = "upload" | "download" | "move" | "copy"
 export type SftpTransferStatus = "queued" | "running" | "completed" | "failed" | "cancelled"
 
 export interface SftpTransferTask {
@@ -66,6 +80,9 @@ export interface SftpTransferTask {
   name: string
   remotePath: string
   sourcePath?: string
+  sourceWorkspaceId?: string
+  sourceHostId?: string
+  copyAction?: "new" | "copy" | "merge" | "overwrite"
   localPath?: string
   entryType?: "file" | "directory"
   status: SftpTransferStatus

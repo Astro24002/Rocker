@@ -15,6 +15,8 @@ import type { CredentialProtectionStatus } from "../storage/credentials"
 import type { HostKeyAuditRecord as StoredHostKeyAuditRecord, StoredHostKeyRecord } from "../ssh/host-keys"
 import type {
   OwnedSftpRuntimeEvent,
+  RemoteCopyRequest,
+  RemoteCopyResult,
   LocalListing,
   SftpDirectory,
   SftpDownloadSelection,
@@ -223,6 +225,7 @@ export interface RockerBridge {
     mkdir(workspaceId: string, path: string): Promise<void>
     rename(workspaceId: string, path: string, nextPath: string): Promise<void>
     move(workspaceId: string, path: string, nextPath: string, kind: "file" | "directory"): Promise<SftpTransferStartResult>
+    copyRemote(request: RemoteCopyRequest): Promise<RemoteCopyResult>
     remove(workspaceId: string, path: string, kind: "file" | "directory"): Promise<void>
     chooseUpload(workspaceId: string, remoteDirectory: string, localPath?: string): Promise<SftpUploadSelection | undefined>
     chooseDownload(workspaceId: string, remotePath: string, suggestedName: string, localDirectory?: string): Promise<SftpDownloadSelection | undefined>
@@ -331,6 +334,7 @@ export const ipcChannels = {
   sftpMkdir: "rocker:sftp:mkdir",
   sftpRename: "rocker:sftp:rename",
   sftpMove: "rocker:sftp:move",
+  sftpCopyRemote: "rocker:sftp:copy-remote",
   sftpRemove: "rocker:sftp:remove",
   sftpChooseUpload: "rocker:sftp:choose-upload",
   sftpChooseDownload: "rocker:sftp:choose-download",

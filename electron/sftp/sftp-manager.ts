@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { lstat as lstatLocal, mkdir as mkdirLocal, readdir as readdirLocal } from "node:fs/promises"
 import { commitDownload, commitUpload, localVersion, remoteVersion, verifyCommittedFile, type FileVersion } from "./file-commit"
+import { discardStage, entryType, makeDirectory, relayBytes, suggestCopyName } from "./remote-copy"
 import { TransferQueue } from "./transfer-queue"
 import { isDownloadName } from "./download-name"
 import { verifyCopy } from "./integrity"
@@ -15,6 +16,9 @@ import type {
 } from "../ssh/connection-manager"
 import type {
   OwnedSftpRuntimeEvent,
+  RemoteCopyRequest,
+  RemoteCopyResult,
+  RemoteCopyConflict,
   SftpDirectory,
   SftpDirectoryEntry,
   SftpDownloadSelection,
@@ -61,7 +65,21 @@ interface SftpSelectionRecord {
   size?: number
 }
 
+interface RemotePlan {
+  sourceWorkspaceId: string
+  sourceHostId: string
+  sourcePath: string
+  workspaceId: string
+  hostId: string
+  remotePath: string
+  entryType: "file" | "directory"
+  action: NonNullable<SftpTransferTask["copyAction"]>
+  original?: FileVersion
+  mergeTargets?: Map<string, FileVersion | undefined>
+}
+
 interface SftpTransferRecord {
+  remotePlan?: RemotePlan
   confirmedTarget?: FileVersion
   expiry?: ReturnType<typeof setTimeout>
   releasing?: boolean
@@ -95,6 +113,7 @@ const MAX_REMOTE_PATH_BYTES = 4_096
 const MAX_LOCAL_PATH_BYTES = 4_096
 
 export class SftpManager {
+  private readonly remoteCopies = new Map<string, { owner: RuntimeOwner; plan: RemotePlan; conflict: RemoteCopyConflict }>()
   private readonly transferQueue = new TransferQueue(3)
   private readonly remoteDestinations = new Set<string>()
   private readonly workspaces = new Map<string, SftpWorkspaceRecord>()
@@ -120,7 +139,7 @@ export class SftpManager {
   public resourceSnapshot(): SftpResourceSnapshot {
     return {
       workspaces: this.workspaces.size,
-      selections: this.selections.size,
+      selections: this.selections.size + this.remoteCopies.size,
       transfers: this.transfers.size,
       activeTransfers: [...this.transfers.values()].filter((record) => record.task.status === "running").length
     }
@@ -237,6 +256,71 @@ export class SftpManager {
     if (normalizedPath === normalizedNextPath) throw new Error("The new name must be different")
     await this.withSftp(record, sftp => this.withRemoteDestination(record.info.hostId, normalizedNextPath, () =>
       moveRemoteEntry(sftp, normalizedPath, normalizedNextPath, record.controller.signal)))
+  }
+
+  public async copyRemote(request: RemoteCopyRequest, owner: RuntimeOwner): Promise<RemoteCopyResult> {
+    if ("selectionId" in request) {
+      const pending = this.remoteCopies.get(request.selectionId)
+      if (!pending || !sameRuntimeOwner(pending.owner, owner)) throw new Error("Remote copy selection not found")
+      this.remoteCopies.delete(request.selectionId)
+      if (request.choice === "cancel") return { kind: "skipped" }
+      if (request.choice !== "copy" && request.choice !== "overwrite") throw new Error("Invalid remote copy choice")
+      const { plan, conflict } = pending
+      if (request.choice === "copy") {
+        plan.remotePath = joinRemotePath(conflict.directory, [conflict.copyName])
+        plan.action = "copy"
+        plan.original = undefined
+      }
+      return this.enqueueCopy(plan, owner)
+    }
+    const source = this.requireWorkspace(request.sourceWorkspaceId, owner)
+    const target = this.requireWorkspace(request.workspaceId, owner)
+    if (source.info.hostId === target.info.hostId) throw new Error("Choose two different hosts")
+    const sourcePath = normalizeRemotePath(request.sourcePath)
+    const directory = normalizeRemotePath(request.directory)
+    if (sourcePath === "/" || !request.directory.startsWith("/") || !request.sourcePath.startsWith("/")) {
+      throw new Error("Invalid remote copy path")
+    }
+    const name = posix.basename(sourcePath)
+    const remotePath = joinRemotePath(directory, [name])
+    const kind = await this.withSftp(source, channel => entryType(channel, sourcePath, source.controller.signal))
+    this.assertWorkspaceCurrent(source)
+    const signal = target.controller.signal
+    const result = await this.withSftp(target, async channel => {
+      const original = await remoteVersion(channel, remotePath, signal)
+      if (!original) return
+      if (await entryType(channel, remotePath, signal) !== kind) throw new Error("File and directory names conflict")
+      const names = new Set((await readRemoteDirectory(channel, directory, signal)).map(entry => entry.filename))
+      const copyName = await suggestCopyName(name, kind === "directory", async next =>
+        names.has(next) || Boolean(await remoteVersion(channel, joinRemotePath(directory, [next]), signal)))
+      return { original, copyName }
+    })
+    this.assertWorkspaceCurrent(source)
+    this.assertWorkspaceCurrent(target)
+    const plan: RemotePlan = {
+      sourceWorkspaceId: source.info.workspaceId, sourceHostId: source.info.hostId,
+      workspaceId: target.info.workspaceId, hostId: target.info.hostId,
+      sourcePath, remotePath, entryType: kind, action: "new"
+    }
+    if (!result) return this.enqueueCopy(plan, owner)
+    plan.original = result.original
+    plan.action = kind === "file" ? "overwrite" : "merge"
+    const conflict: RemoteCopyConflict = {
+      kind: "conflict", selectionId: randomUUID(), name, directory, entryType: kind, copyName: result.copyName
+    }
+    this.remoteCopies.set(conflict.selectionId, { owner, plan, conflict })
+    return { ...conflict }
+  }
+
+  private enqueueCopy(plan: RemotePlan, owner: RuntimeOwner): RemoteCopyResult {
+    const now = new Date().toISOString()
+    const { action, sourceWorkspaceId, sourceHostId, sourcePath, workspaceId, hostId, remotePath, entryType } = plan
+    const task: SftpTransferTask = {
+      sourceWorkspaceId, sourceHostId, sourcePath, workspaceId, hostId, remotePath, entryType,
+      direction: "copy", id: randomUUID(), name: posix.basename(remotePath), copyAction: action,
+      status: "queued", bytesTransferred: 0, attempt: 1, createdAt: now, updatedAt: now
+    }
+    return this.startAttempt({ task, owner, overwrite: false, remotePlan: plan })
   }
 
   public async move(
@@ -381,7 +465,7 @@ export class SftpManager {
 
   public listTransfers(owner: RuntimeOwner, workspaceId?: string): SftpTransferTask[] {
     return [...this.transfers.values()]
-      .filter((record) => sameRuntimeOwner(record.owner, owner) && (workspaceId === undefined || record.task.workspaceId === workspaceId))
+      .filter((record) => sameRuntimeOwner(record.owner, owner) && (workspaceId === undefined || record.task.workspaceId === workspaceId || record.task.sourceWorkspaceId === workspaceId))
       .map((record) => ({ ...record.task }))
   }
 
@@ -554,6 +638,11 @@ export class SftpManager {
   }
 
   private clearSelections(workspaceId: string, owner: RuntimeOwner): void {
+    for (const [id, { plan, owner: creator }] of this.remoteCopies) {
+      if ((plan.workspaceId === workspaceId || plan.sourceWorkspaceId === workspaceId) && sameRuntimeOwner(creator, owner)) {
+        this.remoteCopies.delete(id)
+      }
+    }
     for (const [selectionId, selection] of this.selections) {
       if (selection.workspaceId === workspaceId && sameRuntimeOwner(selection.owner, owner)) this.selections.delete(selectionId)
     }
@@ -616,7 +705,7 @@ export class SftpManager {
     return this.startAttempt({ overwrite: false, task, owner })
   }
 
-  private startAttempt(record: SftpTransferRecord): SftpTransferStartResult {
+  private startAttempt(record: SftpTransferRecord): Extract<SftpTransferStartResult, { kind: "started" }> {
     const { task, owner } = record
     const attempt = Object.assign(record, { controller: new AbortController() })
     this.transfers.set(task.id, record)
@@ -654,6 +743,7 @@ export class SftpManager {
           sftp.destroy()
           return
         }
+        if (record.remotePlan) return this.copyBetweenHosts(sftp, record, record.remotePlan)
         if (record.task.direction === "move") {
           await this.withRemoteDestination(record.task.hostId, record.task.remotePath, () =>
             moveRemoteEntry(sftp, record.task.sourcePath, record.task.remotePath, record.controller.signal))
@@ -678,6 +768,7 @@ export class SftpManager {
       }, record.controller.signal)
       if (!record.controller.signal.aborted && !isTransferCancelled(record)) {
         record.directoryProgress = undefined
+        record.remotePlan = undefined
         this.updateTask(record, { status: "completed", error: undefined })
       }
     } catch (error) {
@@ -690,6 +781,104 @@ export class SftpManager {
       if (record.lease) {
         await this.connections.release(record.lease.id)
         record.lease = undefined
+      }
+    }
+  }
+
+  private async copyBetweenHosts(target: SFTPWrapper, record: TransferAttempt, plan: RemotePlan): Promise<void> {
+    const signal = record.controller.signal
+    const source = await this.connections.acquire({ hostId: plan.sourceHostId, owner: record.owner, kind: "sftp", signal })
+    try {
+      await this.withSftpLease(source, channel => this.withRemoteDestination(plan.hostId, plan.remotePath, () =>
+        this.relay(channel, target, record, plan)), signal)
+    } finally {
+      await this.connections.release(source.id)
+    }
+  }
+
+  private async relay(source: SFTPWrapper, target: SFTPWrapper, record: TransferAttempt, plan: RemotePlan): Promise<void> {
+    const signal = record.controller.signal
+    const { sourcePath, remotePath, action } = plan
+    const directory = plan.entryType === "directory"
+    const stage = directory && action !== "merge"
+    const root = stage ? joinRemotePath(posix.dirname(remotePath), [".rocker-" + randomUUID() + ".part"]) : remotePath
+    const existing = await remoteVersion(target, remotePath, signal)
+    if (action === "merge") {
+      if (await entryType(target, root, signal) !== "directory") throw new Error("Merge target changed")
+    } else if (action !== "overwrite" && existing) throw new Error("Remote destination already exists")
+    if (!record.lease) throw new Error("SFTP transfer lease was released")
+    const lease = record.lease
+    const client = this.connections.getClientForConnection(lease.connectionId)
+    const manifest: TransferManifest = directory ? await collectRemoteDirectory(source, sourcePath, signal, "remote") :
+      { directories: [], files: [], totalBytes: 0 }
+    if (!directory) {
+      const file = await remoteVersion(source, sourcePath, signal)
+      if (!file?.regular) throw new Error("Source is no longer a regular file")
+      manifest.files.push({ pathSegments: [], sourcePath, size: file.size, modified: file.mtime })
+      manifest.totalBytes = file.size
+    }
+    prepareDirectoryRetry(record, manifest)
+    this.updateTask(record, { totalBytes: manifest.totalBytes })
+    const owned: { path: string; directory: boolean }[] = []
+    const committed = record.directoryProgress!.committed
+    // Check every conflicting path before writing the first file. Preserve the
+    // target snapshot across retries so a later file cannot silently opt in.
+    if (action === "merge" && !plan.mergeTargets) {
+      const targets = new Map<string, FileVersion | undefined>()
+      for (const segments of manifest.directories.slice(1)) {
+        const path = joinRemotePath(root, segments)
+        const info = await remoteVersion(target, path, signal)
+        if (info && (info.mode & 0o170000) !== 0o040000) throw new Error("File and directory names conflict")
+      }
+      for (const file of manifest.files) {
+        const path = joinRemotePath(root, file.pathSegments)
+        const info = await remoteVersion(target, path, signal)
+        if (info && !info.regular) throw new Error("File and directory names conflict")
+        targets.set(path, info)
+      }
+      plan.mergeTargets = targets
+    }
+    let bytes = 0
+    try {
+      for (const segments of manifest.directories) {
+        const path = joinRemotePath(root, segments)
+        if (stage) {
+          await makeDirectory(target, path, signal)
+          owned.push({ path, directory: true })
+        } else if (segments.length) await ensureRemoteDirectory(target, path, signal)
+      }
+      for (const file of manifest.files) {
+        const path = joinRemotePath(root, file.pathSegments)
+        const prior = committed.get(path)
+        if (prior) {
+          await verifyCommittedFile(target, signal, path, true, prior)
+        } else {
+          const expected = await remoteVersion(source, file.sourcePath, signal)
+          if (!expected?.regular || expected.size !== file.size || expected.mtime !== file.modified) throw new Error("Remote source changed")
+          const write = async () => {
+            const confirmedTarget = action === "merge" ? plan.mergeTargets?.get(path) : plan.original
+            return commitUpload(target, path, {
+              anonymousPart: true, signal, size: file.size, overwrite: Boolean(confirmedTarget), confirmedTarget,
+              write: temporary => relayBytes(source, target, file.sourcePath, temporary, expected, signal,
+                count => this.updateTask(record, { bytesTransferred: bytes + count })),
+              cleanupOnFreshChannel: temporary => cleanupInterruptedUpload(client, temporary)
+            })
+          }
+          const written = directory ? await this.withRemoteDestination(plan.hostId, path, write) : await write()
+          if (stage) owned.push({ path, directory: false })
+          else committed.set(path, written)
+        }
+        bytes += file.size
+        this.updateTask(record, { bytesTransferred: bytes })
+      }
+      if (stage) {
+        await moveRemoteEntry(target, root, remotePath, signal)
+        owned.length = 0
+      }
+    } finally {
+      if (owned.length) {
+        const cleanup = AbortSignal.timeout(3000)
+        await this.withSftpLease(lease, channel => discardStage(channel, owned, cleanup), cleanup).catch(() => undefined)
       }
     }
   }
@@ -1014,7 +1203,7 @@ async function collectLocalDirectory(rootPath: string, signal: AbortSignal): Pro
   return manifest
 }
 
-async function collectRemoteDirectory(sftp: SFTPWrapper, rootPath: string, signal: AbortSignal): Promise<TransferManifest> {
+async function collectRemoteDirectory(sftp: SFTPWrapper, rootPath: string, signal: AbortSignal, destination: "remote" | "local" = "local"): Promise<TransferManifest> {
   const root = await sftpOperation<import("ssh2").Stats>(sftp, signal, done => sftp.lstat(rootPath, done))
   if (!root.isDirectory()) throw new Error("The download source is no longer a directory")
   const manifest: TransferManifest = { directories: [[]], files: [], totalBytes: 0 }
@@ -1024,7 +1213,9 @@ async function collectRemoteDirectory(sftp: SFTPWrapper, rootPath: string, signa
     for (const entry of entries) {
       assertTransferActive(signal)
       if (entry.filename === "." || entry.filename === "..") continue
-      if (!isDownloadName(entry.filename)) throw new Error("Invalid local destination name in remote folder")
+      if (!isDownloadName(entry.filename, destination === "remote" ? "linux" : process.platform)) {
+        throw new Error(`Invalid ${destination} destination name in remote folder`)
+      }
       const nextSegments = [...pathSegments, entry.filename]
       const sourcePath = joinRemotePath(directoryPath, [entry.filename])
       if (entry.attrs.isDirectory()) {

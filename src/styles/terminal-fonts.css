@@ -5,6 +5,42 @@
   font-display: swap;
 }
 @font-face {
+  font-family: 'Rocker Fira Code';
+  src: url('../assets/fonts/FiraCode-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Rocker Fira Code';
+  src: url('../assets/fonts/FiraCode-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Rocker Source Code Pro';
+  src: url('../assets/fonts/SourceCodePro-Regular.ttf.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Rocker Source Code Pro';
+  src: url('../assets/fonts/SourceCodePro-Bold.ttf.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Rocker IBM Plex Mono';
+  src: url('../assets/fonts/IBMPlexMono-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Rocker IBM Plex Mono';
+  src: url('../assets/fonts/IBMPlexMono-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
   font-family: 'Rocker JetBrains Mono';
   src: url('../assets/fonts/JetBrainsMono-Bold.woff2') format('woff2');
   font-weight: 700;

@@ -145,6 +145,10 @@ function HostEditorForm({ identities, profile, connectOnSave, hosts, onClose, on
     }}>
       <aside className="host-editor" role="dialog" aria-modal="true" data-quick={!!connectOnSave} aria-label={title} onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.defaultPrevented) return
+        if (globalThis.CSS?.supports?.('selector(:open)') && event.currentTarget.querySelector('select:open')) {
+          event.stopPropagation()
+          return
+        }
         if (event.key === 'Escape' && (!isSaving || connectOnSave)) { event.stopPropagation(); onClose() }
         if (event.key !== 'Tab') return
         const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:enabled,input:enabled,select:enabled,summary')).filter(node => node.getClientRects().length && !node.closest('[inert]'))
