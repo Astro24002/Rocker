@@ -1,0 +1,26 @@
+{
+  "version": "0.9.0-rc.10",
+  "blockers": [],
+  "review": {
+    "base": "72c3ecd18341ffc038b7f852ddd80015f3bcb8d8",
+    "scope": "以 RC9 为基线，移植 main 的 daae208（select-fonts）和 c0d23b5（sftp-remote-copy）。两项新增记录，相对 v0.8.1 累计 45 份。无存储迁移。",
+    "regression": "主干 c0d23b5 CI 52761241328 通过。两个本机 SSH 服务器与 Electron/OpenSSH 回环通过。npm run verify 1570 项通过，独立长测跳过 1 项。冻结提交另行复验。",
+    "audit": "生产依赖审计 0。打包工具链 tar@7.5.24 高危（归档、路径和资源限制），minimatch 中危（模式匹配），@electron/universal、app-builder-lib、dmg-builder、electron-builder、electron-builder-squirrel-windows 传递中危。仅使用可信输入和隔离构建环境。",
+    "soak": "RC 标签执行 3 分钟 SSH 短测，正式版仍要求 30 分钟长测。"
+  },
+  "windows": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-31 维护者明确批准仅 RC10 的Windows 待验例外，要求公开披露，自动门禁和 3 分钟 SSH 短测通过后预发布。",
+    "disclosure": "Windows 安装、升级回退、系统凭据、退出确认、两小时桌面负载、原生剪贴板、字体及硬件 WebGL 未实机验收。空配置首启、多屏混合 DPI、任务栏、拔屏、盘符、重定向目录、拔盘、文件选择和资源管理器拖拽仍待复核。"
+  },
+  "macos": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-31 维护者明确批准仅 RC10 的macOS 待验及未签名公证例外，要求公开披露，自动门禁和 3 分钟 SSH 短测通过后预发布。",
+    "disclosure": "macOS 安装、升级回退、系统凭据、退出确认、两小时桌面负载、文件选择、Finder 拖拽、原生剪贴板、字体及硬件 WebGL 未实机验收。未使用 Developer ID 签名和公证。"
+  },
+  "externalHosts": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-31 维护者明确批准仅 RC10 的OpenCode、外部跨主机复制及打包链 1 高 6 中例外，要求公开披露，自动门禁和 3 分钟 SSH 短测通过后预发布。",
+    "disclosure": "实际 OpenCode 环境和授权外部主机之间的 SFTP 复制尚未验收。Linux Electron、本机 OpenSSH 回环与双服务器测试未覆盖外部网络和原生桌面环境。"
+  }
+}
