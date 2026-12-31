@@ -1,0 +1,26 @@
+{
+  "version": "0.9.0-rc.11",
+  "blockers": [],
+  "review": {
+    "base": "31e711ce25bb0229b4a3bad3ab719661675c7b2e",
+    "scope": "RC10 至 RC11 新增 windows-installer 一份变更记录，相对 v0.8.1 共 46 份。Windows 安装修复 ca2f334 经 PR #16 合入 3ad4f7d，不改应用数据格式。",
+    "regression": "PR #16 CI 52933883500 通过。本地 1572 项通过，1 项独立 SSH 测试跳过。Wine 11 x64 用 RC10 模板和合成文件复现错误架构安装后仅剩卸载器，修复后 5 组安装测试及中英文确认、旧模板自选盘升级通过。冻结提交另行复验。",
+    "audit": "生产依赖审计 0。打包链 tar@7.5.24 高危，minimatch、@electron/universal、app-builder-lib、dmg-builder、electron-builder、electron-builder-squirrel-windows 中危。仅使用可信输入及隔离环境。",
+    "soak": "仅 RC11 标签推送使用 3 分钟 SSH 门禁。正式版仍须通过 30 分钟长测。"
+  },
+  "windows": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-31 维护者仅为 RC11 明确批准 Windows 原生安装及桌面验收例外，要求公开披露，自动门禁和 3 分钟 SSH 短测通过后预发布。",
+    "disclosure": "Windows 安装修复已用 Linux x64 Wine 和合成文件验证，原生 x64、ARM64 安装、UAC、跨盘升级、回退及真实数据保留仍待验收。系统凭据、退出确认、两小时负载、原生拖拽及剪贴板、字体与硬件 WebGL、空配置首启、多屏混合 DPI、任务栏、盘符、重定向目录和拔盘仍待实机验证。"
+  },
+  "macos": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-31 维护者仅为 RC11 明确批准 macOS 原生验收与未签名公证例外，要求公开披露，自动门禁和 3 分钟 SSH 短测通过后预发布。",
+    "disclosure": "macOS 安装、升级回退、系统凭据、退出确认、两小时负载、原生拖拽及剪贴板、字体和硬件 WebGL 尚未实机验收。未使用 Developer ID 签名和公证。"
+  },
+  "externalHosts": {
+    "status": "EXCEPTION",
+    "evidence": "2026-12-31 维护者仅为 RC11 明确批准实际 OpenCode、外部主机与打包链 1 高 6 中例外，要求公开披露，自动门禁和 3 分钟 SSH 短测通过后预发布。",
+    "disclosure": "实际 OpenCode 和授权外部主机间的 SFTP 复制未验收。前台终端仍可通过 OSC 52 无提示改写本机剪贴板，粘贴前请核对内容。"
+  }
+}
