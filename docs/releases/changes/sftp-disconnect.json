@@ -1,0 +1,8 @@
+{
+  "summary": "修复远程复制写入中断后清理请求等待已关闭通道、任务持续运行无法重试的问题。",
+  "code": ["electron/sftp/sftp-operation.ts"],
+  "docs": ["docs/architecture.md"],
+  "tests": ["electron/sftp/sftp-operation.test.ts", "electron/sftp/sftp-manager.integration.test.ts"],
+  "verification": "2027-01-02，以 RC11 8865fc2 为基线。首次双 ssh2 服务端目标写入断线用例等待失败状态超时，另有 3 项通道终止后请求测试失败。修复后 4 项通过，重试后重新下载源和目标逐字节比对。SFTP 与打包定向测试 94 项通过，check:sync、verify（1576 通过，独立长测 1 项跳过）、git diff --check 通过。",
+  "risk": "不保证断线时能删除远端隐藏暂存项；未用授权外部主机验证，未发布。"
+}
