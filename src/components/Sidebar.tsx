@@ -27,7 +27,7 @@ interface SidebarProps {
   commandPaletteOpen?: boolean
   contextMenuOwner?: ContextMenuOwner
   onNavigate(nav: NavKey | "settings"): void
-  onSessionActivate?(id: string): void
+  onSessionActivate?(id: string, pointerTrigger?: HTMLButtonElement): void
   onSessionCommand?(commandId: SessionCommandId, session: WorkspaceSession): void
   onContextMenuOwnerChange?(owner: ContextMenuOwner | undefined): void
   onRestoreFocus?(sessionId: string): void
@@ -87,6 +87,11 @@ export function Sidebar({ width, activeNav, sftpTheme, sessions: entries = [], f
     if (contextMenuOwner !== "terminal") onContextMenuOwnerChange?.(undefined)
   }, [contextMenuOwner, menuSessionId, onContextMenuOwnerChange])
 
+  const menuPositioned = menuPosition !== undefined
+  useLayoutEffect(() => {
+    if (menuSessionId && menuPositioned && contextMenuOwner !== "terminal") menuRef.current?.focus()
+  }, [menuSessionId, menuPositioned, contextMenuOwner])
+
   useEffect(() => {
     if (!menuSessionId) return
     if (contextMenuOwner === "terminal") {
@@ -94,7 +99,6 @@ export function Sidebar({ width, activeNav, sftpTheme, sessions: entries = [], f
       setMenuSessionId(undefined)
       return
     }
-    menuRef.current?.focus()
     const close = (): void => closeSessionMenu()
     window.addEventListener("click", close)
     return () => window.removeEventListener("click", close)
@@ -176,7 +180,10 @@ export function Sidebar({ width, activeNav, sftpTheme, sessions: entries = [], f
                   event.preventDefault()
                   event.stopPropagation()
                   openSessionMenu(session.id, event.currentTarget)
-                }} onClick={() => onSessionActivate?.(session.id)}>
+                }} onClick={(event) => {
+                  if (event.detail > 0 && event.button === 0) onSessionActivate?.(session.id, event.currentTarget)
+                  else onSessionActivate?.(session.id)
+                }}>
                   <SessionKindIcon session={session} />
                   <SessionName label={session.label} />
                 </button>

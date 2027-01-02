@@ -94,6 +94,36 @@ describe("real SSH terminal integration", () => {
     expect(states.some((event) => event.notice === "reconnected" && event.channelGeneration > opened.channelGeneration)).toBe(true)
   })
 
+  it("recovers both PTYs on one transport and isolates stale input and new output", async () => {
+    const fixture = await createSshTestServer()
+    fixtures.push(fixture)
+    const scheduler = new ManualScheduler()
+    const { terminal, events } = setup(fixture.port, request(fixture.port), scheduler)
+    const panes = [
+      await terminal.open(openRequest("00000000-0000-4000-8000-000000000011", fixture.port)),
+      await terminal.open(openRequest("00000000-0000-4000-8000-000000000012", fixture.port))
+    ]
+    fixture.dropTransports()
+    await waitFor(() => panes.every(pane => events.some(({ event }) =>
+      event.sessionId === pane.sessionId && event.state === "reconnecting")))
+    scheduler.flush()
+    await waitFor(() => panes.every(pane => events.some(({ event }) =>
+      event.sessionId === pane.sessionId && event.notice === "reconnected" &&
+      event.channelGeneration === pane.channelGeneration + 1)))
+    expect(fixture.connectionCount).toBe(2)
+    const output = (id: string) => Buffer.concat(events.flatMap(({ event }) =>
+      event.kind === "output" && event.packet.sessionId === id ? [event.packet.bytes] : [])).toString("utf8")
+    for (const [i, pane] of panes.entries()) {
+      terminal.write(pane.sessionId, pane.channelGeneration, "STALE\n")
+      terminal.write(pane.sessionId, pane.channelGeneration + 1, `恢复-${i}\n`)
+    }
+    await waitFor(() => panes.every((pane, i) => output(pane.sessionId).includes(`恢复-${i}`)))
+    for (const [i, pane] of panes.entries()) {
+      expect(output(pane.sessionId)).not.toContain("STALE")
+      expect(output(pane.sessionId)).not.toContain(`恢复-${1 - i}`)
+    }
+  }, 10000)
+
   it("reports authentication failure without retrying", async () => {
     const fixture = await createSshTestServer(); fixtures.push(fixture)
     const { terminal, events, connectionEvents } = setup(fixture.port, request(fixture.port, "wrong"))

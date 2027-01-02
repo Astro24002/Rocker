@@ -4011,6 +4011,13 @@ textarea:focus-visible {
     transition-duration: 0.01ms !important;
   }
 
+  /* A sub-frame visibility transition can still block focus on reveal. */
+  .session-menu,
+  .terminal-surface,
+  .terminal-surface * {
+    transition-property: none;
+  }
+
   .is-spinning,
   .data-protection-operation-status-pending svg {
     animation: none !important;
