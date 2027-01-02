@@ -342,6 +342,36 @@ describe("SshConnectionManager", () => {
     await manager.release(lease.id)
   })
 
+  it.each([0, undefined, 127, null] as const)("checks remote exec completion on a live transport: %s", async code => {
+    const { manager, request, resolveNextExec } = createConnectionHarness({})
+    const lease = await manager.acquire({ ...request, owner: owner11, kind: "terminal" })
+    const result = manager.execOnConnection(lease.connectionId, "fixture")
+    const channel = resolveNextExec()
+    channel.emitter.emit("data", Buffer.from("fixture-output"))
+    channel.emitter.emit("close", code)
+    if (code === 0 || code === undefined) await expect(result).resolves.toBe("fixture-output")
+    else await expect(result).rejects.toMatchObject({ reason: code === null ? "channel-error" : "command-failed" })
+    expect(channel.emitter.listenerCount("close")).toBe(0)
+    expect(manager.ownerForConnection(lease.connectionId)).toEqual(owner11)
+    await manager.release(lease.id)
+  })
+
+  it.each(["channel", "callback"] as const)("rejects a late exec %s from a previous transport generation", async mode => {
+    const { clients, manager, request, resolveNextExec, failNextExec, scheduler } = createConnectionHarness({})
+    const lease = await manager.acquire({ ...request, owner: owner11, kind: "forward" })
+    const result = manager.execOnConnection(lease.connectionId, "fixture")
+    const channel = mode === "channel" ? resolveNextExec() : undefined
+    channel?.emitter.emit("data", Buffer.from("partial"))
+    clients[0].emitter.emit("close")
+    await scheduler.runNext()
+    await waitFor(() => manager.transportGenerationForConnection(lease.connectionId) === 2)
+    if (channel) channel.emitter.emit("close", 0)
+    else failNextExec(new Error("private fixture detail"))
+    await expect(result).rejects.toMatchObject({ reason: "network" })
+    expect(manager.getClientForConnection(lease.connectionId)).toBeDefined()
+    await manager.release(lease.id)
+  })
+
   it("closes a channel after a remote channel error and removes its listeners", async () => {
     const { manager, request, resolveNextExec } = createConnectionHarness({})
     const lease = await manager.acquire({ ...request, owner: owner11, kind: "terminal" })

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { shell } from "electron"
+import { sanitizeDiagnosticReason } from "../diagnostics/sanitize"
 import { sameRuntimeOwner, type RuntimeOwner } from "../runtime/owner"
 import type { ForwardingManager } from "../ports/forwarding-manager"
 import type { ForwardingProfileRequest, ForwardingProfileView, ForwardingSpec } from "../ports/types"
@@ -21,14 +22,22 @@ export function registerForwardingHandlers(dependencies: IpcDependencies, handle
     assertId(workspaceId, "PF workspace")
     await dependencies.ports.closeWorkspace(workspaceId, owner)
   })
-  handle(ipcChannels.portsScan, (event, connectionId: unknown) => {
+  handle(ipcChannels.portsScan, async (event, connectionId: unknown) => {
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
-    if (isRecord(connectionId)) {
-      assertId(connectionId.workspaceId, "PF workspace")
-      return dependencies.ports.scanWorkspace(connectionId.workspaceId, owner)
+    const workspace = isRecord(connectionId)
+    const target = workspace ? connectionId.workspaceId : connectionId
+    if (workspace) assertId(target, "PF workspace")
+    else assertOwnedConnection(dependencies, owner, target)
+    try {
+      return workspace
+        ? await dependencies.ports.scanWorkspace(target, owner)
+        : await dependencies.ports.scan(target)
+    } catch (error) {
+      const reason = sanitizeDiagnosticReason(isRecord(error) ? error.reason : undefined) ?? "unknown"
+      dependencies.diagnostics.record({ category: "forwarding", action: "scan-failed", reason })
+      // Server errors may contain hostnames, account details or command output.
+      throw new Error(`Port scan failed: ${reason}`)
     }
-    assertOwnedConnection(dependencies, owner, connectionId)
-    return dependencies.ports.scan(connectionId)
   })
   handle(ipcChannels.portsStart, (event, connectionId: unknown, spec: unknown) => {
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)

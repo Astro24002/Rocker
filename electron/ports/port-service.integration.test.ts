@@ -7,6 +7,50 @@ import { ForwardingManager } from "./forwarding-manager"
 import { SshConnectionManager } from "../ssh/connection-manager"
 import { createSshTestServer, TEST_PASSWORD, TEST_USERNAME } from "../ssh/test-fixtures/ssh-server"
 
+it("rejects a truncated scan on TCP loss and reads only the next transport's results on retry", async () => {
+  const owner = { webContentsId: 68, rendererGeneration: 1 }
+  const output = (port: number) => `LISTEN 0 128 127.0.0.1:${port} 0.0.0.0:*\n`
+  const commands: string[] = []
+  const fixture = await createSshTestServer({
+    onExec(command, channel) {
+      commands.push(command)
+      if (commands.length === 1) {
+        channel.write(output(3000), () => fixture.dropTransports())
+        return
+      }
+      channel.write(output(4000))
+      channel.exit(0)
+      channel.end()
+      channel.close()
+    }
+  })
+  const connections = new SshConnectionManager({
+    maxRetryAttempts: 0,
+    resolve: async () => ({
+      host: "127.0.0.1", port: fixture.port, username: TEST_USERNAME, password: TEST_PASSWORD,
+      authMethod: "password", readyTimeoutMs: 3000, securityContextKey: "scan-recovery"
+    }),
+    inspectHostKey: async (_, fingerprint) => ({ status: "match", fingerprint }),
+    promptForHostKey: async () => false
+  })
+  const ports = new PortService(connections)
+  try {
+    await ports.openWorkspace("pf", "fixture", owner)
+    await expect(ports.scanWorkspace("pf", owner)).rejects.toMatchObject({ reason: "network" })
+    expect(commands).toEqual(["ss -ltnpeH"])
+    expect(connections.resourceSnapshot()).toMatchObject({ connections: 0, leases: 0, retryTimers: 0 })
+    await expect(ports.scanWorkspace("pf", owner)).resolves.toEqual([
+      expect.objectContaining({ remotePort: 4000 })
+    ])
+    expect(fixture.connectionCount).toBe(2)
+    expect(connections.resourceSnapshot()).toMatchObject({ connections: 1, leases: 1 })
+  } finally {
+    try { await ports.releaseOwner(owner) } finally {
+      try { await connections.releaseOwner(owner) } finally { await fixture.close() }
+    }
+  }
+}, 15_000)
+
 it("continues owner cleanup after a timeout without interrupting another window's forward", async () => {
   const fixture = await createSshTestServer({ forwardingMode: () => "echo" })
   const owner = { webContentsId: 65, rendererGeneration: 1 }

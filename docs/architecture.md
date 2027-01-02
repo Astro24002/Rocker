@@ -18,6 +18,12 @@
 - [PF](../electron/ports/port-service.ts)：下次探测先恢复页面租约，再使用短期探测租约。探测完成只释放后者，不会因返回结果就关闭新连接，也不会自动重启失败的转发。
 - 同页并发恢复共用一次页面申请；关闭期间取消申请，不能复活旧页面或释放其他页面的租约。见[断线回环测试](../electron/ssh/workspace-recovery.integration.test.ts)。
 
+### PF 探测失败与诊断
+
+[远程命令](../electron/ssh/remote-command.ts)在通道打开和结束时核对发起命令的 SSH 客户端实例。断线清理、同一连接 ID 下已换客户端的迟到回调都按 `network` 结束，丢弃已收到的部分输出。当前客户端返回 0 或省略退出码时接受输出。信号中断归为 `channel-error`，非零退出码归为 `command-failed`。
+
+[PF 探测](../electron/ports/port-service.ts)仅在 `ss` 没有可解析结果、命令非零退出或旧接口返回无分类错误时尝试 `netstat`。断线、超时、取消、输出超限和通道异常直接结束本次探测。[IPC](../electron/ipc/forwarding-handlers.ts)沿用窗口归属校验，失败时仅向调用方和 `forwarding/scan-failed` 诊断传递白名单内的原因，无法识别时使用 `unknown`。不包含远端错误原文、命令或输出。
+
 ## v0.9.0 Hosts
 
 [凭证设计](design/specs/2026-12-27-hosts-credentials.md)与[实施计划](design/plans/2026-12-27-hosts-credentials.md)：`rocker.json` 新增可选的 `identities` 与主机 `keyId`，旧版单机路径无需迁移。`identity-handlers.ts` 将本次系统文件选择结果绑定到窗口及其运行代次，在主进程校验私钥。列表仅返回名称、文件名、类型、引用主机和 ID。口令由 `CredentialVault` 以 `identityPassphrase` 保护，绑定和更新同时维护受保护的逐主机口令。写入沿用串行队列与主机事务日志，引用中禁止删除。配置包保留逐主机路径和原有凭据导出规则，移除本机 `keyId`。

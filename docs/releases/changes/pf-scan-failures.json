@@ -1,0 +1,8 @@
+{
+  "summary": "PF 探测中途断线时丢弃部分结果，保留超时、取消等失败原因，诊断仅记录脱敏分类。",
+  "code": ["electron/diagnostics/sanitize.ts", "electron/ipc/forwarding-handlers.ts", "electron/ports/port-service.ts", "electron/ssh/remote-command.ts", "electron/ssh/types.ts"],
+  "docs": ["docs/architecture.md", "docs/product-roadmap.md"],
+  "tests": ["electron/ipc/register.test.ts", "electron/ports/port-service.integration.test.ts", "electron/ports/port-service.test.ts", "electron/ssh/connection-manager.test.ts"],
+  "verification": "2027-01-02，Linux，80bc2e5 基线。本机 ssh2 回环输出首条后断开 TCP，原实现误报成功，另有 4 种错误被回退掩盖。修复后含重连迟到回调、退出状态及 DNS 脱敏在内的 8 个测试文件共 291 项通过。npm run verify 通过（1621 通过，独立长测跳过，含构建与历史存储兼容检查），生产依赖审计 0。verify-openssh-local.mjs --agent --electron 通过，覆盖无 PTY 探测、服务重启、转发、窗口隔离和 SFTP。",
+  "risk": "仅本机回环，外部主机与真实网络切换待验。为兼容未发送退出码的服务端，仍接受当前连接正常关闭通道且无退出码的结果。存储与 IPC 参数无变化，可整体回退。"
+}

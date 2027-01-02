@@ -1,5 +1,5 @@
 import type { Client, ClientChannel } from "ssh2"
-import { RemoteOperationError, type RemoteExecOptions } from "./types"
+import { ConnectionFailureError, RemoteOperationError, type RemoteExecOptions } from "./types"
 import { removeEmitterListener } from "./emitter-listener"
 
 const DEFAULT_REMOTE_EXEC_TIMEOUT_MS = 10_000
@@ -12,7 +12,12 @@ export async function executeRemoteCommand(getClient: () => Client, command: str
   validateRemoteExecBounds(timeoutMs, maxOutputBytes)
   if (options?.signal?.aborted) throw cancelledRemoteOperation()
 
-  const client = getClient()
+  const disconnected = () => new ConnectionFailureError("SSH connection lost during remote command", "network")
+  let client: Client
+  try { client = getClient() } catch { throw disconnected() }
+  const current = (): boolean => {
+    try { return getClient() === client } catch { return false }
+  }
   return new Promise<string>((resolve, reject) => {
     let settled = false
     let channel: ClientChannel | undefined
@@ -58,9 +63,16 @@ export async function executeRemoteCommand(getClient: () => Client, command: str
     const onStdout = (data: Buffer): void => append(data)
     const onStderr = (data: Buffer): void => append(data)
     const onChannelError = (error: Error): void => {
-      settleFailure(new RemoteOperationError(error.message || "Remote command channel failed", "channel-error"))
+      settleFailure(current() ? new RemoteOperationError(error.message || "Remote command channel failed", "channel-error") : disconnected())
     }
-    const onClose = (): void => settleSuccess()
+    const onClose = (code?: number | null): void => {
+      // ssh2 also closes channels during socket cleanup. Never publish partial output
+      // from a discarded client, even if the logical connection is ready again.
+      if (!current()) return settleFailure(disconnected())
+      if (code === null) return settleFailure(new RemoteOperationError("Remote command interrupted", "channel-error"))
+      if (code !== undefined && code !== 0) return settleFailure(new RemoteOperationError("Remote command failed", "command-failed"))
+      settleSuccess()
+    }
     abortListener = (): void => settleFailure(cancelledRemoteOperation())
     if (options?.signal) options.signal.addEventListener("abort", abortListener, { once: true })
     timeoutId = setTimeout(() => {
@@ -71,6 +83,11 @@ export async function executeRemoteCommand(getClient: () => Client, command: str
       client.exec(command, (error, openedChannel) => {
         if (settled) {
           closeRemoteChannel(openedChannel)
+          return
+        }
+        if (!current()) {
+          closeRemoteChannel(openedChannel)
+          settleFailure(disconnected())
           return
         }
         if (error) {

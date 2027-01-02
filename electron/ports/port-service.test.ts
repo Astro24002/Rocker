@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import type { ConnectionAcquireRequest, ConnectionEvent, ConnectionLease } from "../ssh/connection-manager"
-import type { RemoteExecOptions } from "../ssh/types"
+import { RemoteOperationError, type RemoteExecOptions } from "../ssh/types"
 import { PortService } from "./port-service"
 
 const owner = { webContentsId: 1, rendererGeneration: 1 }
@@ -102,6 +102,14 @@ describe("PF workspace connections", () => {
     expect(connections.release.mock.calls).toEqual([["lease-2"], ["lease-1"]])
   })
 
+  it("uses the compatibility fallback for a failed command exit on a healthy transport", async () => {
+    const { connections, ports } = setup()
+    connections.execOnConnection.mockRejectedValueOnce(new RemoteOperationError("command exited", "command-failed"))
+      .mockResolvedValueOnce("tcp 0 0 127.0.0.1:5000 0.0.0.0:* LISTEN 123/node")
+    await expect(ports.scan("transport")).resolves.toMatchObject([{ remotePort: 5000, source: "netstat" }])
+    expect(connections.execOnConnection).toHaveBeenCalledTimes(2)
+  })
+
   it("falls back to netstat and releases scan leases on errors", async () => {
     const { connections, ports } = setup()
     await ports.openWorkspace("pf", "host", owner)
@@ -111,4 +119,16 @@ describe("PF workspace connections", () => {
     expect(connections.release).toHaveBeenCalledWith("lease-2")
     await ports.closeWorkspace("pf", owner)
   })
+
+  it.each(["timeout", "cancelled", "output-limit", "channel-error"] as const)(
+    "preserves a scan %s without issuing another command", async reason => {
+      const { ports, connections } = setup()
+      await ports.openWorkspace("pf", "host", owner)
+      const failure = new RemoteOperationError("operation failed", reason)
+      connections.execOnConnection.mockRejectedValueOnce(failure)
+      await expect(ports.scanWorkspace("pf", owner)).rejects.toBe(failure)
+      expect(connections.execOnConnection).toHaveBeenCalledOnce()
+      expect(connections.release.mock.calls).toEqual([["lease-2"]])
+      await ports.closeWorkspace("pf", owner)
+    })
 })

@@ -42,7 +42,7 @@ export interface RemoteExecOptions {
   signal?: AbortSignal
 }
 
-export type RemoteOperationFailureReason = "timeout" | "cancelled" | "output-limit" | "channel-error"
+export type RemoteOperationFailureReason = "timeout" | "cancelled" | "output-limit" | "channel-error" | "command-failed"
 
 export class RemoteOperationError extends Error {
   public constructor(message: string, public readonly reason: RemoteOperationFailureReason) {

@@ -14,7 +14,7 @@ const reasons = new Set<DiagnosticReason>([
   "network", "timeout", "dns", "authentication", "host-key-changed", "host-key-rejected",
   "configuration", "channel-ended", "local-port-in-use", "cancelled", "unknown",
   "corrupt", "permission", "unavailable", "recovery-failed", "conflict",
-  "output-limit", "channel-error"
+  "output-limit", "channel-error", "command-failed"
 ])
 const sensitiveKeys = /password|passphrase|private.?key|identity.?file|agent|path|command|hostname|username|terminal.?input|terminal.?output|remote.?file|ssh.?config|fingerprint/i
 const fingerprintValue = /\b(?:sha256|md5):[a-z0-9+/=:_-]+/i
@@ -39,7 +39,7 @@ function category(value: unknown): DiagnosticCategory | "unknown" {
   return typeof value === "string" && categories.has(value as DiagnosticCategory) ? value as DiagnosticCategory : "unknown"
 }
 
-function reason(value: unknown): DiagnosticReason | undefined {
+export function sanitizeDiagnosticReason(value: unknown): DiagnosticReason | undefined {
   return typeof value === "string" && reasons.has(value as DiagnosticReason) ? value as DiagnosticReason : value === undefined ? undefined : "unknown"
 }
 
@@ -67,7 +67,7 @@ export function sanitizeDiagnosticEvent(input: unknown): DiagnosticEvent {
     const value = optionalString(source[field])
     if (value !== undefined) event[field] = value
   }
-  const eventReason = reason(source.reason)
+  const eventReason = sanitizeDiagnosticReason(source.reason)
   if (eventReason !== undefined) event.reason = eventReason
   const attempt = optionalNumber(source.attempt)
   if (attempt !== undefined) event.attempt = attempt
@@ -110,7 +110,7 @@ export function sanitizeDiagnosticExport(input: unknown): DiagnosticExport {
   }
   if (source.lastError && typeof source.lastError === "object") {
     const error = source.lastError as Record<string, unknown>
-    result.lastError = { category: category(error.category), reason: reason(error.reason) ?? "unknown", message: bounded(error.message) }
+    result.lastError = { category: category(error.category), reason: sanitizeDiagnosticReason(error.reason) ?? "unknown", message: bounded(error.message) }
   }
   return result
 }

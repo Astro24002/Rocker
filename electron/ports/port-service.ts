@@ -1,4 +1,4 @@
-import type { RemoteExecOptions } from "../ssh/types"
+import { RemoteOperationError, type RemoteExecOptions } from "../ssh/types"
 import type { ConnectionLease, SshConnectionManager } from "../ssh/connection-manager"
 import { runtimeOwnerKey, sameRuntimeOwner, type RuntimeOwner } from "../runtime/owner"
 import { parseListeningPorts } from "./linux-port-parser"
@@ -128,10 +128,11 @@ export class PortService {
       const output = await this.sessions.execOnConnection(connectionId, ssCommand, options)
       const ports = parseListeningPorts(output, "ss")
       if (ports.length > 0) return ports.map((port) => ({ ...port, connectionId }))
-    } catch {
-      // The netstat fallback below reports the final unsupported state.
+    } catch (error) {
+      // Keep the legacy unavailable-command fallback; never mask a typed transport or resource failure.
+      if (error instanceof Error && "reason" in error && error.reason !== "command-failed") throw error
     }
-    if (options?.signal?.aborted) throw new Error("Port scan was cancelled")
+    if (options?.signal?.aborted) throw new RemoteOperationError("Port scan was cancelled", "cancelled")
     const output = await this.sessions.execOnConnection(connectionId, netstatCommand, options)
     return parseListeningPorts(output, "netstat").map((port) => ({ ...port, connectionId }))
   }

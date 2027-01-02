@@ -38,6 +38,7 @@ import type { HostPreview } from '../../src/shared/host-import'
 import { HostMutationJournal } from '../storage/host-mutation-journal'
 import { SettingsStore, defaultSettings } from "../storage/settings-store"
 import { DiagnosticLogger } from "../diagnostics/diagnostic-logger"
+import { ConnectionFailureError, RemoteOperationError } from "../ssh/types"
 import type { HostProfile } from "../storage/types"
 import type { AppSettings } from "../storage/types"
 import type { ForwardingProfile } from "../storage/types"
@@ -391,6 +392,25 @@ describe("registerIpcHandlers", () => {
     await expect(invokeFrom(21, ipcChannels.portsScan, { workspaceId: "" })).rejects.toThrow()
     await expect(invokeFrom(21, ipcChannels.portsOpenWorkspace, sessionId, "")).rejects.toThrow()
   })
+
+  it.each(["network", "dns", "timeout", "cancelled", "output-limit", "channel-error", "command-failed", "unknown"] as const)(
+    "records only the bounded reason for a failed PF scan: %s", async reason => {
+      const harness = createHarness()
+      harness.connections.ownerForConnection.mockReturnValue(owner21)
+      registerIpcHandlers(harness.dependencies)
+      const detail = "private fixture detail"
+      const error = reason === "unknown" ? Object.assign(new Error(detail), { reason: detail })
+        : reason === "dns" ? Object.defineProperty(new Error(detail), "reason", { value: reason })
+        : reason === "network" ? new ConnectionFailureError(detail, reason) : new RemoteOperationError(detail, reason)
+      vi.mocked(harness.ports.scanWorkspace).mockRejectedValue(error)
+      vi.mocked(harness.ports.scan).mockRejectedValue(error)
+      for (const target of [{ workspaceId: sessionId }, connectionId]) {
+        await expect(invokeFrom(21, ipcChannels.portsScan, target)).rejects.toMatchObject({ message: `Port scan failed: ${reason}` })
+      }
+      expect(harness.diagnostics.record.mock.calls).toEqual(Array(2).fill([{
+        category: "forwarding", action: "scan-failed", reason
+      }]))
+    })
 
   it("validates both remote copy forms and ignores renderer-supplied ownership and targets", async () => {
     const harness = createHarness()
