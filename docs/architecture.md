@@ -10,6 +10,14 @@
 - [终端启动](../electron/ssh/terminal-session-manager.ts)在取得租约前也可能被取消。当前尝试取消时沿用手动取消路径，结束活动计数并发送一次 `disconnected/cancelled`；已保存主机的会话可手动重连。旧尝试不能结束新尝试，首次直连失败仍不创建主机。
 - [重试调度](../electron/ssh/connection-retry.ts)以一次断线为计数单位。持续重试改为最多 8 次时，第 8 次仍可执行，超限且尚在排队或解析配置的重试结束并保留最近的网络、DNS 或超时原因。已开始的握手允许完成。关闭自动重连仍取消进行中的重试，不中断首次握手或正常连接。
 
+### PF / SFTP 页面在重试终止后的恢复
+
+主进程的 `lost`、`retrying` 仍保留原连接租约。只有 `failed` 表示连接管理器已经丢弃租约。按窗口、渲染代次和连接 ID 结束旧的页面历史记录，保留页面与主机绑定，不在失败回调中登录。新租约通过原有解析、Host Key 验证和认证流程取得，关联新连接历史。
+
+- [SFTP](../electron/sftp/sftp-manager.ts)：终止旧目录操作并作废未提交的选择与冲突确认。已有传输任务单独管理，不重放写入。原 `sftp.open` 的第三个参数除可选终端上下文外，接受字面量 `refresh`，仅由已有的远程刷新操作传入。已失效的页面可借此重新取得租约，再读取原目录；传输收尾的自动刷新不能发起重新认证。旧调用与终端目录校验不变。
+- [PF](../electron/ports/port-service.ts)：下次探测先恢复页面租约，再使用短期探测租约。探测完成只释放后者，不会因返回结果就关闭新连接，也不会自动重启失败的转发。
+- 同页并发恢复共用一次页面申请；关闭期间取消申请，不能复活旧页面或释放其他页面的租约。见[断线回环测试](../electron/ssh/workspace-recovery.integration.test.ts)。
+
 ## v0.9.0 Hosts
 
 [凭证设计](design/specs/2026-12-27-hosts-credentials.md)与[实施计划](design/plans/2026-12-27-hosts-credentials.md)：`rocker.json` 新增可选的 `identities` 与主机 `keyId`，旧版单机路径无需迁移。`identity-handlers.ts` 将本次系统文件选择结果绑定到窗口及其运行代次，在主进程校验私钥。列表仅返回名称、文件名、类型、引用主机和 ID。口令由 `CredentialVault` 以 `identityPassphrase` 保护，绑定和更新同时维护受保护的逐主机口令。写入沿用串行队列与主机事务日志，引用中禁止删除。配置包保留逐主机路径和原有凭据导出规则，移除本机 `keyId`。

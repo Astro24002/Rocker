@@ -38,6 +38,31 @@ async function complete(manager: SftpManager, result: Awaited<ReturnType<SftpMan
 }
 
 describe("SftpManager", () => {
+  it("expires old selections but preserves a failed task for explicit retry after manual refresh", async () => {
+    const fixture = await createSshTestServer({ sftpFiles: { "/data.txt": "verified" } })
+    fixtures.push(fixture)
+    const { manager, connectionManager } = createManager(fixture.port)
+    connectionManager.updateRetryPolicy({ autoReconnect: false, reconnectMode: "limited" })
+    const directory = await mkdtemp(join(tmpdir(), "rocker-sftp-recover-"))
+    temporaryDirectories.push(directory)
+    const target = join(directory, "later", "out.txt")
+    await manager.open("files", "fixture", owner)
+    const old = await manager.selectDownload("files", "/data.txt", join(directory, "old.txt"), owner)
+    const pending = await manager.selectDownload("files", "/data.txt", target, owner)
+    const transfer = await manager.download(pending.selectionId, false, owner)
+    if (transfer.kind !== "started") throw new Error("Expected download task")
+    await waitFor(() => manager.listTransfers(owner)[0]?.status === "failed")
+    fixture.dropTransports()
+    await waitFor(() => connectionManager.resourceSnapshot().connections === 0)
+    expect(manager.resourceSnapshot()).toMatchObject({ selections: 0, transfers: 1 })
+    await manager.open("files", "fixture", owner, "refresh")
+    await expect(manager.download(old.selectionId, true, owner)).rejects.toThrow("selection was not found")
+    await mkdir(join(directory, "later"))
+    await complete(manager, await manager.retryTransfer(transfer.task.id, owner))
+    await expect(readFile(target, "utf8")).resolves.toBe("verified")
+    expect(await readdir(directory)).toEqual(["later"])
+  }, 15_000)
+
   it("relays files in both directions and only merges colliding files after confirmation", async () => {
     const a = await createSshTestServer({ sftpFiles: { "/project/sub/a": "updated", "/project/new": "new", "/build.zip": "archive" } })
     fixtures.push(a)

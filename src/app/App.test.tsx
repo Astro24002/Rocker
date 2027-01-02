@@ -639,8 +639,10 @@ describe("desktop workspace shell", () => {
     fireEvent.click(pane.getByRole('button', { name: 'Name' }))
     fireEvent.change(query, { target: { value: 'log' } })
     const localReads = bridge.sftp.listLocal.mock.calls.length
+    expect(bridge.sftp.open).toHaveBeenCalledExactlyOnceWith(expect.any(String), host.id)
     fireEvent.click(reload)
     await waitFor(() => expect(bridge.sftp.list).toHaveBeenLastCalledWith(bridge.sftp.list.mock.calls[0][0], '/dir'))
+    expect(bridge.sftp.open).toHaveBeenLastCalledWith(bridge.sftp.list.mock.calls[0][0], host.id, 'refresh')
     expect(reload).toHaveAttribute('aria-busy', 'true')
     fireEvent.click(reload)
     await act(async () => pending.resolve({ ...listing, entries: [entry('.new.log'), entry('other.txt')] }))

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import type { ConnectionAcquireRequest, ConnectionLease } from "../ssh/connection-manager"
+import type { ConnectionAcquireRequest, ConnectionEvent, ConnectionLease } from "../ssh/connection-manager"
 import type { RemoteExecOptions } from "../ssh/types"
 import { PortService } from "./port-service"
 
@@ -9,6 +9,7 @@ const output = 'LISTEN 0 128 127.0.0.1:3000 0.0.0.0:* users:(("node",pid=42,fd=1
 function setup() {
   let sequence = 0
   const connections = {
+    onEvent: vi.fn((_listener: (event: ConnectionEvent) => void) => () => undefined),
     acquire: vi.fn(async (request: ConnectionAcquireRequest): Promise<ConnectionLease> => ({ id: `lease-${++sequence}`, connectionId: "transport", owner: request.owner, kind: request.kind })),
     release: vi.fn(async (_id: string) => undefined),
     execOnConnection: vi.fn(async (_id: string, _command: string, _options?: RemoteExecOptions) => output)
@@ -68,6 +69,22 @@ describe("PF workspace connections", () => {
     await ports.openWorkspace("pf", "host", owner)
     await expect(ports.scanWorkspace("pf", owner)).resolves.toHaveLength(1)
     await ports.closeWorkspace("pf", owner)
+  })
+
+  it("keeps a recovering page lease and renews only once after a final failure in the same window", async () => {
+    const { connections, ports } = setup()
+    const emit = connections.onEvent.mock.calls[0][0]
+    await ports.openWorkspace("pf", "host", owner)
+    emit({ kind: "lost", connectionId: "transport", owner, reason: "network" })
+    emit({ kind: "failed", connectionId: "transport", owner: { ...owner, rendererGeneration: 2 }, reason: "network" })
+    await ports.openWorkspace("pf", "host", owner)
+    expect(connections.acquire).toHaveBeenCalledOnce()
+    emit({ kind: "failed", connectionId: "transport", owner, reason: "network" })
+    await Promise.all([ports.scanWorkspace("pf", owner), ports.scanWorkspace("pf", owner)])
+    expect(connections.acquire).toHaveBeenCalledTimes(4)
+    expect(connections.release.mock.calls).toEqual([["lease-3"], ["lease-4"]])
+    await ports.closeWorkspace("pf", owner)
+    expect(connections.release).toHaveBeenLastCalledWith("lease-2")
   })
 
   it("aborts an active scan on close, waits for its release, and does not run fallback", async () => {

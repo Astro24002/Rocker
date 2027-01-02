@@ -48,6 +48,7 @@ interface SftpWorkspaceRecord {
   info: SftpWorkspaceInfo
   owner: RuntimeOwner
   lease: ConnectionLease
+  recovery?: { controller: AbortController; opening?: Promise<SftpWorkspaceInfo> }
   controller: AbortController
   operations: Set<Promise<unknown>>
 }
@@ -155,12 +156,20 @@ export class SftpManager {
       .map(({ task: { hostId, direction, status } }) => ({ hostId, direction, status }))
   }
 
-  public async open(workspaceId: string, hostId: string, owner: RuntimeOwner): Promise<SftpWorkspaceInfo> {
+  public async open(workspaceId: string, hostId: string, owner: RuntimeOwner, context?: "refresh"): Promise<SftpWorkspaceInfo> {
     if (this.closing.has(workspaceId)) throw new Error("SFTP workspace is closing")
     const existing = this.workspaces.get(workspaceId)
     if (existing) {
       this.assertWorkspaceOwner(existing, owner)
       if (existing.info.hostId !== hostId) throw new Error("SFTP workspace is bound to another host")
+      const recovery = existing.recovery
+      if (recovery?.opening) return recovery.opening
+      if (recovery && context === "refresh") {
+        // Only a final failure invalidates the lease. A retry still owns its transport.
+        recovery.opening = this.openWorkspace(workspaceId, hostId, owner, recovery.controller.signal)
+          .finally(() => { recovery.opening = undefined })
+        return recovery.opening
+      }
       return { ...existing.info }
     }
     const pending = this.opening.get(workspaceId)
@@ -580,11 +589,13 @@ export class SftpManager {
     const workspaceId = record.info.workspaceId
     this.closing.add(workspaceId)
     this.workspaces.delete(workspaceId)
-    this.onWorkspace?.(record.lease, record.info.hostId, false)
+    if (!record.recovery) this.onWorkspace?.(record.lease, record.info.hostId, false)
     this.clearSelections(workspaceId, record.owner)
     record.controller.abort()
     const failures: unknown[] = []
     try {
+      record.recovery?.controller.abort()
+      await record.recovery?.opening?.catch(() => undefined)
       const results = await Promise.allSettled([...record.operations])
       for (const result of results) {
         if (result.status === "rejected" && result.reason instanceof SftpCleanupError) failures.push(result.reason)
@@ -604,11 +615,12 @@ export class SftpManager {
     const record = this.workspaces.get(workspaceId)
     if (!record) throw new Error("SFTP workspace was not opened")
     this.assertWorkspaceOwner(record, owner)
+    if (record.recovery) throw new Error("SFTP workspace is disconnected")
     return record
   }
 
   private assertWorkspaceCurrent(record: SftpWorkspaceRecord): void {
-    if (this.workspaces.get(record.info.workspaceId) !== record) throw new Error("SFTP workspace was closed")
+    if (record.recovery || this.workspaces.get(record.info.workspaceId) !== record) throw new Error("SFTP workspace was closed")
   }
 
   private assertSelectionCurrent(selection: SftpSelectionRecord): void {
@@ -1051,6 +1063,13 @@ export class SftpManager {
     if (!nextState) return
     for (const record of this.workspaces.values()) {
       if (record.lease.connectionId !== event.connectionId || !sameRuntimeOwner(record.owner, event.owner)) continue
+      if (record.recovery) continue
+      if (event.kind === "failed") {
+        record.recovery = { controller: new AbortController() }
+        record.controller.abort()
+        this.clearSelections(record.info.workspaceId, record.owner)
+        this.onWorkspace?.(record.lease, record.info.hostId, false)
+      }
       if (record.info.state === nextState) continue
       record.info = { ...record.info, state: nextState }
       this.emit(record.owner, { kind: "workspace", workspace: { ...record.info } })

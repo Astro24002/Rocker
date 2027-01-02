@@ -27,6 +27,7 @@ export function registerSftpHandlers(dependencies: IpcDependencies, handle: Regi
     await requireHost(dependencies, hostId)
     assertCurrentOwner(dependencies, owner)
     if (terminal === undefined) return dependencies.sftp.open(workspaceId, hostId, owner)
+    if (terminal === "refresh") return dependencies.sftp.open(workspaceId, hostId, owner, "refresh")
     if (!isPlainRecord(terminal)) throw new Error("Invalid SFTP terminal")
     const { sessionId, channelGeneration } = terminal
     assertOwnedSession(dependencies, owner, sessionId)

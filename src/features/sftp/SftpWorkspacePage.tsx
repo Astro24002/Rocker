@@ -180,6 +180,7 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
   const [selectedRemoteId, setSelectedRemoteId] = useState<string>()
   const [remoteShowHiddenFiles, setRemoteShowHiddenFiles] = useState(false)
   const [refreshNonce, setRefreshNonce] = useState(0)
+  const manualRefresh = useRef<string | undefined>(undefined)
   const resolvedListing = useRef<{ id: string; path: string; nonce: number } | undefined>(undefined)
   const [fallbackHome, setFallbackHome] = useState<string>()
   const [actionError, setActionError] = useState<string>()
@@ -253,10 +254,12 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
     if (resolved?.id === selectedSession.id && resolved.path === remotePath && resolved.nonce === refreshNonce) return
     let stale = false
     const terminal = attached && remotePath === "." ? selectedSession.browser.initialTerminal : undefined
+    const context = manualRefresh.current === selectedSession.id ? "refresh" : terminal
+    manualRefresh.current = undefined
     let requestedPath = remotePath
     onPatch(selectedSession.id, { kind: "sftp", browser: { path: remotePath, loading: true, error: undefined } })
-    const opening = terminal
-      ? bridge.sftp.open(selectedSession.id, selectedSession.hostId, terminal)
+    const opening = context
+      ? bridge.sftp.open(selectedSession.id, selectedSession.hostId, context)
       : bridge.sftp.open(selectedSession.id, selectedSession.hostId)
     void opening.then(async (info) => {
       if (stale) return
@@ -695,7 +698,10 @@ export function SftpWorkspacePage({ active = true, attached = false, sharedLocal
       id: "refresh",
       label: t("session.sftp.refresh"),
       icon: <RefreshCw aria-hidden="true" size={14} />,
-      onSelect: () => setRefreshNonce((current) => current + 1)
+      onSelect: () => {
+        manualRefresh.current = selectedSession.id
+        setRefreshNonce((current) => current + 1)
+      }
     },
     {
       id: "new-folder",

@@ -7,34 +7,58 @@ import type { DiscoveredPort } from "./types"
 const ssCommand = "ss -ltnpeH"
 const netstatCommand = "netstat -ltnpe"
 
+interface PortWorkspace {
+  hostId: string
+  owner: RuntimeOwner
+  controller: AbortController
+  lease?: ConnectionLease
+  opening?: Promise<void>
+  scans: Set<Promise<DiscoveredPort[]>>
+}
+
 export class PortService {
-  private readonly workspaces = new Map<string, {
-    hostId: string
-    owner: RuntimeOwner
-    controller: AbortController
-    lease: Promise<ConnectionLease>
-    scans: Set<Promise<DiscoveredPort[]>>
-  }>()
+  private readonly workspaces = new Map<string, PortWorkspace>()
 
   public constructor(
-    private readonly sessions: Pick<SshConnectionManager, "acquire" | "release" | "execOnConnection">,
+    private readonly sessions: Pick<SshConnectionManager, "acquire" | "release" | "execOnConnection" | "onEvent">,
     private readonly onWorkspace?: (lease: ConnectionLease, hostId: string, open: boolean) => void
-  ) {}
+  ) {
+    sessions.onEvent(event => {
+      if (event.kind !== "failed") return
+      for (const record of this.workspaces.values()) {
+        if (record.lease?.connectionId !== event.connectionId || !sameRuntimeOwner(record.owner, event.owner)) continue
+        // The manager discarded this lease. Keep the page binding for the next scan.
+        const lease = record.lease
+        record.lease = undefined
+        this.onWorkspace?.(lease, record.hostId, false)
+      }
+    })
+  }
+
+  private async ensureLease(record: PortWorkspace): Promise<void> {
+    if (record.lease) return
+    const { hostId, owner, controller: { signal } } = record
+    record.opening ??= this.sessions.acquire({ hostId, owner, kind: "forward", signal })
+      .then(async lease => {
+        if (signal.aborted) return this.sessions.release(lease.id)
+        record.lease = lease
+        this.onWorkspace?.(lease, hostId, true)
+      }).finally(() => { record.opening = undefined })
+    await record.opening
+  }
 
   public async openWorkspace(workspaceId: string, hostId: string, owner: RuntimeOwner): Promise<void> {
     const key = this.workspaceKey(workspaceId, owner)
     const existing = this.workspaces.get(key)
     if (existing) {
       if (existing.hostId !== hostId) throw new Error("PF workspace belongs to a different Host")
-      await existing.lease
-      return
+      return this.ensureLease(existing)
     }
     const controller = new AbortController()
-    const record = { hostId, owner, controller, lease: this.sessions.acquire({ hostId, owner, kind: "forward", signal: controller.signal }), scans: new Set<Promise<DiscoveredPort[]>>() }
+    const record: PortWorkspace = { hostId, owner, controller, scans: new Set() }
     this.workspaces.set(key, record)
     try {
-      const lease = await record.lease
-      if (this.workspaces.get(key) === record) this.onWorkspace?.(lease, hostId, true)
+      await this.ensureLease(record)
     } catch (error) {
       if (this.workspaces.get(key) === record) this.workspaces.delete(key)
       throw error
@@ -51,7 +75,8 @@ export class PortService {
     // A scan gets its own lease so a recovering transport is awaited, and closing
     // the workspace can cancel this command without stopping existing forwards.
     const scanning = (async () => {
-      await record.lease
+      await this.ensureLease(record)
+      if (record.controller.signal.aborted) throw new Error("Port scan was cancelled")
       const lease = await this.sessions.acquire({ hostId: record.hostId, owner, kind: "forward", signal: record.controller.signal })
       try {
         return await this.scan(lease.connectionId, { signal: record.controller.signal, timeoutMs: 10_000, maxOutputBytes: 1_048_576 })
@@ -90,7 +115,8 @@ export class PortService {
     this.workspaces.delete(key)
     record.controller.abort()
     await Promise.allSettled([...record.scans])
-    const lease = await record.lease.catch(() => undefined)
+    await record.opening?.catch(() => undefined)
+    const lease = record.lease
     if (lease) {
       this.onWorkspace?.(lease, record.hostId, false)
       await this.sessions.release(lease.id)

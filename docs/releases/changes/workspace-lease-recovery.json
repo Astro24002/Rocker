@@ -1,0 +1,8 @@
+{
+  "summary": "共享 SSH 连接最终失败后，SFTP 可通过原刷新操作恢复目录，PF 可在下次探测恢复页面租约；保持独立任务与窗口隔离。",
+  "code": ["electron/ipc/bridge-contract.ts", "electron/ipc/sftp-handlers.ts", "electron/ports/port-service.ts", "electron/sftp/sftp-manager.ts", "src/features/sftp/SftpWorkspacePage.tsx"],
+  "docs": ["docs/architecture.md", "docs/product-roadmap.md"],
+  "tests": ["electron/ipc/register.test.ts", "electron/ports/port-service.test.ts", "electron/sftp/sftp-manager.integration.test.ts", "electron/ssh/workspace-recovery.integration.test.ts", "src/app/App.test.tsx"],
+  "verification": "2027-01-02，Linux，d1c03c2 基线。本机 ssh2 服务端断开共享 TCP 后，两种顺序首次均失败：SFTP 仍 disconnected，PF 结果的连接已释放。修复后两种顺序及认证失败后重试、关闭一侧共 4 项通过；另验 IPC 与手动刷新标记、失效选择和原下载任务重试。npm run verify 通过（1601 通过，独立长测跳过），生产审计 0；60 秒 test:soak 重连 36 次，0 失败，资源回基线，不评判长期内存；verify-openssh-local.mjs --agent --electron 通过。",
+  "risk": "仅本机回环，未验证原生休眠、物理断网或外部主机。存储无变化；回退时同步撤销 renderer 的 refresh 参数与主进程处理。"
+}
