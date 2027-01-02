@@ -34,6 +34,18 @@ export function useWorkspaceFocus({ workspaceRef, activeNavigationRef }: Workspa
     }, 0)
   }, [])
 
+  const focusClickedSession = useCallback((id: string, trigger: HTMLButtonElement): void => {
+    const session = workspaceRef.current.sessions.find(candidate => candidate.id === id)
+    if (!isSshSession(session) || session.state !== "connected") return
+    // Wait for the target pane to be visible. Never follow a later selection.
+    scheduleFocusRestore(() => {
+      if (document.activeElement !== trigger || workspaceRef.current.activeSessionId !== id) return
+      if (document.querySelector('[aria-modal="true"], dialog[open], [role="menu"], .terminal-search-overlay')) return
+      const current = workspaceRef.current.sessions.find(candidate => candidate.id === id)
+      if (isSshSession(current) && current.state === "connected" && current.channelGeneration === session.channelGeneration) focusCurrentTerminal()
+    })
+  }, [workspaceRef, scheduleFocusRestore, focusCurrentTerminal])
+
   const restorePaletteFocus = useCallback((request?: CommandPaletteFocusRequest): void => {
     if (!request) {
       restoreCurrentFocus()
@@ -64,5 +76,5 @@ export function useWorkspaceFocus({ workspaceRef, activeNavigationRef }: Workspa
     })
   }, [focusCurrentTerminal, scheduleFocusRestore, workspaceRef])
 
-  return { workspaceStageRef, cancelFocusRestore, restorePaletteFocus, restoreSidebarFocus, restoreCurrentFocus }
+  return { workspaceStageRef, cancelFocusRestore, focusClickedSession, restorePaletteFocus, restoreSidebarFocus, restoreCurrentFocus }
 }

@@ -17,6 +17,7 @@
 
 | 主题 | 设计依据 | 实施或验证 |
 | --- | --- | --- |
+| 点击 SSH 会话后输入 | [Click & type](specs/2027-01-02-terminal-click-focus.md) | [实施计划](plans/2027-01-02-terminal-click-focus.md)，未发布 |
 | Windows 安装与更新 | [识别和更新行为](specs/2026-12-31-windows-installer.md) | [实施计划](plans/2026-12-31-windows-installer.md)，未发布 |
 | 独立 SFTP 跨主机复制 | [冲突与目录合并](specs/2026-12-30-sftp-remote-copy.md) | [实施计划](plans/2026-12-30-sftp-remote-copy.md)，未发布 |
 | 通用下拉框与终端字体 | [五款字体与控件](specs/2026-12-30-rocker-select-fonts.md) | [实施计划](plans/2026-12-30-rocker-select-fonts.md)，未发布 |

@@ -31,7 +31,7 @@ export function useWorkspaceCommands({
   const { workspace, workspaceRef, activeNav } = navigation
   // A host picker or PF view has no session command target.
   const activeSession = activeNav === "sftp" || activeNav === "port-forwarding" || activeNav === "host-port-forwarding" ? undefined : navigation.activeSession
-  const { workspaceStageRef, cancelFocusRestore, restorePaletteFocus, restoreSidebarFocus, restoreCurrentFocus } = useWorkspaceFocus(navigation, focusTerminal)
+  const { workspaceStageRef, cancelFocusRestore, focusClickedSession, restorePaletteFocus, restoreSidebarFocus, restoreCurrentFocus } = useWorkspaceFocus(navigation, focusTerminal)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [contextMenuOwner, setContextMenuOwner] = useState<ContextMenuOwner>()
@@ -201,7 +201,7 @@ export function useWorkspaceCommands({
   }, [activeNav, activeSession?.id])
 
   return {
-    workspaceStageRef, restorePaletteFocus, restoreSidebarFocus, restoreCurrentFocus,
+    workspaceStageRef, focusClickedSession, restorePaletteFocus, restoreSidebarFocus, restoreCurrentFocus,
     paletteOpen, setPaletteOpen, searchOpen, setSearchOpen, contextMenuOwner, handleContextMenuOwnerChange,
     commandContext, invokeSessionCommand, terminalContextMenu, terminalMenuSession, terminalMenuContext,
     openTerminalContextMenu, closeTerminalContextMenu

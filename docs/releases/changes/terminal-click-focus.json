@@ -1,0 +1,8 @@
+{
+  "summary": "鼠标点击侧栏已连接 SSH 后可直接输入，保留键盘选择、菜单与弹窗的焦点行为。",
+  "code": ["src/components/Sidebar.tsx", "src/app/App.tsx", "src/app/commands/use-workspace-commands.ts", "src/app/commands/use-workspace-focus.ts", "src/styles/components.css", "scripts/verify-electron-local.mjs"],
+  "docs": ["docs/architecture.md"],
+  "tests": ["src/app/App.test.tsx", "electron/ssh/terminal-integration.test.ts"],
+  "verification": "2027-01-02：原 Electron 回环切换后焦点仍在侧栏，直接输入超时；新增回归首次观察到目标聚焦 0 次。另复现减少动效时输入区仍隐藏、菜单定位前聚焦导致 Esc 无效。修复后中英文及窄栏两种动效共 6 组通过。verify-openssh-local.mjs --agent --electron 通过（组合输入、PTY 重排、后台 5 MiB、切回直接输入、右键与 Esc）。check:sync、verify（1580 通过，独立长测 1 项跳过）、git diff --check 通过。",
+  "risk": "Chromium 合成事件不等同于原生输入法。Windows/macOS、硬件 WebGL 与外部网络待验，不变更已发布版本。"
+}
