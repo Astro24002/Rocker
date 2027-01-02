@@ -209,7 +209,7 @@ function Workspace() {
   }, [navigate, openSettings])
 
   const {
-    workspaceStageRef, restorePaletteFocus, restoreSidebarFocus, restoreCurrentFocus,
+    workspaceStageRef, focusClickedSession, restorePaletteFocus, restoreSidebarFocus, restoreCurrentFocus,
     paletteOpen, setPaletteOpen, searchOpen, setSearchOpen, contextMenuOwner, handleContextMenuOwnerChange,
     commandContext, invokeSessionCommand, terminalContextMenu, terminalMenuSession, terminalMenuContext,
     openTerminalContextMenu, closeTerminalContextMenu
@@ -314,7 +314,10 @@ function Workspace() {
         commandPaletteOpen={paletteOpen}
         contextMenuOwner={contextMenuOwner}
         onNavigate={navigateWorkspace}
-        onSessionActivate={activateExistingSession}
+        onSessionActivate={(id, trigger) => {
+          activateExistingSession(id)
+          if (trigger) focusClickedSession(id, trigger)
+        }}
         onSessionCommand={invokeSessionCommand}
         onContextMenuOwnerChange={handleContextMenuOwnerChange}
         onRestoreFocus={restoreSidebarFocus}

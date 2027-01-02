@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 安装、升级或首次连接 | [使用说明](../README.zh-CN.md) | [v0.8.1 已发布能力与限制](releases/v0.8.1-notes.md) |
 | 调查故障 | [问题台账](maintenance/2026-12-22-legacy-audit.md) | [缺陷模板](../.github/ISSUE_TEMPLATE/bug.md)，仅附脱敏证据 |
+| 核对 v0.9.0 进度 | [RC11 后复核](releases/2027-01-02-v0.9.0-closeout.md) | 区分已发布预览、后续修复与正式准入 |
 | 判断下一版做什么 | [产品路线](product-roadmap.md) | 当前阻断项优先；设计稿不等于承诺交付 |
 | 查找设计与实施依据 | [设计索引](design/README.md) | [设计稿](design/specs/)解释取舍，[实施计划](design/plans/)记录步骤；实际结果查发布记录 |
 | 修改连接、传输或存储 | [架构与源码导航](architecture.md) | [开发规范](../CONTRIBUTING.md)、[PR 检查单](../.github/pull_request_template.md) |
@@ -18,7 +19,8 @@
 以版本标签和被测提交识别源码。不要将同名版本下的不同工作树、不同平台或不同运行次数合并成一次通过。
 
 - **已发布**：看对应版本的 `releases/v<版本>-notes.md`。例外发布只说明当次决定，未执行项仍是 `NOT RUN`。
-- **开发中**：看[v0.8.2 集成复核](releases/2026-12-25-v0.8.2-integration.md)与[早期 PF 验证记录](releases/2026-12-22-v0.8.2-pf-lifecycle-verification.md)的提交、工作树和环境。Linux 本机回环不等同于 Windows/macOS 安装或授权外部主机验收。
+- **开发中**：查看 [v0.9.0 收尾复核](releases/2027-01-02-v0.9.0-closeout.md)的提交与环境。Linux 本机回环不等同于 Windows/macOS 安装或授权外部主机验收。
+- **历史基线**：[v0.8.2 集成复核](releases/2026-12-25-v0.8.2-integration.md)与[早期 PF 验证记录](releases/2026-12-22-v0.8.2-pf-lifecycle-verification.md)。
 - **待讨论**：例如 [Scratchpad](design/specs/2026-12-22-rocker-v0.10-scratchpad-design.md)。进入 v0.10 时再作决定。
 
 ## 文档维护规则

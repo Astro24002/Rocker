@@ -49,6 +49,85 @@ function waitForSshHistory(page, count) {
   }, count), `${count} active SSH history entries`)
 }
 
+// Chromium composition events exercise xterm's helper textarea, not a native IME.
+async function checkTerminalContinuity(page, rows, command, first, second, desktop, viewport) {
+  const surface = page.locator('.terminal-surface[data-visible="true"]')
+  const id = await second.getAttribute('data-session-id')
+  const original = await rows.elementHandle()
+  const ready = text => rows.filter({ hasText: text }).waitFor()
+  await command(`printf 'INPUT_%s\\n' READY; IFS= read -r value; printf 'COMMIT_<%s>\\n' "$value"`)
+  await ready('INPUT_READY')
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    const compose = text => cdp.send('Input.imeSetComposition', {
+      text, selectionStart: text.length, selectionEnd: text.length
+    })
+    await compose('zhong')
+    await compose('zhongwen')
+    await cdp.send('Input.insertText', { text: '中文' })
+    await page.keyboard.press('Enter')
+    await ready('COMMIT_<中文>')
+  } finally {
+    await cdp.detach()
+  }
+
+  const initial = await rows.locator(':scope > div').count()
+  for (const size of [{ width: 940, height: viewport.height + 160 }, viewport]) {
+    await page.setViewportSize(size)
+    await page.waitForFunction(({ id, initial, restore }) => {
+      const count = document.querySelectorAll(`.terminal-surface[data-session-id="${id}"] .xterm-rows > div`).length
+      return count > 0 && (restore ? count === initial : count > initial)
+    }, { id, initial, restore: size === viewport }, { timeout: 5000 })
+    const count = await rows.locator(':scope > div').count()
+    await command(`for i in {1..100}; do [ "$(stty size | cut -d' ' -f1)" = ${count} ] && { printf 'FIT_%s\\n' ${count}; break; }; sleep .02; done`)
+    await ready(`FIT_${count}`)
+  }
+
+  // Gate the producer on the other tab becoming active. Observe IPC without
+  // acknowledging it: only xterm can release backpressure on the hidden PTY.
+  await command(`printf 'STREAM_%s\\n' READY; for i in {1..500}; do if [ -f .stream-go ]; then awk 'BEGIN{for(i=0;i<81920;i++) printf "%063d\\n", i}'; printf 'STREAM_%s\\n' DONE; break; fi; sleep .05; done`)
+  await ready('STREAM_READY')
+  await first.click()
+  await surface.locator('textarea.xterm-helper-textarea:focus').waitFor({ state: 'attached', timeout: 2000 })
+  await page.waitForFunction(id => document.querySelector('.terminal-surface[data-visible="true"]')?.dataset.sessionId === id,
+    await first.getAttribute('data-session-id'), { timeout: 5000 })
+  await page.evaluate(id => {
+    const progress = { bytes: 0, tail: '' }
+    const stop = window.rocker.events.onSessionEvent(event => {
+      if (event.kind !== 'output' || event.packet.sessionId !== id) return
+      progress.bytes += event.packet.bytes.byteLength
+      progress.tail = (progress.tail + new TextDecoder().decode(event.packet.bytes)).slice(-512)
+    })
+    window.streamProbe = { progress, stop }
+  }, id)
+  try {
+    await writeFile(join(desktop, '.stream-go'), 'go', { flag: 'wx' })
+    await page.waitForFunction(() => window.streamProbe.progress.tail.includes('STREAM_DONE'), undefined, {timeout: 20000})
+    assert.ok(await page.evaluate(() => window.streamProbe.progress.bytes) >= 5 * 1024 * 1024)
+    assert.doesNotMatch(await rows.textContent(), /STREAM_DONE/)
+  } finally {
+    await page.evaluate(() => { window.streamProbe.stop(); delete window.streamProbe })
+  }
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await second.click()
+  await ready('STREAM_DONE')
+  assert.ok(await rows.evaluate((node, previous) => node === previous, original))
+  assert.equal(await surface.getAttribute('data-session-id'), id)
+  await surface.locator('textarea.xterm-helper-textarea:focus').waitFor({ state: 'attached', timeout: 2000 })
+  await page.emulateMedia({ reducedMotion: null })
+  await command(`printf 'LIVE_%s\\n' AGAIN`)
+  await ready('LIVE_AGAIN')
+  await first.click({ button: 'right' })
+  await page.locator('.session-menu:focus').waitFor({ timeout: 2000 })
+  await page.keyboard.press('Escape')
+  await page.locator('.session-menu').waitFor({ state: 'detached', timeout: 2000 })
+  assert.ok(await first.evaluate(button => document.activeElement === button))
+  assert.equal(await surface.getAttribute('data-session-id'), id)
+  await second.click()
+  await waitForSshHistory(page, 2)
+  console.log('ROCKER_TERMINAL_CONTINUITY=PASS composition,pty-resize,hidden-5MiB,click-input,two-PTY')
+}
+
 // Run via verify-openssh-local.mjs --electron after building. All data lives in the daemon fixture.
 export async function verifyElectron({ repository, directory, username, port, fingerprint, agentSocket }) {
   assert.equal(process.platform, "linux")
@@ -686,6 +765,9 @@ export async function verifyElectron({ repository, directory, username, port, fi
     const secondSsh = button("SSH Fixture (1)")
     await secondSsh.waitFor()
     await waitForSshHistory(page, 2)
+    await checkTerminal(page, "BEFORE_STREAM")
+    await checkTerminalContinuity(page, terminalRows, commandLine, firstSsh, secondSsh, desktop, viewport)
+    // The later PF check expects this marker in the visible viewport, not scrollback.
     await checkTerminal(page, "SECOND")
     // Only this controlled fixture emits a shell integration signal. The client never types it.
     await page.keyboard.type("cd /tmp && printf '\\033]7;file://127.0.0.1/tmp\\007'", { delay: 15 })
