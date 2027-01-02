@@ -140,6 +140,44 @@ describe("SftpManager", () => {
   }, 15000)
 
 
+  it("does not expose a partial remote file on transport loss and retries byte-for-byte", async () => {
+    const payload = "中文\u0000relay\n".repeat(14000)
+    const a = await createSshTestServer({ sftpFiles: { "/relay.bin": payload } })
+    fixtures.push(a)
+    const barrier = new SftpWriteBarrier()
+    barriers.push(barrier)
+    barrier.hold("/.rocker-*.part")
+    const b = await createSshTestServer({ sftpWriteBarrier: barrier })
+    fixtures.push(b)
+    const { manager } = createManager(a.port, b.port)
+    await manager.open("left", "a", owner)
+    await manager.open("right", "b", owner)
+    const states: string[] = []
+    const unsubscribe = manager.onEvent(({ event }) => {
+      if (event.kind === "workspace" && event.workspace.workspaceId === "right") states.push(event.workspace.state)
+    })
+    const copy = await manager.copyRemote({ sourceWorkspaceId: "left", workspaceId: "right", sourcePath: "/relay.bin", directory: "/" }, owner)
+    if (copy.kind !== "started") throw new Error("Expected transfer")
+    await withDeadline(barrier.waitUntilReached("/.rocker-*.part"), "staged remote write", 5000)
+    b.dropTransports()
+    await waitFor(() => manager.listTransfers(owner)[0]?.status === "failed", 6000, "failed transfer after disconnect")
+    barrier.releaseAll()
+    await waitFor(() => states.includes("disconnected") && states.at(-1) === "ready", 6000, "destination recovery")
+    unsubscribe()
+    expect((await manager.list("right", "/", owner)).entries.map(e => e.name)).not.toContain("relay.bin")
+    expect(a.connectionCount).toBe(1)
+    await complete(manager, await manager.retryTransfer(copy.task.id, owner))
+    expect(manager.listTransfers(owner)[0]).toMatchObject({ attempt: 2, bytesTransferred: Buffer.byteLength(payload) })
+    const directory = await mkdtemp(join(tmpdir(), "rocker-relay-check-"))
+    temporaryDirectories.push(directory)
+    for (const side of ["left", "right"]) {
+      const target = join(directory, side)
+      const selection = await manager.selectDownload(side, "/relay.bin", target, owner)
+      await complete(manager, await manager.download(selection.selectionId, false, owner))
+      expect((await readFile(target)).equals(Buffer.from(payload))).toBe(true)
+    }
+  }, 30000)
+
   it("starts only one transfer when the same download selection is submitted concurrently", async () => {
     const fixture = await createSshTestServer()
     fixtures.push(fixture)

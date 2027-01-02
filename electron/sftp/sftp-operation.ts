@@ -2,6 +2,10 @@ import type { SFTPWrapper } from "ssh2"
 
 export class SftpCleanupError extends Error {}
 
+// A finally block can start another request after the channel's last event.
+// ssh2 does not guarantee a callback for writes submitted to a closed channel.
+const endedChannels = new WeakSet<SFTPWrapper>()
+
 // A request callback is not guaranteed after a channel ends. Keep settlement
 // independent of that callback, while the channel owner awaits actual closure.
 export function sftpOperation<T>(
@@ -9,6 +13,7 @@ export function sftpOperation<T>(
   signal: AbortSignal | undefined,
   start: (complete: (error: Error | null | undefined, value: T) => void) => void
 ): Promise<T> {
+  if (endedChannels.has(channel)) return Promise.reject(new Error("SFTP channel closed during operation"))
   return new Promise<T>((resolve, reject) => {
     let settled = false
     const complete = (error: Error | null | undefined, value?: T): void => {
@@ -46,11 +51,14 @@ export function trackSftpClosure(channel: SFTPWrapper): () => Promise<void> {
   let closed = false
   let resolveClosed!: () => void
   const completion = new Promise<void>((resolve) => { resolveClosed = resolve })
-  const ignoreError = (): void => undefined
-  channel.on("error", ignoreError)
+  const markEnded = (): void => { endedChannels.add(channel) }
+  channel.once("end", markEnded)
+  channel.on("error", markEnded)
   channel.once("close", () => {
+    markEnded()
     closed = true
-    channel.removeListener("error", ignoreError)
+    channel.removeListener("end", markEnded)
+    channel.removeListener("error", markEnded)
     resolveClosed()
   })
   return async () => {
