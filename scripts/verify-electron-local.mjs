@@ -55,6 +55,31 @@ async function checkTerminalContinuity(page, rows, command, first, second, deskt
   const id = await second.getAttribute('data-session-id')
   const original = await rows.elementHandle()
   const ready = text => rows.filter({ hasText: text }).waitFor()
+  // Do not poll for focus: the very first keystroke must reach this PTY.
+  const switchAndType = async (button, text) => {
+    const expected = await button.getAttribute('data-session-id')
+    await page.evaluate(() => {
+      window.firstSwitchKey = undefined
+      document.addEventListener('keydown', event => {
+        const terminal = event.target.closest('.terminal-surface[data-visible="true"]')
+        window.firstSwitchKey = [event.key, terminal?.dataset.sessionId, event.target.matches('textarea.xterm-helper-textarea')]
+      }, { capture: true, once: true })
+    })
+    await button.click()
+    await page.keyboard.press('Shift')
+    await page.keyboard.type(text)
+    assert.deepEqual(await page.evaluate(() => window.firstSwitchKey), ['Shift', expected, true])
+  }
+  for (const [button, prefix] of [[first, 'one'], [second, 'two']]) {
+    await switchAndType(button, `printf 'SWITCH_%s\\n' ${prefix}`)
+    await page.keyboard.press('ArrowLeft')
+  }
+  for (const [button, result] of [[first, 'onXe'], [second, 'twXo']]) {
+    await switchAndType(button, 'X')
+    await page.keyboard.press('Enter')
+    await ready(`SWITCH_${result}`)
+  }
+  console.log('ROCKER_TERMINAL_SWITCH=PASS immediate-shift,first-key,two-cursors')
   await command(`printf 'INPUT_%s\\n' READY; IFS= read -r value; printf 'COMMIT_<%s>\\n' "$value"`)
   await ready('INPUT_READY')
   const cdp = await page.context().newCDPSession(page)

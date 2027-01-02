@@ -148,6 +148,29 @@ function openSearchShortcut(): void {
 }
 
 describe("desktop workspace shell", () => {
+  it("hands the first Shift key to the selected terminal without a timer between clicks", async () => {
+    const snapshot = workspaceSnapshotWithTwoSessions(host.id)
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], snapshot))
+    render(<App />)
+    await waitFor(() => expect(workspace().sessions.filter(s => s.state === "connected")).toHaveLength(2))
+    const targets = snapshot.sessions.map(({ sessionId, label }) => {
+      const input = screen.getByLabelText(`Terminal input ${label}`)
+      terminalHarness.surfaces.get(sessionId)!.focus.mockImplementation(() => input.focus())
+      return { input, button: screen.getByRole("button", { name: `SSH ${label}` }) }
+    })
+    for (const { input, button } of [targets[1], targets[0], targets[1], targets[1]]) {
+      button.focus()
+      fireEvent.click(button, { detail: 1 })
+      expect(input).toHaveFocus()
+      fireEvent.keyDown(document.activeElement!, { key: "Shift", shiftKey: true })
+      expect(input).toHaveFocus()
+    }
+    const history = screen.getByRole("button", { name: "History" })
+    history.focus()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(history).toHaveFocus()
+  })
+
   it("focuses only the clicked connected SSH terminal, including a repeated pointer click", async () => {
     const snapshot = workspaceSnapshotWithTwoSessions(host.id)
     bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], snapshot))
@@ -170,14 +193,21 @@ describe("desktop workspace shell", () => {
     const sessionId = workspace().activeSessionId!
     const target = terminalHarness.surfaces.get(sessionId)!
     const button = screen.getByRole("button", { name: "SSH G11" })
+    const history = screen.getByRole("button", { name: "History" })
+    // Supersede the click before React commits the new pane.
     button.focus()
-    fireEvent.click(button, { detail: 1 })
-    screen.getByRole("button", { name: "History" }).focus()
+    act(() => {
+      fireEvent.click(button, { detail: 1 })
+      history.focus()
+    })
     await new Promise(resolve => setTimeout(resolve, 0))
+    expect(history).toHaveFocus()
     expect(target.focus).not.toHaveBeenCalled()
     button.focus()
-    fireEvent.click(button, { detail: 1 })
-    act(() => sessionListener!({ kind: "state", sessionId, connectionId: "connection-1", channelGeneration: 1, state: "disconnected", reason: "cancelled" }))
+    act(() => {
+      fireEvent.click(button, { detail: 1 })
+      sessionListener!({ kind: "state", sessionId, connectionId: "connection-1", channelGeneration: 1, state: "disconnected", reason: "cancelled" })
+    })
     await waitFor(() => expect(workspace().sessions[0]?.state).toBe("disconnected"))
     fireEvent.click(button, { detail: 1 })
     await new Promise(resolve => setTimeout(resolve, 0))
@@ -199,8 +229,10 @@ describe("desktop workspace shell", () => {
     const menu = await screen.findByRole("menu")
     expect(menu).toHaveFocus()
     fireEvent.keyDown(menu, { key: "Escape" })
-    fireEvent.click(button, { detail: 1 })
-    openPaletteShortcut()
+    act(() => {
+      fireEvent.click(button, { detail: 1 })
+      openPaletteShortcut()
+    })
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(screen.getByRole("searchbox", { name: "Search commands" })).toHaveFocus()
     expect(target.focus).not.toHaveBeenCalled()

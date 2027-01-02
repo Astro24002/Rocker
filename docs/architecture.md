@@ -58,7 +58,7 @@ v0.9.1 主干在[表头识别](../electron/ssh/host-table.ts)时只检查首个�
 
 ## SSH 终端偏好
 
-侧栏[点击输入](design/specs/2027-01-02-terminal-click-focus.md)复用会话激活和终端命令表面。仅鼠标主键点击已连接 SSH 时请求聚焦，视图更新后检查按钮焦点、导航、会话 ID、通道代次及弹窗。键盘激活仍可继续在侧栏导航；不向 PTY 补发按键，不改变 SSH 租约。
+侧栏[点击输入](design/specs/2027-01-02-terminal-click-focus.md)复用会话激活和终端命令表面。仅鼠标主键点击已连接 SSH 时请求聚焦。[工作区焦点](../src/app/commands/use-workspace-focus.ts)在 React 提交目标终端的布局阶段消费一次请求，检查按钮焦点、导航、会话 ID、连接状态、通道代次及弹窗。切换不再等待定时器；校验失败即丢弃，不在重连后补聚焦。键盘激活仍可继续在侧栏导航；不向 PTY 补发按键，不改变 SSH 租约。
 
 - [主题目录](../src/shared/themes.ts)统一存储校验、IPC 和选择器。旧主题在读取时回退，原文件在下一次保存设置时更新。详见[森林主题设计](design/specs/2026-12-29-forest-ink.md)。
 - Forest [只描边常规字](design/specs/2026-12-29-forest-regular-ink.md)。DOM 回退按 `xterm-bold`、前景类名和内联 RGB 区分字形。WebGL 插件缺少公开的逐字形绘制入口，[构建适配](../build/terminal-ink.ts)只替换 addon-webgl 0.19 模块内两处字形缓存绘制调用，传入 `isBold()` 标记。升级依赖时须复查适配和 DOM 选择器，复验两种渲染路径。描边不参与测量，也不写入终端缓冲区。

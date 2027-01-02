@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useRef } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react"
 import type { CommandPaletteFocusRequest } from "../../features/commands/CommandPalette"
 import { isSshSession } from "../../features/terminal/session-state"
 import type { WorkspaceNavigation } from "../navigation/workspace-navigation"
 
-export function useWorkspaceFocus({ workspaceRef, activeNavigationRef }: WorkspaceNavigation, focusTerminal: (id: string) => boolean) {
+export function useWorkspaceFocus({ workspace, activeNav, workspaceRef, activeNavigationRef }: WorkspaceNavigation, focusTerminal: (id: string) => boolean) {
   const workspaceStageRef = useRef<HTMLDivElement>(null)
   const focusRestoreTimer = useRef<number | undefined>(undefined)
+  const clickedSession = useRef<{ id: string; generation: number; trigger: HTMLButtonElement } | undefined>(undefined)
   const cancelFocusRestore = useCallback(() => {
+    clickedSession.current = undefined
     if (focusRestoreTimer.current !== undefined) {
       window.clearTimeout(focusRestoreTimer.current)
       focusRestoreTimer.current = undefined
@@ -35,16 +37,23 @@ export function useWorkspaceFocus({ workspaceRef, activeNavigationRef }: Workspa
   }, [])
 
   const focusClickedSession = useCallback((id: string, trigger: HTMLButtonElement): void => {
+    cancelFocusRestore()
     const session = workspaceRef.current.sessions.find(candidate => candidate.id === id)
     if (!isSshSession(session) || session.state !== "connected") return
-    // Wait for the target pane to be visible. Never follow a later selection.
-    scheduleFocusRestore(() => {
-      if (document.activeElement !== trigger || workspaceRef.current.activeSessionId !== id) return
-      if (document.querySelector('[aria-modal="true"], dialog[open], [role="menu"], .terminal-search-overlay')) return
-      const current = workspaceRef.current.sessions.find(candidate => candidate.id === id)
-      if (isSshSession(current) && current.state === "connected" && current.channelGeneration === session.channelGeneration) focusCurrentTerminal()
-    })
-  }, [workspaceRef, scheduleFocusRestore, focusCurrentTerminal])
+    clickedSession.current = { id, generation: session.channelGeneration, trigger }
+  }, [workspaceRef, cancelFocusRestore])
+
+  // Consume the click in the commit that reveals xterm, before the next key event.
+  useLayoutEffect(() => {
+    const click = clickedSession.current
+    if (!click) return
+    clickedSession.current = undefined
+    if (activeNav !== "terminal" || workspace.activeSessionId !== click.id || document.activeElement !== click.trigger) return
+    const current = workspace.sessions.find(candidate => candidate.id === click.id)
+    if (!isSshSession(current) || current.state !== "connected" || current.channelGeneration !== click.generation) return
+    if (document.querySelector('[aria-modal="true"], dialog[open], [role="menu"], .terminal-search-overlay')) return
+    focusTerminal(click.id)
+  }, [workspace, activeNav, focusTerminal])
 
   const restorePaletteFocus = useCallback((request?: CommandPaletteFocusRequest): void => {
     if (!request) {
