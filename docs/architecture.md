@@ -44,6 +44,8 @@ PF 和 SFTP 申请工作区连接失败时，通过[共享错误处理](../elect
 
 ## Hosts 单文件导入
 
+v0.9.1 主干在[表头识别](../electron/ssh/host-table.ts)时只检查首个非空逻辑行。若引号外同时有逗号与制表符，分别按 CSV 和 TSV 解析表头，核对 `Label`、`Hostname/IP` 与列名唯一性。只有一种合法时采用该格式，两种都合法时按表头的物理起始行报错，防止凭据被映射到可见列。数据行仍按同一格式严格检查列数，不逐行猜测，不修剪凭据内容。
+
 [导入弹窗](../src/features/hosts/ImportHosts.tsx)通过 [IPC](../electron/ipc/host-import-handlers.ts) 选择一个文件。主进程执行[格式识别与源数据解析](../electron/ssh/host-import.ts)，表格凭据、备注、完整私钥路径不进预览，缺失的密钥需通过系统选择器替换。窗口与渲染代次绑定预览令牌，预览期间只保留文件引用、选择的路径和摘要。更换成功、取消或提交使旧令牌失效。
 
 主进程在串行队列内重新读取文件（含 OpenSSH Include），核对文件和已存主机摘要，用[共享规则](../src/shared/host-import.ts)复验选中行。新 ID 仅引用本批所选跳板，不因名称相似绑定本地主机。批量写入走 `HostStore.appendReviewed`、`CredentialVault.importValues` 与 `HostMutationJournal`，不引入新数据格式，不触发认证和信任变更。见[设计](design/specs/2026-12-29-rocker-import-hosts.md)。

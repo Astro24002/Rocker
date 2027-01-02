@@ -21,6 +21,11 @@ describe('host table boundaries', () => {
     }
   })
   it.each([
+    ['CSV', 'Label,\tHostname/IP,\tUsername,\tPassword\r\nLab,lab.example,user,fixture-value'],
+    ['CSV', 'Team\tName,Label,Hostname/IP,Username\r\nops,Lab,lab.example,user'],
+    ['CSV', '\r\n"Owner,Team",Label,\tHostname/IP,Username\r\nops,Lab,lab.example,user'],
+    ['TSV', 'Team,Name\tLabel\tHostname/IP\tUsername\r\nops\tLab\tlab.example\tuser'],
+    ['TSV', 'Team,Name\t"Label"\tHostname/IP\tUsername\r\nops\tLab\tlab.example\tuser'],
     ['CSV', '"Team\tName",Label,Hostname/IP,Username,Password\r\nops,Lab,lab.example,user,fixture-value'],
     ['CSV', '"Team""A\r\nB\tName",Label,Hostname/IP,Username\r\nops,Lab,lab.example,user'],
     ['CSV', '#,Label,Hostname/IP,Username\n1,Lab,lab.example,user'],
@@ -37,6 +42,11 @@ describe('host table boundaries', () => {
       expect(source.entries).toMatchObject([{ row: { host: 'lab.example', username: 'user' } }])
       expect(JSON.stringify(source.entries[0].row)).not.toContain('fixture-value')
     } finally { await rm(root, { recursive: true, force: true }) }
+  })
+  it('rejects headers that could map credentials under two different delimiters', () => {
+    const text = 'Label,Hostname/IP,Password,other\tLabel\tHostname/IP\tPassword\n'
+    expect(() => tableFormat(text)).toThrow('header at line 1')
+    expect(() => tableFormat('\uFEFF\r\n\r\n' + text)).toThrow('header at line 3')
   })
   it('does not shift credentials into preview fields or silently accept malformed input', () => {
     const header = 'Label,Hostname/IP,Username,Password\n'

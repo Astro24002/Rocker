@@ -34,6 +34,15 @@ import { ipcChannels } from "./bridge-contract"
 import { registerIpcHandlers, type IpcDependencies } from "./register"
 import { sameRuntimeOwner, type RuntimeOwner } from "../runtime/owner"
 import { HostStore } from "../storage/host-store"
+import { JsonVaultStore } from '../storage/credential-store'
+import { CredentialVault } from '../storage/credentials'
+import { createConnectionResolver } from '../ssh/connection-resolver'
+import { SshConnectionManager } from '../ssh/connection-manager'
+import { JsonHostKeyStore } from '../ssh/host-key-store'
+import { TerminalSessionManager } from '../ssh/terminal-session-manager'
+import { createSshTestServer, TEST_USERNAME } from '../ssh/test-fixtures/ssh-server'
+import { PortService } from '../ports/port-service'
+import { SftpManager } from '../sftp/sftp-manager'
 import type { HostPreview } from '../../src/shared/host-import'
 import { HostMutationJournal } from '../storage/host-mutation-journal'
 import { SettingsStore, defaultSettings } from "../storage/settings-store"
@@ -1306,6 +1315,82 @@ describe("registerIpcHandlers", () => {
     expect(JSON.stringify(result)).not.toContain('fixture-only')
     expect(harness.hosts.save).not.toHaveBeenCalled()
     expect(harness.credentials.set).not.toHaveBeenCalled()
+  })
+
+  it.for(['CSV', 'TSV'])('authenticates independently from a reopened %s import', { timeout: 15_000 }, async (format, { onTestFinished }) => {
+    const root = await mkdtemp(join(tmpdir(), 'rocker-import-login-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const password = ' fixture,"quoted"\tvalue '
+    const server = await createSshTestServer({
+      password, sftpFiles: { '/project/test.txt': 'ok' },
+      execOutput: 'LISTEN 0 128 127.0.0.1:3000 0.0.0.0:*\n'
+    })
+    onTestFinished(() => server.close())
+    const input = join(root, 'inventory.csv')
+    const header = 'Groups,Label,Tags,Notes,Hostname/IP,Protocol,Port,Username,Password,KeyPath,Passphrase'
+    const row = ['team', 'Lab', '', '说明', '127.0.0.1', 'ssh', server.port, TEST_USERNAME, `"${password.replaceAll('"', '""')}"`, '', '']
+    const delimiter = format === 'CSV' ? ',' : '\t'
+    const text = '\uFEFF' + header.replaceAll(',', format === 'CSV' ? ',\t' : delimiter) + '\r\n' + row.join(delimiter)
+    await writeFile(input, text)
+    const hostsPath = join(root, 'rocker.json'), vaultPath = join(root, 'vault.json')
+    const vault = () => new CredentialVault(new Map(), { encrypt: vi.fn(), decrypt: vi.fn() }, new JsonVaultStore(vaultPath))
+    const { dependencies: deps, settings } = createHarness()
+    settings.get.mockResolvedValue(defaultSettings)
+    deps.hosts = new HostStore(hostsPath)
+    deps.credentials = vault()
+    deps.hostChanges = new HostMutationJournal(root)
+    deps.mutations = new SerializedOperationQueue()
+    const hostKeys = new JsonHostKeyStore(join(root, 'host-keys.json'))
+    deps.hostKeys = hostKeys
+    await deps.credentials.enableVault('fixture vault password')
+    electron.dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [input] })
+    const dispose = registerIpcHandlers(deps)
+    const preview = await invokeFrom(21, ipcChannels.hostsImport) as HostPreview
+    expect(preview).toMatchObject({ type: format, rows: [{ name: 'Lab', hasPassword: true }] })
+    const saved = await invokeFrom(21, ipcChannels.hostsImportCommit, { token: preview.token, selected: preview.rows, includeCredentials: true })
+    expect(JSON.stringify([preview, saved])).not.toContain('quoted')
+    expect(server.connectionCount).toBe(0)
+    expect(await hostKeys.entries()).toEqual([])
+    expect(await readFile(input, 'utf8')).toBe(text)
+    for (const path of [hostsPath, vaultPath]) expect(await readFile(path, 'utf8')).not.toContain('quoted')
+    dispose()
+
+    deps.hosts = new HostStore(hostsPath)
+    deps.credentials = vault()
+    const [profile] = await deps.hosts.list()
+    expect(profile).toMatchObject({ host: '127.0.0.1', port: server.port, username: TEST_USERNAME, notes: '说明' })
+    const hostId = profile.id
+    const promptForHostKey = vi.fn(async () => true)
+    const connections = new SshConnectionManager({
+      resolve: createConnectionResolver({ hosts: deps.hosts, credentials: deps.credentials, settings: deps.settings, hostKeys }),
+      hostKeys, promptForHostKey
+    })
+    deps.connections = connections
+    deps.sessions = new TerminalSessionManager({ connections })
+    deps.ports = new PortService(connections)
+    deps.sftp = new SftpManager(connections)
+    const unregister = registerIpcHandlers(deps)
+    onTestFinished(async () => {
+      unregister()
+      await Promise.all([deps.sessions.releaseOwner(owner21), deps.ports.releaseOwner(owner21), deps.sftp.releaseOwner(owner21)])
+      await connections.releaseOwner(owner21)
+    })
+    const probe = () => invokeFrom(21, ipcChannels.hostsTestConnection, hostId)
+    await expect(probe()).resolves.toMatchObject({ status: 'failed', reason: 'configuration' })
+    expect(server.connectionCount).toBe(0)
+    await deps.credentials.unlockVault('fixture vault password')
+    await expect(probe()).resolves.toMatchObject({ status: 'reachable' })
+    await invokeFrom(21, ipcChannels.sessionOpen, { hostId, sessionId, cols: 80, rows: 24 })
+    await invokeFrom(21, ipcChannels.sessionClose, sessionId)
+    await invokeFrom(21, ipcChannels.portsOpenWorkspace, 'pf', hostId)
+    await expect(invokeFrom(21, ipcChannels.portsScan, { workspaceId: 'pf' })).resolves.toMatchObject([{ remotePort: 3000 }])
+    await invokeFrom(21, ipcChannels.portsCloseWorkspace, 'pf')
+    await invokeFrom(21, ipcChannels.sftpOpen, 'files', hostId)
+    await expect(invokeFrom(21, ipcChannels.sftpList, 'files', '/project')).resolves.toMatchObject({ entries: [{ name: 'test.txt' }] })
+    await invokeFrom(21, ipcChannels.sftpClose, 'files')
+    expect(promptForHostKey).toHaveBeenCalledOnce()
+    expect(server.connectionCount).toBe(4)
+    expect(connections.resourceSnapshot()).toMatchObject({ connections: 0, leases: 0, pendingRequests: 0 })
   })
 
   it.for(['default', 'opt-in', 'replace-key', 'rollback'])('isolates single-file imports and protects secrets: %s', async (mode, { onTestFinished }) => {

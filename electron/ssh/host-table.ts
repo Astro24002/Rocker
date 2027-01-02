@@ -20,6 +20,15 @@ export function tableFormat(text: string) {
   }
   if (!comma && !tab) return
   const first = source.slice(0, end)
+  if (comma && tab) {
+    // Tabs can be padding in a CSV header and commas can be part of TSV column names.
+    const header = text.slice(0, text.length - source.length + end).replace(/^\uFEFF/, '')
+    const csv = matchingHeader(header, ',')
+    const tsv = matchingHeader(header, '\t')
+    if (csv && tsv) throw new ConfigImportError(csv.line, 'header')
+    if (csv) return 'CSV'
+    if (tsv) return 'TSV'
+  }
   // A tab after an OpenSSH directive is whitespace, even for an alias named Label.
   if (/^(?:#|[a-z]+[=\s])/i.test(first)) {
     const hasLabel = /(?:^|[,\t]) *"?label"? *(?:[,\t]|$)/i.test(first)
@@ -27,6 +36,21 @@ export function tableFormat(text: string) {
     if (!hasLabel || !hasAddress) return
   }
   return tab ? 'TSV' : 'CSV'
+}
+
+function matchingHeader(text: string, delimiter: string) {
+  try {
+    const [header] = records(text, delimiter)
+    if (header && hostColumns(header.cells)) return header
+  } catch (error) {
+    // A quoted field in one dialect can be invalid under the other delimiter.
+    if (!(error instanceof ConfigImportError)) throw error
+  }
+}
+
+function hostColumns(cells: string[]) {
+  const columns = cells.map(value => value.trim().toLowerCase())
+  if (columns.includes('label') && columns.includes('hostname/ip') && new Set(columns).size === columns.length) return columns
 }
 
 function records(text: string, delimiter: string) {
@@ -65,10 +89,8 @@ function records(text: string, delimiter: string) {
 
 export function parseHostTable(text: string, type: 'CSV' | 'TSV', home = homedir()) {
   const [header, ...rows] = records(text.replace(/^\uFEFF/, ''), type === 'CSV' ? ',' : '\t')
-  const columns = header?.cells.map(value => value.trim().toLowerCase()) ?? []
-  if (!columns.includes('label') || !columns.includes('hostname/ip') || new Set(columns).size !== columns.length) {
-    throw new ConfigImportError(header?.line ?? 1, 'header')
-  }
+  const columns = header && hostColumns(header.cells)
+  if (!columns) throw new ConfigImportError(header?.line ?? 1, 'header')
   if (!rows.length) throw new ConfigImportError(1, 'count')
   return rows.map(({ line, cells }) => {
     // Never display a shifted column: an apparent user or address could be a password.

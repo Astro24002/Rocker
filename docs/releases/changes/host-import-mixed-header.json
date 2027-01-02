@@ -1,0 +1,8 @@
+{
+  "summary": "主机导入支持以制表符对齐 CSV 列名和含逗号的 TSV 列名。两种分隔符都能解析出有效表头时停止导入，避免错列。",
+  "code": ["electron/ssh/host-table.ts"],
+  "docs": ["docs/architecture.md", "docs/product-roadmap.md"],
+  "tests": ["electron/ssh/host-table.test.ts", "electron/ipc/register.test.ts"],
+  "verification": "2027-01-02，Linux，423fcff 基线。新增表头用例初测 3 项失败。导入后登录用例初测模拟信任未落盘，PF 额外建连，且测试超时参数类型错误。改用临时 JsonHostKeyStore 并修正测试参数后，6 个文件 187 项通过。合成 CSV 与 TSV 经 IPC 写入真实临时主机库与 Vault，重开后锁定不联网，解锁后连接测试、SSH、PF、SFTP 各自登录成功，信任仅确认一次，连接与租约归零。npm run verify 通过（1639 项通过，独立长测跳过，含类型、构建和历史存储），生产依赖审计 0。verify-openssh-local.mjs --agent --electron 通过，含 TSV 导入与 Vault 确认。",
+  "risk": "未使用用户原始文件或外部主机，Windows/macOS 原生选择器及系统凭据待验。表头有歧义时需要用户先修正源文件。无存储迁移，回退后恢复旧格式判定。"
+}
