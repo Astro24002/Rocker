@@ -69,6 +69,34 @@ it('allows an explicit empty code list for synchronized docs-only records', () =
   expect(checkChanges(changes, (path: string) => path === entryPath ? JSON.stringify(entryData) : 'content')).toEqual({ code: 0, records: 1 })
 })
 
+it('accepts implementation and test-only records together without exempting uncovered code', () => {
+  const { changes } = fixture()
+  const review = 'docs/releases/changes/auth-review.json'
+  const reviewTest = 'electron/ipc/register.test.ts'
+  const reviewDoc = 'docs/product-roadmap.md'
+  changes.set(review, 'A')
+  changes.set(reviewTest, 'M')
+  changes.set(reviewDoc, 'M')
+  const reviewRecord = { ...record, code: [], docs: [reviewDoc], tests: [reviewTest], summary: 'Authentication review' }
+  const check = () => checkChanges(changes, (path: string) => {
+    if (path === review) return JSON.stringify(reviewRecord)
+    if (path === entry) return JSON.stringify(record)
+    return 'content'
+  })
+  expect(check()).toEqual({ code: 1, records: 2 })
+  changes.delete(entry)
+  expect(check).toThrow(`No new docs/releases/changes/*.json covers ${code}`)
+})
+
+it.each([
+  [{ code: undefined }, 'code'], [{ code: null }, 'code'], [{ code: '' }, 'code'],
+  [{ code: [], docs: [] }, 'docs'], [{ code: [], tests: [] }, 'tests']
+] as const)('rejects incomplete maintenance records: %j', (fields, missing) => {
+  const changes = new Map([[entry, 'A'], [docs, 'M'], [tests, 'M']])
+  const read = (file: string) => file === entry ? JSON.stringify({ ...record, ...fields }) : 'content'
+  expect(() => checkChanges(changes, read)).toThrow(`${entry}: missing ${missing}`)
+})
+
 it.each(['design/specs', 'design/plans', 'archive/implementation-reports', 'superpowers/specs', 'releases'])(
   'does not count docs/%s as current documentation for an implementation change', folder => {
     const { changes, check } = fixture()

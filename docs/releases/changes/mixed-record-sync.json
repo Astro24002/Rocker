@@ -1,0 +1,8 @@
+{
+  "summary": "修复整版检查混合实现和纯测试记录时误报 missing code。每个变更的实现文件仍须由新增记录覆盖。",
+  "code": ["scripts/check-sync.mjs"],
+  "docs": ["docs/maintenance/change-policy.md"],
+  "tests": ["tests/change-sync.test.ts"],
+  "verification": "Linux，52b5f70 上 npm run check:sync -- 86684fb 误报 ssh-import-auth-review.json 缺失 code；首次回归 36 项中 1 项复现同一错误。修复后 36 项通过；npm run verify 通过（1654 项通过、1 项跳过，构建及 12 个历史版本存储兼容检查通过）。按 86684fb、v0.9.0、v0.8.1 复查通过。本地模拟新发布分支、RC 和正式标签的同步检查均通过；移除覆盖脚本的全部记录后均如期拦截。",
+  "risk": "仅调整仓库验证脚本，不修改产品逻辑、比较基线或发布流程。回退将恢复混合记录误报。"
+}
