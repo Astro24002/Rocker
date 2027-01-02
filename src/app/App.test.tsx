@@ -148,6 +148,64 @@ function openSearchShortcut(): void {
 }
 
 describe("desktop workspace shell", () => {
+  it("focuses only the clicked connected SSH terminal, including a repeated pointer click", async () => {
+    const snapshot = workspaceSnapshotWithTwoSessions(host.id)
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], snapshot))
+    render(<App />)
+    await waitFor(() => expect(workspace().sessions.filter(s => s.state === "connected")).toHaveLength(2))
+    const button = screen.getByRole("button", { name: "SSH G11 copy" })
+    const target = terminalHarness.surfaces.get(snapshot.sessions[1].sessionId)!
+    for (const count of [1, 2]) {
+      button.focus()
+      fireEvent.click(button, { detail: 1 })
+      await waitFor(() => expect(target.focus).toHaveBeenCalledTimes(count))
+    }
+    expect(terminalHarness.surfaces.get(snapshot.sessions[0].sessionId)!.focus).not.toHaveBeenCalled()
+  })
+
+  it("drops pending clicks when focus moves or the channel disconnects", async () => {
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
+    render(<App />)
+    await waitFor(() => expect(workspace().sessions[0]?.state).toBe("connected"))
+    const sessionId = workspace().activeSessionId!
+    const target = terminalHarness.surfaces.get(sessionId)!
+    const button = screen.getByRole("button", { name: "SSH G11" })
+    button.focus()
+    fireEvent.click(button, { detail: 1 })
+    screen.getByRole("button", { name: "History" }).focus()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(target.focus).not.toHaveBeenCalled()
+    button.focus()
+    fireEvent.click(button, { detail: 1 })
+    act(() => sessionListener!({ kind: "state", sessionId, connectionId: "connection-1", channelGeneration: 1, state: "disconnected", reason: "cancelled" }))
+    await waitFor(() => expect(workspace().sessions[0]?.state).toBe("disconnected"))
+    fireEvent.click(button, { detail: 1 })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(target.focus).not.toHaveBeenCalled()
+  })
+
+  it("keeps keyboard, menu and palette focus instead of redirecting input to SSH", async () => {
+    bridge.bootstrap.load.mockResolvedValue(bootstrapSnapshot([host], workspaceSnapshot(host.id)))
+    render(<App />)
+    await waitFor(() => expect(workspace().sessions[0]?.state).toBe("connected"))
+    const button = screen.getByRole("button", { name: "SSH G11" })
+    const target = terminalHarness.surfaces.get(workspace().activeSessionId!)!
+    button.focus()
+    fireEvent.click(button, { detail: 0 })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(button).toHaveFocus()
+    expect(target.focus).not.toHaveBeenCalled()
+    fireEvent.contextMenu(button)
+    const menu = await screen.findByRole("menu")
+    expect(menu).toHaveFocus()
+    fireEvent.keyDown(menu, { key: "Escape" })
+    fireEvent.click(button, { detail: 1 })
+    openPaletteShortcut()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(screen.getByRole("searchbox", { name: "Search commands" })).toHaveFocus()
+    expect(target.focus).not.toHaveBeenCalled()
+  })
+
   it("opens native settings without navigating away from a live terminal", async () => {
     const openSettings = vi.fn(async () => undefined)
     Object.assign(bridge.app, { openSettings })
