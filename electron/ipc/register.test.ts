@@ -103,6 +103,74 @@ describe("registerIpcHandlers", () => {
     expect(harness.sessions.terminalDirectory).toHaveBeenCalledExactlyOnceWith(sessionId, 3)
   })
 
+  it("cancels every pending SFTP lookup on close without reviving a reopened workspace", async () => {
+    const harness = createHarness()
+    let finish!: (hosts: { id: string }[]) => void
+    const lookup = new Promise<{ id: string }[]>(resolve => { finish = resolve })
+    harness.hosts.list.mockReturnValue(lookup)
+    harness.sessions.ownerForSession.mockReturnValue(owner21)
+    harness.sessions.hostIdForSession.mockReturnValue("host-a")
+    harness.sftp.open.mockResolvedValue({ state: "ready" })
+    registerIpcHandlers(harness.dependencies)
+
+    const requests = [undefined, "refresh", { sessionId, channelGeneration: 3 }].map(context =>
+      invokeFrom(21, ipcChannels.sftpOpen, "files", "host-a", context))
+    const outcomes = Promise.allSettled(requests)
+    const otherWindow = invokeFrom(22, ipcChannels.sftpOpen, "files", "host-a")
+    const otherPage = invokeFrom(21, ipcChannels.sftpOpen, "second", "host-a")
+    await invokeFrom(21, ipcChannels.sftpClose, "files")
+    expect(harness.hosts.list).toHaveBeenCalledTimes(5)
+    expect(harness.sftp.close).toHaveBeenCalledExactlyOnceWith("files", owner21)
+    expect(await outcomes).toEqual(requests.map(() => ({ status: "rejected", reason: expect.objectContaining({ reason: "cancelled" }) })))
+    harness.hosts.list.mockResolvedValue([{ id: "host-b" }])
+    await invokeFrom(21, ipcChannels.sftpOpen, "files", "host-b")
+    finish([{ id: "host-a" }])
+    await Promise.all([otherWindow, otherPage])
+    expect(harness.sessions.terminalDirectory).not.toHaveBeenCalled()
+    expect(harness.sftp.open.mock.calls).toEqual([
+      ["files", "host-b", owner21], ["files", "host-a", owner22], ["second", "host-a", owner21]
+    ])
+  })
+
+  it.each(["dispose", "replace"] as const)("blocks late SFTP host checks on IPC %s", async action => {
+    const harness = createHarness()
+    let finish!: () => void
+    harness.hosts.list.mockReturnValue(new Promise(resolve => { finish = () => resolve([{ id: "host-a" }]) }))
+    const dispose = registerIpcHandlers(harness.dependencies)
+    const opening = invokeFrom(21, ipcChannels.sftpOpen, "files", "host-a")
+    await Promise.resolve()
+    expect(harness.hosts.list).toHaveBeenCalledOnce()
+    if (action === "dispose") dispose()
+    else {
+      harness.windows.currentOwnerForWebContents.mockReturnValue(owner21Generation2)
+      await invokeFrom(21, ipcChannels.sftpClose, "files")
+    }
+    finish()
+    await expect(opening).rejects.toThrow(action === "dispose" ? "cancelled" : "replaced")
+    expect(harness.sftp.open).not.toHaveBeenCalled()
+  })
+
+  it.each(["authentication", "host-key-changed", "dns", "configuration", "cancelled", "unknown"] as const)(
+    "bounds PF and SFTP workspace connection failures to %s", async reason => {
+      const harness = createHarness()
+      harness.hosts.list.mockResolvedValue([{ id: "host-a" }])
+      harness.sessions.ownerForSession.mockReturnValue(owner21)
+      harness.sessions.hostIdForSession.mockReturnValue("host-a")
+      const detail = "private connection detail"
+      const error = Object.defineProperty(new Error(detail), "reason", { value: reason === "unknown" ? detail : reason })
+      harness.sftp.open.mockRejectedValue(error)
+      vi.mocked(harness.ports.openWorkspace).mockRejectedValue(error)
+      registerIpcHandlers(harness.dependencies)
+      await expect(invokeFrom(21, ipcChannels.portsOpenWorkspace, "pf", "host-a")).rejects.toMatchObject({ message: `PF connection failed: ${reason}` })
+      for (const context of [undefined, "refresh", { sessionId, channelGeneration: 1 }]) {
+        await expect(invokeFrom(21, ipcChannels.sftpOpen, "files", "host-a", context)).rejects.toMatchObject({ message: `SFTP connection failed: ${reason}` })
+      }
+      expect(harness.diagnostics.record.mock.calls).toEqual([
+        [{ category: "forwarding", action: "open-failed", reason }],
+        ...Array(3).fill([{ category: "connection", action: "sftp-open-failed", reason }])
+      ])
+    })
+
   it("routes output only to the session owner", () => {
     const harness = createHarness()
     registerIpcHandlers(harness.dependencies)
@@ -1851,6 +1919,7 @@ function createHarness() {
   const sftp = {
     dismissTransfer: vi.fn(),
     open: vi.fn(),
+    close: vi.fn(),
     rename: vi.fn(),
     move: vi.fn(),
     copyRemote: vi.fn(),

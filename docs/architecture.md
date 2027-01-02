@@ -18,6 +18,12 @@
 - [PF](../electron/ports/port-service.ts)：下次探测先恢复页面租约，再使用短期探测租约。探测完成只释放后者，不会因返回结果就关闭新连接，也不会自动重启失败的转发。
 - 同页并发恢复共用一次页面申请；关闭期间取消申请，不能复活旧页面或释放其他页面的租约。见[断线回环测试](../electron/ssh/workspace-recovery.integration.test.ts)。
 
+### SFTP 打开与关闭的顺序
+
+[SFTP IPC](../electron/ipc/sftp-handlers.ts) 在等待主机查询之前登记每次打开请求。关闭会立即取消同一窗口、渲染代次和工作区的全部待查请求。底层主机读取可继续完成，迟到结果不会查询终端目录或申请连接。重新打开同名页面使用新请求。注销 IPC 处理器时清理全部待查请求。查询通过后仍校验窗口归属，后续连接申请与取消沿用 `SftpManager`，不改变传输任务的生命周期。
+
+PF 和 SFTP 申请工作区连接失败时，通过[共享错误处理](../electron/ipc/guards.ts)仅返回固定说明和白名单分类。诊断分别记录 `forwarding/open-failed` 和 `connection/sftp-open-failed`。PF 探测在等待页面租约期间被关闭也归为 `cancelled`。这些处理不改变文件操作错误或连接测试结果。
+
 ### PF 探测失败与诊断
 
 [远程命令](../electron/ssh/remote-command.ts)在通道打开和结束时核对发起命令的 SSH 客户端实例。断线清理、同一连接 ID 下已换客户端的迟到回调都按 `network` 结束，丢弃已收到的部分输出。当前客户端返回 0 或省略退出码时接受输出。信号中断归为 `channel-error`，非零退出码归为 `command-failed`。

@@ -87,6 +87,17 @@ describe("PF workspace connections", () => {
     expect(connections.release).toHaveBeenLastCalledWith("lease-2")
   })
 
+  it("classifies a scan closed before its first await resumes as cancelled", async () => {
+    const { connections, ports } = setup()
+    await ports.openWorkspace("pf", "host", owner)
+    const scanning = ports.scanWorkspace("pf", owner)
+    const rejected = expect(scanning).rejects.toMatchObject({ reason: "cancelled" })
+    await ports.closeWorkspace("pf", owner)
+    await rejected
+    expect(connections.execOnConnection).not.toHaveBeenCalled()
+    expect(connections.release.mock.calls).toEqual([["lease-1"]])
+  })
+
   it("aborts an active scan on close, waits for its release, and does not run fallback", async () => {
     const { connections, ports } = setup()
     await ports.openWorkspace("pf", "host", owner)

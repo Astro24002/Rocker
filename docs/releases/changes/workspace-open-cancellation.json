@@ -1,0 +1,8 @@
+{
+  "summary": "关闭 SFTP 页面后，迟到的主机查询不再触发连接。PF 和 SFTP 打开工作区的连接错误按类别脱敏，PF 探测刚开始就关闭也会正确归为取消。",
+  "code": ["electron/ipc/forwarding-handlers.ts", "electron/ipc/guards.ts", "electron/ipc/register.ts", "electron/ipc/sftp-handlers.ts", "electron/ports/port-service.ts"],
+  "docs": ["docs/architecture.md", "docs/product-roadmap.md"],
+  "tests": ["electron/ipc/register.test.ts", "electron/ports/port-service.test.ts"],
+  "verification": "2027-01-02 Linux，基线 c28b468。首批 8 项回归失败，覆盖关闭与查询交错、错误原文透传和 PF 取消归属。追加的 IPC 注销用例首次失败，窗口代次隔离通过。修复后 7 个测试文件 186 项通过。npm run verify 通过（1631 通过，独立长测跳过，含类型、构建与历史存储检查），生产审计 0。60 秒 test:soak 重连 36 次，0 失败，资源回基线，不判断长期内存。verify-openssh-local.mjs --agent --electron 通过。",
+  "risk": "取消等待不终止底层主机读取。未在 Windows/macOS 或外部主机验证，无存储迁移或 IPC 参数变化，可整体回退。"
+}

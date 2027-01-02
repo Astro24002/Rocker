@@ -1,14 +1,18 @@
 import { lstat, readdir } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { app, BrowserWindow, dialog } from "electron"
+import { sameRuntimeOwner, type RuntimeOwner } from "../runtime/owner"
+import { cancelledFailure } from "../ssh/connection-failure"
 import type { SftpDirectory } from "../sftp/types"
 import { isDownloadName } from "../sftp/download-name"
 import { windowsLocations } from "../sftp/windows-locations"
 import { ipcChannels } from "./bridge-contract"
 import type { IpcDependencies, RegisterRequest } from "./dependencies"
-import { assertCurrentOwner, assertOwnedSession, currentOwnerForWebContents, assertId, isPlainRecord, requireHost } from "./guards"
+import { assertCurrentOwner, assertOwnedSession, currentOwnerForWebContents, assertId, isPlainRecord, requireHost, workspaceFailure } from "./guards"
 
-export function registerSftpHandlers(dependencies: IpcDependencies, handle: RegisterRequest): void {
+export function registerSftpHandlers(dependencies: IpcDependencies, handle: RegisterRequest): () => void {
+  // Before host validation finishes, SftpManager has no pending lease to cancel.
+  const lookups = new Set<{ owner: RuntimeOwner; workspaceId: string; cancel(): void }>()
   handle(ipcChannels.sftpListLocal, async (event, path: unknown, view: unknown) => {
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
     if (view !== undefined) {
@@ -24,10 +28,27 @@ export function registerSftpHandlers(dependencies: IpcDependencies, handle: Regi
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
     assertId(workspaceId, "SFTP workspace")
     assertId(hostId, "host")
-    await requireHost(dependencies, hostId)
+    let cancel!: () => void
+    const cancelled = new Promise<never>((_, reject) => { cancel = () => reject(cancelledFailure()) })
+    const lookup = { owner, workspaceId, cancel }
+    lookups.add(lookup)
+    try {
+      await Promise.race([requireHost(dependencies, hostId), cancelled])
+      if (!lookups.has(lookup)) throw cancelledFailure()
+    } finally {
+      lookups.delete(lookup)
+    }
     assertCurrentOwner(dependencies, owner)
-    if (terminal === undefined) return dependencies.sftp.open(workspaceId, hostId, owner)
-    if (terminal === "refresh") return dependencies.sftp.open(workspaceId, hostId, owner, "refresh")
+    const open = async () => {
+      try {
+        return terminal === "refresh"
+          ? await dependencies.sftp.open(workspaceId, hostId, owner, "refresh")
+          : await dependencies.sftp.open(workspaceId, hostId, owner)
+      } catch (error) {
+        throw workspaceFailure(dependencies, "sftp-open", error)
+      }
+    }
+    if (terminal === undefined || terminal === "refresh") return open()
     if (!isPlainRecord(terminal)) throw new Error("Invalid SFTP terminal")
     const { sessionId, channelGeneration } = terminal
     assertOwnedSession(dependencies, owner, sessionId)
@@ -36,7 +57,7 @@ export function registerSftpHandlers(dependencies: IpcDependencies, handle: Regi
       throw new Error("Invalid SFTP terminal")
     }
     const [info, initialDirectory] = await Promise.all([
-      dependencies.sftp.open(workspaceId, hostId, owner),
+      open(),
       dependencies.sessions.terminalDirectory(sessionId, channelGeneration)
     ])
     assertCurrentOwner(dependencies, owner)
@@ -45,6 +66,11 @@ export function registerSftpHandlers(dependencies: IpcDependencies, handle: Regi
   handle(ipcChannels.sftpClose, async (event, workspaceId: unknown) => {
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
     assertId(workspaceId, "SFTP workspace")
+    for (const lookup of lookups) {
+      if (lookup.workspaceId !== workspaceId || !sameRuntimeOwner(lookup.owner, owner)) continue
+      lookups.delete(lookup)
+      lookup.cancel()
+    }
     await dependencies.sftp.close(workspaceId, owner)
   })
   handle(ipcChannels.sftpList, async (event, workspaceId: unknown, path: unknown) => {
@@ -162,6 +188,10 @@ export function registerSftpHandlers(dependencies: IpcDependencies, handle: Regi
     assertId(taskId, "SFTP transfer")
     return dependencies.sftp.retryTransfer(taskId, owner)
   })
+  return () => {
+    for (const lookup of lookups) lookup.cancel()
+    lookups.clear()
+  }
 }
 
 async function listLocalDirectory(requestedPath: string | undefined): Promise<SftpDirectory> {

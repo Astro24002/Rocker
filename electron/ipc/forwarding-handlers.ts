@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto"
 import { shell } from "electron"
-import { sanitizeDiagnosticReason } from "../diagnostics/sanitize"
 import { sameRuntimeOwner, type RuntimeOwner } from "../runtime/owner"
 import type { ForwardingManager } from "../ports/forwarding-manager"
 import type { ForwardingProfileRequest, ForwardingProfileView, ForwardingSpec } from "../ports/types"
 import { ipcChannels } from "./bridge-contract"
 import type { IpcDependencies, RegisterRequest } from "./dependencies"
-import { assertCurrentOwner, currentOwnerForWebContents, assertOwnedConnection, assertOwnedForwarding, isNonBlankBoundedString, assertId, requireHost, isValidRemotePort, isRecord, isPlainRecord, isBoundedString } from "./guards"
+import { assertCurrentOwner, currentOwnerForWebContents, assertOwnedConnection, assertOwnedForwarding, isNonBlankBoundedString, assertId, requireHost, isValidRemotePort, isRecord, isPlainRecord, isBoundedString, workspaceFailure } from "./guards"
 
 export function registerForwardingHandlers(dependencies: IpcDependencies, handle: RegisterRequest): void {
   handle(ipcChannels.portsOpenWorkspace, async (event, workspaceId: unknown, hostId: unknown) => {
@@ -15,7 +14,11 @@ export function registerForwardingHandlers(dependencies: IpcDependencies, handle
     assertId(hostId, "host")
     // Resolve Host/credentials inside acquire, after registering the cancellable
     // workspace so a concurrent close cannot leave a late connection behind.
-    await dependencies.ports.openWorkspace(workspaceId, hostId, owner)
+    try {
+      await dependencies.ports.openWorkspace(workspaceId, hostId, owner)
+    } catch (error) {
+      throw workspaceFailure(dependencies, "pf-open", error)
+    }
   })
   handle(ipcChannels.portsCloseWorkspace, async (event, workspaceId: unknown) => {
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
@@ -33,10 +36,7 @@ export function registerForwardingHandlers(dependencies: IpcDependencies, handle
         ? await dependencies.ports.scanWorkspace(target, owner)
         : await dependencies.ports.scan(target)
     } catch (error) {
-      const reason = sanitizeDiagnosticReason(isRecord(error) ? error.reason : undefined) ?? "unknown"
-      dependencies.diagnostics.record({ category: "forwarding", action: "scan-failed", reason })
-      // Server errors may contain hostnames, account details or command output.
-      throw new Error(`Port scan failed: ${reason}`)
+      throw workspaceFailure(dependencies, "pf-scan", error)
     }
   })
   handle(ipcChannels.portsStart, (event, connectionId: unknown, spec: unknown) => {

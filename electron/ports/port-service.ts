@@ -76,7 +76,7 @@ export class PortService {
     // the workspace can cancel this command without stopping existing forwards.
     const scanning = (async () => {
       await this.ensureLease(record)
-      if (record.controller.signal.aborted) throw new Error("Port scan was cancelled")
+      if (record.controller.signal.aborted) throw new RemoteOperationError("Port scan was cancelled", "cancelled")
       const lease = await this.sessions.acquire({ hostId: record.hostId, owner, kind: "forward", signal: record.controller.signal })
       try {
         return await this.scan(lease.connectionId, { signal: record.controller.signal, timeoutMs: 10_000, maxOutputBytes: 1_048_576 })

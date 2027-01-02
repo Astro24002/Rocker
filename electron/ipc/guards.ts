@@ -1,7 +1,22 @@
 import { sameRuntimeOwner, type RuntimeOwner } from "../runtime/owner"
+import { sanitizeDiagnosticReason } from "../diagnostics/sanitize"
 import type { HostProfile } from "../storage/types"
 import { isValidSessionId, validateDimensions } from "./validation"
 import type { IpcDependencies } from "./dependencies"
+
+const workspaceFailures = {
+  "pf-open": { category: "forwarding", action: "open-failed", message: "PF connection failed" },
+  "pf-scan": { category: "forwarding", action: "scan-failed", message: "Port scan failed" },
+  "sftp-open": { category: "connection", action: "sftp-open-failed", message: "SFTP connection failed" }
+} as const
+
+export function workspaceFailure(dependencies: IpcDependencies, operation: keyof typeof workspaceFailures, error: unknown): Error {
+  // Never forward a server message, account name or command output across IPC.
+  const reason = sanitizeDiagnosticReason(isRecord(error) ? error.reason : undefined) ?? "unknown"
+  const { category, action, message } = workspaceFailures[operation]
+  dependencies.diagnostics.record({ category, action, reason })
+  return new Error(`${message}: ${reason}`)
+}
 
 export function normalizeDimensions(cols: unknown, rows: unknown): { cols: number; rows: number } {
   if (!validateDimensions(cols, rows)) throw new Error("Invalid terminal dimensions")
