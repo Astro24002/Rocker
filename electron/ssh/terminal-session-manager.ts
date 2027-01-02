@@ -266,7 +266,6 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
         await this.waitForRecovery(record)
         return
       }
-      if (isTerminalCancellation(error) || !this.isCurrent(record)) throw error
       await this.handleStartFailure(record, attempt, error)
       throw error
     }
@@ -649,7 +648,12 @@ export class TerminalSessionManager implements SessionCommandExecutor, Connectio
   }
 
   private async handleStartFailure(record: SessionRecord, attempt: TerminalAttempt, error: unknown): Promise<void> {
-    if (!this.isCurrent(record) || record.attempt !== attempt || error instanceof TerminalStartInvalidatedError || isTerminalCancellation(error)) return
+    if (!this.isCurrent(record) || record.attempt !== attempt || error instanceof TerminalStartInvalidatedError) return
+    if (isTerminalCancellation(error)) {
+      // A dismissed auth challenge can end acquisition before a lease exists.
+      if (this.isCurrentAttempt(record, attempt)) this.cancelReconnect(record.request.sessionId)
+      return
+    }
     record.recoveryDesired = false
     this.abortAttempt(attempt, "invalidated")
     record.output?.close()

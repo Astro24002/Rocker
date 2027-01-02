@@ -28,6 +28,7 @@ export interface ConnectionRecord {
   retryTimer?: number
   retryResolution?: AbortController
   retryAttempt: number
+  retryReason?: ConnectionFailureReason
   connectFailureReason?: ConnectionFailureReason
   connectPromise?: Promise<void>
   cancelConnect?: () => void

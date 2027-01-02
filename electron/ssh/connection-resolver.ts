@@ -98,15 +98,25 @@ export function createConnectionResolver(
             throwIfCancelled(request.signal)
             if (draft) return draft.credentials?.password
             const current = (await dependencies.hosts.list()).find(h => h.id === profile.id)
+            throwIfCancelled(request.signal)
             if (JSON.stringify(current) !== JSON.stringify(profile)) throw new Error('Host changed')
             return dependencies.credentials.get(profile.id, 'password')
           }
           target.fallbackLogin = {
             async load() {
-              previous = await (dependencies.serialize ? dependencies.serialize(read) : read())
-              return previous
+              // This deferred read runs after resolution, outside its error boundary.
+              try {
+                const saved = await (dependencies.serialize ? dependencies.serialize(read) : read())
+                throwIfCancelled(request.signal)
+                previous = saved
+                return saved
+              } catch {
+                throwIfCancelled(request.signal)
+                throw new ConnectionResolutionError('SSH fallback credential could not be resolved')
+              }
             },
             stage(password) {
+              throwIfCancelled(request.signal)
               login.passwordChange = { profile, previous, password }
               previous = undefined
             }

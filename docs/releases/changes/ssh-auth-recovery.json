@@ -1,0 +1,8 @@
+{
+  "summary": "修复取消认证后会话停在连接中、备用密码读取失败误报取消、持续重试改为最多八次后超限重试仍排队的问题。",
+  "code": ["electron/ssh/connection-resolver.ts", "electron/ssh/terminal-session-manager.ts", "electron/ssh/connection-record.ts", "electron/ssh/connection-retry.ts"],
+  "docs": ["docs/architecture.md"],
+  "tests": ["electron/ssh/connection-resolver.test.ts", "electron/ssh/terminal-session-manager.test.ts", "electron/ssh/connection-manager.test.ts", "electron/ssh/fallback-boundaries.integration.test.ts"],
+  "verification": "2027-01-02，Linux，基线 86684fb。首次定向 7 项中 6 项失败，修复后全部通过。与导入、IPC、启动联合复测 10 个文件 362 项通过，包含本机 ssh2 真实握手、取消后重连、测试连接和 PF/SFTP 租约认证，以及双窗口重试隔离。npm run verify 通过（1595 通过，独立长测跳过），生产审计 0。verify-openssh-local.mjs --agent --electron 回环通过，含密钥回退、Esc、MFA、双 PTY 和资源归零检查。",
+  "risk": "未验原生系统凭据、授权外部主机与实机断网。已启动的握手不因缩小次数上限而中断。未更改存储和 IPC，可独立回退该修复。"
+}

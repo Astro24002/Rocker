@@ -57,11 +57,14 @@ export class ConnectionRetry {
         ? Number.POSITIVE_INFINITY
         : 8
     this.maxRetryAttempts = maxRetryAttempts
-    if (maxRetryAttempts > 0) return
     for (const record of [...this.connections.values()]) {
       const retryHandshake = record.state === "connecting" && record.retryAttempt > 0
       if (record.state !== "retrying" && !retryHandshake) continue
-      this.actions.discard(record, "cancelled")
+      if (maxRetryAttempts === 0) this.actions.discard(record, "cancelled")
+      // A queued retry already counts towards the limit. Let an active handshake finish.
+      else if (record.state === "retrying" && record.retryAttempt > maxRetryAttempts) {
+        this.actions.discard(record, record.retryReason ?? "network")
+      }
     }
   }
 
@@ -74,6 +77,7 @@ export class ConnectionRetry {
     const attempt = record.retryAttempt + 1
     const delayMs = retryDelayMs(attempt, this.random)
     record.retryAttempt = attempt
+    record.retryReason = reason
     record.state = "retrying"
     let timerId = 0
     timerId = this.scheduler.schedule(delayMs, () => {

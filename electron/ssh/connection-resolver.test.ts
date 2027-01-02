@@ -140,6 +140,46 @@ describe("createConnectionResolver", () => {
       .rejects.toMatchObject({ reason: "configuration" })
   })
 
+  it.each(['edited', 'vault', 'cancelled-before-read', 'cancelled-after-read'] as const)(
+    'protects a confirmed fallback password during %s', async scenario => {
+      const dependencies = createDependencies()
+      const host = { ...profile, authMethod: 'privateKey' as const, identityFile: 'fixture-key' }
+      const controller = new AbortController()
+      dependencies.hosts.list = async () => [host]
+      const credentials = vi.spyOn(dependencies.credentials, 'get')
+      const resolved = await createConnectionResolver(dependencies)({
+        hostId: host.id, owner, kind: 'terminal', terminalLogin: {}, signal: controller.signal
+      })
+      expect(credentials.mock.calls).toEqual([[host.id, 'passphrase']])
+      dependencies.hosts.list = async () => {
+        if (scenario === 'cancelled-before-read') controller.abort()
+        return [scenario === 'edited' ? { ...host, username: 'other' } : host]
+      }
+      credentials.mockImplementation(async () => {
+        if (scenario === 'vault') throw new Error('sensitive vault detail')
+        if (scenario === 'cancelled-after-read') controller.abort()
+        return 'fixture-secret'
+      })
+      const pending = resolved.fallbackLogin!.load()
+      await expect(pending).rejects.toMatchObject({ reason: scenario.startsWith('cancelled') ? 'cancelled' : 'configuration' })
+      await expect(pending).rejects.not.toThrow('sensitive vault detail')
+      expect(credentials).toHaveBeenCalledTimes(['edited', 'cancelled-before-read'].includes(scenario) ? 1 : 2)
+    })
+
+  it('does not stage a new password after the requesting terminal has been cancelled', async () => {
+    const dependencies = createDependencies()
+    dependencies.hosts.list = async () => [{ ...profile, authMethod: 'privateKey', identityFile: 'fixture-key' }]
+    const controller = new AbortController()
+    const terminalLogin = {}
+    const resolved = await createConnectionResolver(dependencies)({
+      hostId: profile.id, owner, kind: 'terminal', terminalLogin, signal: controller.signal
+    })
+    await resolved.fallbackLogin!.load()
+    controller.abort()
+    expect(() => resolved.fallbackLogin!.stage('late')).toThrow('cancelled')
+    expect(terminalLogin).not.toHaveProperty('passwordChange')
+  })
+
   it("rejects an agent profile without an endpoint as configuration", async () => {
     vi.stubEnv("SSH_AUTH_SOCK", "")
     try {

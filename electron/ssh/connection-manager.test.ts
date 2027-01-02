@@ -956,6 +956,32 @@ describe("SshConnectionManager", () => {
     expect(manager.resourceSnapshot()).toMatchObject({ connections: 0, leases: 0, retryTimers: 0, connectingTransports: 0 })
   })
 
+  it.each([7, 8])('enforces the new retry limit after %i failed continuous retries', async attempts => {
+    const { clients, events, manager, request, scheduler, setConnectFailure } = createConnectionHarness({})
+    manager.updateRetryPolicy({ autoReconnect: true, reconnectMode: 'continuous' })
+    const terminal = await manager.acquire({ ...request, owner: owner11, kind: 'terminal' })
+    manager.retain(terminal.connectionId, owner11, 'forward')
+    const sibling = await manager.acquire({ ...request, owner: owner12, kind: 'sftp' })
+    setConnectFailure(Object.assign(new Error('lookup failed'), { code: 'EAI_AGAIN' }))
+    clients[0].emitter.emit('close')
+    for (let i = 0; i < attempts; i++) {
+      scheduler.fireNext()
+      await waitFor(() => scheduler.pendingTimers().length === 1)
+    }
+    manager.updateRetryPolicy({ autoReconnect: true, reconnectMode: 'limited' })
+    if (attempts === 7) {
+      expect(scheduler.pendingTimers()).toHaveLength(1)
+      scheduler.fireNext()
+      await waitFor(() => events.at(-1)?.kind === 'failed')
+    }
+    expect(scheduler.pendingTimers()).toHaveLength(0)
+    expect(events.at(-1)).toMatchObject({ kind: 'failed', connectionId: terminal.connectionId, reason: 'dns' })
+    expect(clients).toHaveLength(10)
+    expect(manager.resourceSnapshot()).toMatchObject({ connections: 1, leases: 1, retryTimers: 0 })
+    expect(manager.ownerForConnection(sibling.connectionId)).toEqual(owner12)
+    await manager.release(sibling.id)
+  })
+
   it("does not schedule a retry when automatic reconnect is disabled", async () => {
     const { clients, events, manager, request, scheduler } = createConnectionHarness({ maxRetryAttempts: 0 })
     await manager.acquire({ ...request, owner: owner11, kind: "terminal" })

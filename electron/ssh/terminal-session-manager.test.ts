@@ -216,6 +216,27 @@ describe("TerminalSessionManager", () => {
     expect(events.at(-1)).toMatchObject({ kind: "state", state: "connected", notice: "reconnected" })
   })
 
+  it('ends a cancelled login challenge on both open and manual retry without closing the session', async () => {
+    const cancelled = new ConnectionResolutionError('SSH interaction cancelled', 'cancelled')
+    const { sessions, events, transport } = createSessionHarness({ resolveFailures: [cancelled, cancelled] })
+    const sessionId = '11111111-1111-4111-8111-111111111111'
+    try {
+      for (const attempt of [1, 2]) {
+        const pending = attempt === 1
+          ? sessions.open({ sessionId, hostId: 'host-a', cols: 80, rows: 24, owner: owner7 })
+          : sessions.reconnect(sessionId)
+        await expect(pending).rejects.toMatchObject({ reason: 'cancelled' })
+        expect(events.at(-1)).toMatchObject({ kind: 'state', state: 'disconnected', reason: 'cancelled' })
+        expect(events.filter(e => e.kind === 'state' && e.state === 'disconnected')).toHaveLength(attempt)
+        expect(sessions.activeSessions()).toEqual([])
+        expect(sessions.resourceSnapshot()).toMatchObject({ sessions: 1, activeAttempts: 0, recoveryWaiters: 0 })
+        expect(transport.connections.resourceSnapshot()).toMatchObject({ connections: 0, leases: 0, retryTimers: 0 })
+      }
+      await sessions.reconnect(sessionId)
+      expect(events.at(-1)).toMatchObject({ kind: 'state', state: 'connected' })
+    } finally { await sessions.close(sessionId) }
+  })
+
   it("releases a lease acquired after its logical session was closed", async () => {
     const { sessions, transport } = createSessionHarness({ deferConnectionResolution: true })
     const sessionId = "11111111-1111-4111-8111-111111111111"
