@@ -1,0 +1,67 @@
+{
+  "version": "0.9.0",
+  "blockers": [],
+  "review": {
+    "base": "233e9c8dde5b735bd66740b0120f18e90992390b",
+    "scope": "相对 v0.8.1 核对 48 份变更记录。RC11 后 #19 关闭 SFTP 断线悬挂 F04，#20 修复 SSH 点击聚焦 T01。#21 同步主干。",
+    "regression": "发布线 CI 53237762569 通过。Linux 回环、两条 PTY、断线重试及 6 组浏览器复核见 terminal-click-focus、sftp-disconnect 记录。1580 项通过，另有 1 项独立长测。此前 Wine 五组通过，本轮 Wine 初始化失败，未计入通过。",
+    "audit": "生产依赖审计为 0 项；打包链仍有 1 高、6 中告警，使用隔离环境和可信构建输入。 tar@7.5.24 高危；minimatch 及依赖链 @electron/universal、app-builder-lib、dmg-builder、electron-builder、electron-builder-squirrel-windows 中危。",
+    "advisories": {
+      "tar": [
+        "GHSA-25mm-r35j-6hgm",
+        "GHSA-mhqm-9wj8-w7r4",
+        "GHSA-jmj2-9c5q-vw73",
+        "GHSA-hqgx-p3r3-2cfg",
+        "GHSA-gvrf-jx37-rjv5",
+        "GHSA-6wwr-g865-f46r",
+        "GHSA-4pf9-5fpx-xmr6",
+        "GHSA-3wwj-8j6r-q339",
+        "GHSA-98v3-7xjr-fg83",
+        "GHSA-wpwg-r92p-fjjh",
+        "GHSA-rgjp-p5j7-w36x",
+        "GHSA-qv2w-fc3h-pm27",
+        "GHSA-p96f-8xj2-g85p",
+        "GHSA-mpg7-vg3p-wc3m",
+        "GHSA-ffhw-4r4q-5cwv",
+        "GHSA-7c32-79xj-j3jp",
+        "GHSA-72fp-85cc-g945",
+        "GHSA-xm6h-2993-3ch9",
+        "GHSA-9hmx-4f52-v64x",
+        "GHSA-5qxq-cgm8-6j7r",
+        "GHSA-343g-5v7x-x325",
+        "GHSA-9239-v992-p74f",
+        "GHSA-hjrx-998g-jwmr",
+        "GHSA-9pfw-68pj-348w",
+        "GHSA-2h56-6pjq-xv8m",
+        "GHSA-5vw7-xqq4-x9hg",
+        "GHSA-5mp5-f8vr-fwgg",
+        "GHSA-qm2x-gh7j-rqqf",
+        "GHSA-8282-h5g3-523j",
+        "GHSA-844h-fxvq-x544",
+        "GHSA-p4w4-63wp-74wq",
+        "GHSA-fv35-hr65-fh5c",
+        "GHSA-q375-c72j-q2hj"
+      ],
+      "minimatch": [
+        "GHSA-g3hv-75wg-m249",
+        "GHSA-c859-jr93-m5j4"
+      ]
+    },
+    "soak": "正式标签 30 分钟同进程 SSH 测试、日志校验、双平台制品及全部自动门禁通过后才可正式发布。"
+  },
+  "windows": {
+    "status": "EXCEPTION",
+    "evidence": "2027-01-02 维护者在本次发布确认中仅为 v0.9.0 正式版批准Windows 安装升级、桌面交互及负载例外及公开披露；不豁免自动门禁和 30 分钟长测。",
+    "disclosure": "Windows x64/ARM64 原生安装、UAC、多用户、跨盘升级、回退、数据保留、空配置首启、多屏与盘符仍待实机验收。Wine 合成文件测试不能替代原生验收。"
+  },
+  "macos": {
+    "status": "EXCEPTION",
+    "evidence": "2027-01-02 维护者在本次发布确认中仅为 v0.9.0 正式版批准macOS 原生验收和签名公证例外及公开披露；不豁免自动门禁和 30 分钟长测。",
+    "disclosure": "macOS 安装、升级和回退仍待实机验收，安装包未经 Developer ID 签名和公证。"
+  },
+  "externalHosts": {
+    "status": "EXCEPTION",
+    "evidence": "2027-01-02 维护者在本次发布确认中仅为 v0.9.0 正式版批准实际 OpenCode、外部主机及打包链风险例外及公开披露；不豁免自动门禁和 30 分钟长测。",
+    "disclosure": "实际 OpenCode、授权外部主机间的传输尚未验收。断线可能残留隐藏的 .part 暂存文件。前台终端可通过 OSC 52 无提示覆盖本机剪贴板，粘贴前请核对内容。"
+  }
+}
