@@ -4,6 +4,18 @@ import type { SFTPWrapper } from "ssh2"
 import { SftpCleanupError, sftpOperation, trackSftpClosure } from "./sftp-operation"
 
 describe("SFTP operation settlement", () => {
+  it.each(["end", "close", "error"])("does not issue cleanup requests after a tracked channel reports %s", async event => {
+    const channel = new EventEmitter() as SFTPWrapper
+    const close = trackSftpClosure(channel)
+    channel.emit(event, new Error("lost transport"))
+    const start = vi.fn((done: (error: Error | null, value: string) => void) => done(null, "unexpected"))
+    await expect(sftpOperation<string>(channel, undefined, start)).rejects.toThrow("channel closed")
+    expect(start).not.toHaveBeenCalled()
+    if (event !== "close") channel.emit("close")
+    await close()
+    expect(channel.eventNames()).toEqual([])
+  })
+
   it.each(["end", "close", "error"])("settles on %s without an operation callback and ignores a late callback", async (event) => {
     const emitter = new EventEmitter()
     const channel = emitter as SFTPWrapper
