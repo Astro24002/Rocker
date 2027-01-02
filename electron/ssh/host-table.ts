@@ -4,10 +4,29 @@ import { ConfigImportError } from './config-import'
 import type { ImportRow } from '../../src/shared/host-import'
 
 export function tableFormat(text: string) {
-  const first = text.trimStart().split(/[\r\n]/, 1)[0]
-  if (/^(#|[a-z]+(?:\s*=\s*|\s+))/i.test(first) && !/(?:^|[,\t])\s*"?(?:label|hostname\/ip)"?\s*(?:[,\t]|$)/i.test(first)) return
-  if (first.includes('\t')) return 'TSV'
-  if (first.includes(',')) return 'CSV'
+  const source = text.trimStart()
+  // A quoted header can contain both delimiters, escaped quotes and newlines.
+  let quoted = false
+  let comma = false
+  let tab = false
+  let end = 0
+  for (; end < source.length; end++) {
+    const char = source[end]
+    if (char === '"') quoted = !quoted
+    if (quoted) continue
+    if (char === '\r' || char === '\n') break
+    if (char === ',') comma = true
+    if (char === '\t') tab = true
+  }
+  if (!comma && !tab) return
+  const first = source.slice(0, end)
+  // A tab after an OpenSSH directive is whitespace, even for an alias named Label.
+  if (/^(?:#|[a-z]+[=\s])/i.test(first)) {
+    const hasLabel = /(?:^|[,\t]) *"?label"? *(?:[,\t]|$)/i.test(first)
+    const hasAddress = /(?:^|[,\t]) *"?hostname\/ip"? *(?:[,\t]|$)/i.test(first)
+    if (!hasLabel || !hasAddress) return
+  }
+  return tab ? 'TSV' : 'CSV'
 }
 
 function records(text: string, delimiter: string) {

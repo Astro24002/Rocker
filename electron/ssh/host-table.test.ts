@@ -20,6 +20,24 @@ describe('host table boundaries', () => {
       expect(tableFormat(first)).toBeUndefined()
     }
   })
+  it.each([
+    ['CSV', '"Team\tName",Label,Hostname/IP,Username,Password\r\nops,Lab,lab.example,user,fixture-value'],
+    ['CSV', '"Team""A\r\nB\tName",Label,Hostname/IP,Username\r\nops,Lab,lab.example,user'],
+    ['CSV', '#,Label,Hostname/IP,Username\n1,Lab,lab.example,user'],
+    ['TSV', '"Team,Name"\tLabel\tHostname/IP\tUsername\tPassword\r\nops\tLab\tlab.example\tuser\tfixture-value'],
+    ['OpenSSH', 'Host\tLabel\n  HostName lab.example\n  User user'],
+    ['OpenSSH', '# Label,Hostname/IP,Username\nHost Lab\n  HostName lab.example\n  User user']
+  ])('recognizes %s without treating quoted delimiters, aliases or comments as headers', async (type, text) => {
+    const root = await mkdtemp(join(tmpdir(), 'host-format-'))
+    try {
+      const file = join(root, 'input')
+      await writeFile(file, '\uFEFF' + text)
+      const source = await readHostImport(file)
+      expect(source.type).toBe(type)
+      expect(source.entries).toMatchObject([{ row: { host: 'lab.example', username: 'user' } }])
+      expect(JSON.stringify(source.entries[0].row)).not.toContain('fixture-value')
+    } finally { await rm(root, { recursive: true, force: true }) }
+  })
   it('does not shift credentials into preview fields or silently accept malformed input', () => {
     const header = 'Label,Hostname/IP,Username,Password\n'
     const [bad] = parseHostTable(header + 'Lab,localhost,shifted', 'CSV')

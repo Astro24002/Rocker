@@ -1,0 +1,8 @@
+{
+  "summary": "修复导入时 CSV 引号内制表符及部分 OpenSSH 注释、别名被误认为表头的问题。",
+  "code": ["electron/ssh/host-table.ts"],
+  "docs": ["docs/product-roadmap.md"],
+  "tests": ["electron/ssh/host-table.test.ts"],
+  "verification": "2027-01-02，Linux，86684fb 基线。host-table 首次 8 项中 3 项在第 1 行报 quotes 或 header。修复后导入相关 141 项通过；追加跨行表头与序号列后，联合复测 10 个文件 362 项通过。npm run verify 通过（1595 通过，独立长测跳过）；Electron 回环 ROCKER_HOST_IMPORT 通过，覆盖 TSV、编辑、重命名、确认与凭据库。",
+  "risk": "验证使用临时 UTF-8 合成文件，不代表原生选择器或用户实际文件已验。未扩展支持的文件格式或修改存储，回退只影响新导入。"
+}
