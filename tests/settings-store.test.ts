@@ -18,6 +18,19 @@ describe("desktop settings", () => {
     expect(await store.get()).toMatchObject({ locale: "zh-CN", sidebarWidth: 320 })
   })
 
+  it("preserves v0.9.0 terminal preferences across a restart and an unrelated settings write", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "rocker-settings-"))
+    temporaryPaths.push(directory)
+    const path = join(directory, "settings.json")
+    const terminal = { copyOnSelect: false, detectHostOs: false, keepaliveSeconds: 0, terminalType: "vt100" } as const
+    await new SettingsStore(path).update(terminal)
+
+    const reopened = new SettingsStore(path)
+    expect(await reopened.get()).toMatchObject(terminal)
+    await reopened.update({ sidebarFontSize: 12 })
+    expect(await new SettingsStore(path).get()).toMatchObject({ ...terminal, sidebarFontSize: 12 })
+  })
+
   it("serializes concurrent updates without losing fields", async () => {
     const directory = await mkdtemp(join(tmpdir(), "rocker-settings-"))
     temporaryPaths.push(directory)

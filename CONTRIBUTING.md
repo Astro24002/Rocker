@@ -57,7 +57,9 @@
 
 更新依赖时使用 `--registry=https://registry.npmjs.org`，锁文件保留官方源地址及完整性哈希，不提交本地镜像地址。用干净目录验证 `npm ci`，检查被阻止的安装脚本及可选原生模块；不要全局放开远程下载或安装脚本。打包器的临时版本覆盖见[发布手册](docs/maintenance/release-process.md)。
 
-存储测试使用历史标签中的源码和临时数据。如缺少历史，先检查 `git rev-parse --is-shallow-repository`；浅克隆执行 `git fetch --unshallow --tags origin`，完整仓库只需 `git fetch --tags origin`。若标签冲突，停下核对来源，不强制覆盖。
+`npm run test:storage` 使用历史标签源码和临时 JSON，覆盖 v0.7.2、v0.8.0、v0.8.1 RC4–12、v0.8.1 和 v0.9.0。当前版本写入后，旧版读取并改写，再由当前版本重读。v0.9.0 必须保留选中复制、系统探测、保活间隔和终端类型的自定义值；更早的版本重写时不保留这些字段。此检查不运行安装器或系统凭据服务。
+
+如缺少历史，先检查 `git rev-parse --is-shallow-repository`；浅克隆执行 `git fetch --unshallow --tags origin`，完整仓库只需 `git fetch --tags origin`。若标签冲突，停下核对来源，不强制覆盖。
 
 Electron 回环验收把 DOM 条件与异步 IPC 分开。`waitForFunction` 只检查同步条件；等待历史、主机或传输状态时，用 `scripts/verify-electron-local.mjs` 的 `waitForBridge` 串行读取实际结果。条件要明确返回 `true`；IPC 异常立即报告，未满足或请求悬挂默认 10 秒失败。不要用固定休眠代替结果检查。
 

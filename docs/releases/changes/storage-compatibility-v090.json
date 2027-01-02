@@ -1,0 +1,8 @@
+{
+  "summary": "将 v0.9.0 纳入默认历史存储往返验证，要求回退和重新升级后保留四项非默认终端设置。",
+  "code": ["scripts/verify-storage-compatibility.mjs"],
+  "docs": ["CONTRIBUTING.md", "docs/product-roadmap.md"],
+  "tests": ["tests/settings-store.test.ts"],
+  "verification": "Linux，bf753da 首次单独加载 v0.9.0 标签时旧读者断言失败：脚本误以为终端设置会重置。按该版支持的字段修正预期后，40 项设置测试通过，逐项模拟回退重置均被拦截。npm run verify 通过（1655 项通过、独立长测 1 项跳过、构建通过），13 个历史版本各 8 个存储往返、中断与冲突导入通过。",
+  "risk": "仅扩展验证范围，依赖本地存在 v0.9.0 标签。不改客户端或存储格式。回退将失去上一正式版覆盖；测试不替代 Windows/macOS 安装回退或系统凭据验收。"
+}
