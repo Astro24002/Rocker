@@ -1,0 +1,8 @@
+{
+  "summary": "关闭 SSH 会话时取消仍在查主机或密钥的打开请求，防止迟到的结果发起连接。其他窗口、同主机其他终端和重新打开的会话不受影响。",
+  "code": ["electron/ipc/sessions-handlers.ts", "electron/ipc/identity-handlers.ts", "electron/ipc/register.ts"],
+  "docs": ["docs/architecture.md", "docs/product-roadmap.md"],
+  "tests": ["electron/ipc/register.test.ts", "electron/application/startup.integration.test.ts"],
+  "verification": "2027-01-02 Linux，db0e324 基线新增 3 项初测均失败：读取主机和密钥时关闭报会话不存在，注销 IPC 后旧请求仍打开。修复并扩充后，IPC、启动集成和终端管理器共 200 项通过。主进程回环测试确认取消后无历史和网络连接，同 ID 重开建立一条连接，关闭后远端 shell 归零。npm run verify 通过（1645 项通过，独立长测跳过，含类型、构建和历史存储），生产依赖审计 0。verify-openssh-local.mjs --agent --electron 通过，覆盖首登、已配置密钥、双 PTY 和窗口隔离。",
+  "risk": "已发出的存储读取不强制中断，取消后丢弃结果。不改 IPC 协议或持久化格式。回退会恢复关闭与查询的竞态。Windows/macOS 原生凭据及外部主机未验。"
+}

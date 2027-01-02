@@ -9,10 +9,12 @@ import { ipcChannels, type HostSaveRequest } from './bridge-contract'
 import type { IpcDependencies, RegisterRequest } from './dependencies'
 import { assertCurrentOwner, assertId, currentOwnerForWebContents, isBoundedString, isNonBlankBoundedString, isPlainRecord, requireHost } from './guards'
 
-export async function resolveIdentity(deps: IpcDependencies, request: HostSaveRequest): Promise<HostSaveRequest> {
+export async function resolveIdentity(deps: IpcDependencies, request: HostSaveRequest, assertActive?: () => void): Promise<HostSaveRequest> {
   const { profile } = request
   if (profile.keyId === undefined) return request
+  assertActive?.()
   const identity = (await deps.hosts.identities()).find(key => key.id === profile.keyId)
+  assertActive?.()
   if (!identity || profile.authMethod !== 'privateKey') throw new Error('Key is unavailable')
   const passphrase = await deps.credentials.get(identity.id, 'identityPassphrase')
   return {

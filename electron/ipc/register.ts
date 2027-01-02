@@ -27,7 +27,7 @@ export function registerIpcHandlers(dependencies: IpcDependencies): () => void {
 
   try {
     registerHostsHandlers(dependencies, handle)
-    registerSessionsHandlers(dependencies, handle)
+    cleanups.push(registerSessionsHandlers(dependencies, handle))
     cleanups.push(registerSftpHandlers(dependencies, handle))
     registerForwardingHandlers(dependencies, handle)
     registerBootstrapHandlers(dependencies, handle)

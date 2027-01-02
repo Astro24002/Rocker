@@ -411,6 +411,72 @@ describe("registerIpcHandlers", () => {
     expect(JSON.stringify(harness.diagnostics.record.mock.calls)).not.toContain("private-target")
   })
 
+  it('cancels saved and restoring SSH lookups before close returns, without affecting siblings or a reopen', async () => {
+    const { dependencies, hosts, sessions } = createHarness()
+    let finish!: () => void
+    hosts.list.mockReturnValue(new Promise(resolve => { finish = () => resolve([{ id: 'host-a' }]) }))
+    registerIpcHandlers(dependencies)
+    const request = { sessionId, hostId: 'host-a', cols: 80, rows: 24 }
+    const siblingId = '33333333-3333-4333-8333-333333333333'
+    const stale = Promise.allSettled([invokeFrom(21, ipcChannels.sessionOpen, request),
+      invokeFrom(21, ipcChannels.sessionOpen, { ...request, restorePriority: 'active' })])
+    const sibling = invokeFrom(21, ipcChannels.sessionOpen, { ...request, sessionId: siblingId })
+    await expect(invokeFrom(22, ipcChannels.sessionClose, sessionId)).rejects.toThrow()
+    await invokeFrom(21, ipcChannels.sessionClose, sessionId)
+    expect(await stale).toEqual([0, 1].map(() => ({ status: 'rejected', reason: expect.objectContaining({ reason: 'cancelled' }) })))
+    expect(sessions.close).not.toHaveBeenCalled()
+    hosts.list.mockResolvedValue([{ id: 'host-b' }])
+    await invokeFrom(21, ipcChannels.sessionOpen, { ...request, hostId: 'host-b' })
+    finish()
+    await sibling
+    expect(sessions.open.mock.calls).toEqual([
+      [{ ...request, hostId: 'host-b', owner: owner21 }], [{ ...request, sessionId: siblingId, owner: owner21 }]
+    ])
+  })
+
+  it.each(['queue', 'identity', 'passphrase'] as const)('stops first login when closed during key lookup: %s', async stage => {
+    const { dependencies, hosts, sessions, credentials } = createHarness()
+    let finish!: () => void
+    const blocked = new Promise<void>(resolve => { finish = resolve })
+    const key = { id: 'named', path: '/fixture/key' }
+    dependencies.mutations = new SerializedOperationQueue()
+    if (stage === 'queue') void dependencies.mutations.run(() => blocked)
+    hosts.identities.mockImplementation(async () => {
+      if (stage === 'identity') await blocked
+      return [key]
+    })
+    credentials.get.mockReturnValue(blocked)
+    registerIpcHandlers(dependencies)
+    const profile = { ...configurationSnapshot().hosts[0], id: connectionId, authMethod: 'privateKey', keyId: key.id }
+    const opening = invokeFrom(21, ipcChannels.sessionOpen, {
+      sessionId, hostId: profile.id, cols: 80, rows: 24, firstLogin: { profile }
+    })
+    await flush()
+    expect(hosts.identities).toHaveBeenCalledTimes(stage === 'queue' ? 0 : 1)
+    expect(credentials.get).toHaveBeenCalledTimes(stage === 'passphrase' ? 1 : 0)
+    await invokeFrom(21, ipcChannels.sessionClose, sessionId)
+    await expect(opening).rejects.toMatchObject({ reason: 'cancelled' })
+    finish()
+    await dependencies.mutations.run(async () => undefined)
+    expect(hosts.identities).toHaveBeenCalledTimes(stage === 'queue' ? 0 : 1)
+    expect(credentials.get).toHaveBeenCalledTimes(stage === 'passphrase' ? 1 : 0)
+    expect(sessions.open).not.toHaveBeenCalled()
+    expect(hosts.save).not.toHaveBeenCalled()
+  })
+
+  it('discards SSH lookups when IPC is disposed even if the host list resolves in the same turn', async () => {
+    const { dependencies, hosts, sessions } = createHarness()
+    let finish!: () => void
+    hosts.list.mockReturnValue(new Promise(resolve => { finish = () => resolve([{ id: 'host-a' }]) }))
+    const dispose = registerIpcHandlers(dependencies)
+    const opening = invokeFrom(21, ipcChannels.sessionOpen, { sessionId, hostId: 'host-a', cols: 80, rows: 24 })
+    await Promise.resolve()
+    finish()
+    dispose()
+    await expect(opening).rejects.toMatchObject({ reason: 'cancelled' })
+    expect(sessions.open).not.toHaveBeenCalled()
+  })
+
   it("rejects session open when the renderer owner changes while hosts are listed", async () => {
     const harness = createHarness()
     let resolveHosts!: (hosts: HostProfile[]) => void
@@ -1970,7 +2036,7 @@ function createHarness() {
   const mutations = { run: vi.fn(async <T>(operation: () => Promise<T> | T) => operation()) }
   const configuration = { preview: vi.fn(), import: vi.fn() }
   const createConfigurationExportSnapshot = vi.fn()
-  const hosts = { list: vi.fn().mockResolvedValue([]), save: vi.fn(), saveRedacted: vi.fn(), duplicate: vi.fn(), setFavorite: vi.fn(), remove: vi.fn(), importOpenSSHConfig: vi.fn(), loadWithStatus: vi.fn() }
+  const hosts = { list: vi.fn().mockResolvedValue([]), identities: vi.fn(), save: vi.fn(), saveRedacted: vi.fn(), duplicate: vi.fn(), setFavorite: vi.fn(), remove: vi.fn(), importOpenSSHConfig: vi.fn(), loadWithStatus: vi.fn() }
   const forwardingProfiles = {
     list: vi.fn(async (_hostId?: string) => [] as ForwardingProfile[]),
     get: vi.fn(async (_id: string) => undefined as ForwardingProfile | undefined),

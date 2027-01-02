@@ -1,13 +1,16 @@
 import { sameRuntimeOwner, type RuntimeOwner } from "../runtime/owner"
+import { cancelledFailure } from '../ssh/connection-failure'
 import { ipcChannels, type HostSaveRequest, type SessionLaunchRequest, type SessionOpenRequest } from "./bridge-contract"
 import { assertHostProfile, saveHost } from "./hosts-handlers"
 import { resolveIdentity } from './identity-handlers'
 import { hostNameKey, normalizeHostProfile } from "../storage/host-store"
 import { isValidSessionId, validateTerminalData } from "./validation"
 import type { IpcDependencies, RegisterRequest } from "./dependencies"
-import { normalizeDimensions, currentOwnerForWebContents, assertCurrentOwner, assertOwnedSession, isNonBlankBoundedString, assertId, isRecord, isPlainRecord, isBoundedString } from "./guards"
+import { normalizeDimensions, currentOwnerForWebContents, assertCurrentOwner, assertOwnedSession, isNonBlankBoundedString, assertId, isRecord, isPlainRecord, isBoundedString, requireHost } from "./guards"
 
-export function registerSessionsHandlers(dependencies: IpcDependencies, handle: RegisterRequest): void {
+export function registerSessionsHandlers(dependencies: IpcDependencies, handle: RegisterRequest): () => void {
+  // Before sessions.open registers a terminal, only IPC can cancel its host or key lookup.
+  const lookups = new Set<{ owner: RuntimeOwner; sessionId: string; cancel(): void }>()
   handle(ipcChannels.sessionOpen, async (event, value: unknown) => {
     const request = normalizeSessionOpenRequest(value)
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
@@ -18,15 +21,29 @@ export function registerSessionsHandlers(dependencies: IpcDependencies, handle: 
         source: request.restorePriority ? "restore" : isRecord(value) && value.firstLogin !== undefined ? "direct" : "saved"
       }
     })
-    if (isRecord(value) && value.firstLogin !== undefined) {
-      return openFirstLogin(dependencies, owner, request, value.firstLogin)
+    let cancel!: () => void
+    const cancelled = new Promise<never>((_, reject) => { cancel = () => reject(cancelledFailure()) })
+    const lookup = { owner, sessionId: request.sessionId, cancel }
+    lookups.add(lookup)
+    const assertActive = () => {
+      if (!lookups.has(lookup)) throw cancelledFailure()
+      assertCurrentOwner(dependencies, owner)
     }
-    const host = (await dependencies.hosts.list()).find((candidate) => candidate.id === request.hostId)
-    if (!host) throw new Error("Host profile not found")
-    if (!sameRuntimeOwner(currentOwnerForWebContents(dependencies, event.sender.id), owner)) {
-      throw new Error("Renderer owner was replaced")
+    try {
+      if (isRecord(value) && value.firstLogin !== undefined) {
+        const login = firstLoginRequest(request, value.firstLogin)
+        const resolved = login.profile.keyId ? await Promise.race([
+          dependencies.mutations.run(() => resolveIdentity(dependencies, login, assertActive)), cancelled
+        ]) : login
+        assertActive()
+        return openFirstLogin(dependencies, owner, request, login, resolved)
+      }
+      await Promise.race([requireHost(dependencies, request.hostId), cancelled])
+      assertActive()
+      return dependencies.sessions.open({ ...request, owner })
+    } finally {
+      lookups.delete(lookup)
     }
-    return dependencies.sessions.open({ ...request, owner })
   })
   handle(ipcChannels.sessionWrite, (event, sessionId: unknown, channelGeneration: unknown, data: unknown) => {
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
@@ -58,6 +75,14 @@ export function registerSessionsHandlers(dependencies: IpcDependencies, handle: 
   })
   handle(ipcChannels.sessionClose, async (event, sessionId: unknown) => {
     const owner = currentOwnerForWebContents(dependencies, event.sender.id)
+    let cancelled = false
+    for (const lookup of lookups) {
+      if (lookup.sessionId !== sessionId || !sameRuntimeOwner(lookup.owner, owner)) continue
+      lookups.delete(lookup)
+      lookup.cancel()
+      cancelled = true
+    }
+    if (cancelled && isValidSessionId(sessionId) && !dependencies.sessions.ownerForSession(sessionId)) return
     assertOwnedSession(dependencies, owner, sessionId)
     await dependencies.sessions.close(sessionId)
   })
@@ -71,9 +96,13 @@ export function registerSessionsHandlers(dependencies: IpcDependencies, handle: 
     if (!dependencies.createDuplicateWindow) throw new Error("Window duplication is unavailable")
     return dependencies.createDuplicateWindow(normalizeSessionLaunchRequest(request))
   })
+  return () => {
+    for (const lookup of lookups) lookup.cancel()
+    lookups.clear()
+  }
 }
 
-async function openFirstLogin(deps: IpcDependencies, owner: RuntimeOwner, request: SessionOpenRequest, input: unknown) {
+function firstLoginRequest(request: SessionOpenRequest, input: unknown): HostSaveRequest {
   if (request.restorePriority || !isPlainRecord(input)) throw new Error("Invalid first login request")
   const profile = normalizeHostProfile(input.profile)
   assertHostProfile(profile)
@@ -89,13 +118,16 @@ async function openFirstLogin(deps: IpcDependencies, owner: RuntimeOwner, reques
       }
     }
   }
+  return login
+}
+
+async function openFirstLogin(deps: IpcDependencies, owner: RuntimeOwner, request: SessionOpenRequest, login: HostSaveRequest, resolved: HostSaveRequest) {
+  const { profile } = login
   const ownsLogin = () => {
     const current = deps.sessions.ownerForSession(request.sessionId)
     return current && sameRuntimeOwner(current, owner) && deps.sessions.hostIdForSession(request.sessionId) === profile.id
   }
   // The initial PTY uses the in-memory draft. Never hold the mutation queue over SSH prompts.
-  const resolved = profile.keyId ? await deps.mutations.run(() => resolveIdentity(deps, login)) : login
-  assertCurrentOwner(deps, owner)
   const result = await deps.sessions.open({ ...request, owner, forceNewConnection: true }, resolved)
   try {
     await deps.mutations.run(async () => {

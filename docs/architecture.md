@@ -10,6 +10,12 @@
 - [终端启动](../electron/ssh/terminal-session-manager.ts)在取得租约前也可能被取消。当前尝试取消时沿用手动取消路径，结束活动计数并发送一次 `disconnected/cancelled`；已保存主机的会话可手动重连。旧尝试不能结束新尝试，首次直连失败仍不创建主机。
 - [重试调度](../electron/ssh/connection-retry.ts)以一次断线为计数单位。持续重试改为最多 8 次时，第 8 次仍可执行，超限且尚在排队或解析配置的重试结束并保留最近的网络、DNS 或超时原因。已开始的握手允许完成。关闭自动重连仍取消进行中的重试，不中断首次握手或正常连接。
 
+### SSH 打开与关闭的顺序
+
+[终端 IPC](../electron/ipc/sessions-handlers.ts) 在查询已保存主机或解析首次登录密钥前登记打开请求。关闭只取消同一窗口、渲染代次、会话 ID 的待查请求，不等待存储返回。每次打开独立登记，迟到的查询结果不能唤起新会话。注销 IPC 时取消所有仍在查询的请求。
+
+[密钥解析](../electron/ipc/identity-handlers.ts) 在进入写入队列后及读取口令前复核请求。已经提交给存储的读取可结束，但其结果不能在取消后发起认证、打开 PTY 或保存主机。交给 `TerminalSessionManager.open` 时同步登记会话，之后关闭仍由原有会话管理器处理。见[生命周期测试](../electron/ipc/register.test.ts)及[主进程回环测试](../electron/application/startup.integration.test.ts)。
+
 ### PF / SFTP 页面在重试终止后的恢复
 
 主进程的 `lost`、`retrying` 仍保留原连接租约。只有 `failed` 表示连接管理器已经丢弃租约。按窗口、渲染代次和连接 ID 结束旧的页面历史记录，保留页面与主机绑定，不在失败回调中登录。新租约通过原有解析、Host Key 验证和认证流程取得，关联新连接历史。

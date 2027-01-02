@@ -125,6 +125,38 @@ describe("host writes across stores", () => {
     } finally { await quitMain() }
   })
 
+  it('does not connect after closing during host lookup and allows a fresh PTY with the same id', async () => {
+    native.safeStorage.isEncryptionAvailable.mockReturnValue(true)
+    const fixture = await createSshTestServer()
+    const { HostStore } = await import('../storage/host-store')
+    const { TerminalSessionManager } = await import('../ssh/terminal-session-manager')
+    const invoke = await start()
+    const sessionId = '22222222-2222-4222-8222-222222222222'
+    const request = { sessionId, hostId: profile.id, cols: 80, rows: 24 }
+    try {
+      const saved = { ...profile, port: fixture.port, username: TEST_USERNAME }
+      await invoke(ipcChannels.hostsSave, { profile: saved, credentials: { password: TEST_PASSWORD } })
+      const open = vi.spyOn(TerminalSessionManager.prototype, 'open')
+      let finish!: () => void
+      const lookup = vi.spyOn(HostStore.prototype, 'list').mockReturnValueOnce(new Promise(resolve => { finish = () => resolve([saved]) }))
+      const opening = invoke(ipcChannels.sessionOpen, request)
+      expect(lookup).toHaveBeenCalledOnce()
+      await invoke(ipcChannels.sessionClose, sessionId)
+      await expect(opening).rejects.toMatchObject({ reason: 'cancelled' })
+      finish()
+      expect(await invoke(ipcChannels.historyList)).toEqual([])
+      expect(open).not.toHaveBeenCalled()
+      expect(fixture.connectionCount).toBe(0)
+      await expect(invoke(ipcChannels.sessionOpen, request)).resolves.toMatchObject({ state: 'connected' })
+      expect(open).toHaveBeenCalledOnce()
+      expect(fixture.connectionCount).toBe(1)
+      await invoke(ipcChannels.sessionClose, sessionId)
+      await vi.waitFor(() => expect(fixture.resourceSnapshot().shells).toBe(0))
+    } finally {
+      try { await quitMain() } finally { await fixture.close() }
+    }
+  }, 10000)
+
   it('rolls back a rejected first-login save and closes only that PTY', async () => {
     native.safeStorage.isEncryptionAvailable.mockReturnValue(true)
     const fixture = await createSshTestServer()
