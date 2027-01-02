@@ -8,18 +8,18 @@ Rocker is a local-first SSH client for Windows and macOS. Open multiple shells o
 
 ## Install
 
-Download [Rocker v0.8.1](https://github.com/Astro24002/Rocker/releases/tag/v0.8.1) from GitHub Releases. Choose a package for your operating system and processor. No Node.js installation is needed to run a packaged build.
+Download [Rocker v0.9.0](https://github.com/Astro24002/Rocker/releases/tag/v0.9.0) from GitHub Releases. Choose a package for your operating system and processor. No Node.js installation is needed to run a packaged build.
 
 | System | Intel / AMD x64 | Apple silicon / Windows on Arm |
 | --- | --- | --- |
 | Windows | `x64.exe` | `arm64.exe` |
 | macOS | `x64.dmg` or `x64.zip` | `arm64.dmg` or `arm64.zip` |
 
-The table shows filename endings. The macOS packages are not Developer ID signed. Native installation, upgrade and external-host checks remain pending for this release. Read the [release notes and known limitations](docs/releases/v0.8.1-notes.md) before upgrading.
+The table shows filename endings. The macOS packages are not Developer ID signed. Native installation, upgrade and external-host checks remain pending for this release. Read the [release notes and known limitations](docs/releases/v0.9.0-notes.md) before upgrading.
 
-Testing the next version? [v0.9.0-rc.11](https://github.com/Astro24002/Rocker/releases/tag/v0.9.0-rc.11) is a **preview**, not the stable release. On Windows, use the installer for your processor. It updates a detected installation in place, skips a healthy same-version install and blocks downgrades. Back up your data first. Native upgrades still need verification.
+On Windows, choose the installer for your processor. It updates a detected installation in place, skips a healthy same-version installation and blocks downgrades. Back up your data first.
 
-The [post-RC11 fixes](docs/releases/2027-01-02-v0.9.0-closeout.md) for typing immediately after clicking an SSH session and retrying interrupted remote copies are not in the RC11 download.
+In v0.9.0, click a connected SSH session to type immediately. Keyboard selection keeps focus in the sidebar. If a remote copy is interrupted, check the destination before retrying. A hidden staging file may remain.
 
 ## Connect to your first host
 
@@ -36,7 +36,7 @@ The [post-RC11 fixes](docs/releases/2027-01-02-v0.9.0-closeout.md) for typing im
 
 Rocker starts in English. Select Simplified Chinese in **Settings**. Quitting ends active sessions and forwards; they do not restart automatically.
 
-## Hosts in the v0.9.0 preview
+## Hosts
 
 Paste one line such as `ssh deploy@node.example -p 2222` into Hosts. A green Connect button means the target is valid, not connected. Press Enter to start. A new host is saved only after its first terminal opens. Failed connections appear in History; manual profiles may still be saved offline.
 
@@ -46,7 +46,7 @@ Add a named key in **Settings → Credentials**, then choose **Set a key** on a 
 
 Eight dots indicate a saved password, regardless of its length. The eye shows it for up to ten seconds in the active window. Viewing alone does not change it. The Favorites filter and sort order persist across restarts.
 
-## Import Hosts in the v0.9.0 preview
+## Import Hosts
 
 In **Hosts → Import Hosts**, choose one UTF-8 OpenSSH config, CSV or TSV file (up to 2 MiB and 256 hosts). Format detection uses the contents, not the extension. Changing the file replaces the preview. OpenSSH `Include` still resolves within the allowed directories.
 
@@ -54,17 +54,17 @@ Tables require `Label` and `Hostname/IP` headers. Add `Username`, `Port` (defaul
 
 Passwords and passphrases are excluded unless you opt in and confirm. Only use trusted files. The source file remains unchanged and may contain plaintext secrets. A key path check does not verify authentication.
 
-## SSH terminal in the v0.9.0 preview
+## SSH terminal
 
 Rocker Forest is the only built-in theme. Settings keeps the theme picker. Hosts can inherit the global theme or explicitly select Forest. Old Dracula and Paper settings fall back to Forest globally and inherit the global theme per host. The next settings save removes retired overrides.
 
 Forest keeps its neutral black background and uses deeper ANSI blues. Regular text (400) has a matching outline: 0.12 px for the four Forest greens and 0.20 px for other colors. Bold text (700) has no outline, regardless of the bright colors preference.
 
-The development build offers five offline fonts under **Settings → Terminal**: JetBrains Mono (default, 13 px), Cascadia Mono, Fira Code, Source Code Pro and IBM Plex Mono. The menu lists names only; the preview uses the selected font. Matching legacy names use the bundled font, other system choices display JetBrains Mono without rewriting the preference. CJK fallback depends on local fonts. [Font licenses](public/licenses/). Standard dropdowns share keyboard controls and a check mark. Dedicated SFTP and forwarding host pickers are unchanged.
+Rocker offers five offline fonts under **Settings → Terminal**: JetBrains Mono (default, 13 px), Cascadia Mono, Fira Code, Source Code Pro and IBM Plex Mono. The menu lists names only; the preview uses the selected font. Matching legacy names use the bundled font, other system choices display JetBrains Mono without rewriting the preference. CJK fallback depends on local fonts. [Font licenses](public/licenses/). Standard dropdowns share keyboard controls and a check mark. Dedicated SFTP and forwarding host pickers are unchanged.
 
 Selecting text copies it. Right-click pastes; Shift + right-click opens the menu. To copy manually, turn off **Select text to copy & right-click to paste** under **Settings → Terminal** and confirm. Selected text, including sensitive output, can reach the system clipboard.
 
-In the development build, remote programs can copy text via OSC 52 (up to 100 KiB of UTF-8 per write). Any output in the focused, active SSH terminal can replace your clipboard **without a prompt**, independently of local copy-on-select. Check the contents before pasting. Rocker ignores clipboard queries and never pastes automatically. If the program captures the mouse without sending OSC 52, hold Shift while dragging to select locally.
+Remote programs can copy text via OSC 52 (up to 100 KiB of UTF-8 per write). Any output in the focused, active SSH terminal can replace your clipboard **without a prompt**, independently of local copy-on-select. Check the contents before pasting. Rocker ignores clipboard queries and never pastes automatically. If the program captures the mouse without sending OSC 52, hold Shift while dragging to select locally.
 
 When the remote program enables bracketed paste, Rocker passes a multiline block to xterm once, without adding Enter. The remote program controls editing and execution. Otherwise, even a trailing newline requires confirmation. Esc cancels. Clipboard escape sequences also trigger a warning.
 
@@ -72,9 +72,9 @@ Shells and alternate-screen applications both use 1.0 line height. Rocker prefer
 
 You can customize keyword colors and review the optional read-only OS detection script. The terminal type applies to new shells. **Settings → Connection** sets the SSH keepalive interval for new connections (15 seconds by default, 0 to disable).
 
-## SFTP in the v0.9.0 preview
+## SFTP
 
-Open SFTP from the sidebar and choose Local or a saved host in either pane. Neither pane reads a directory until you choose a source. The other pane’s source stays visible but disabled. In the development build, drag a file or folder between two remote panes to copy it via Rocker. The source stays intact. On a name conflict, save a sibling such as `project_copy` or `report_copy_2.txt`, overwrite one file, or merge folders recursively. A merge keeps destination-only files. It commits files individually, so cancellation does not undo finished files. New folders and files appear under their final names after staging. Check for hidden `.rocker-*.part` remnants if a connection drops. See the [copy rules](docs/architecture.md#remote-copy). Opening SFTP from Hosts still pairs Local with that host.
+Open SFTP from the sidebar and choose Local or a saved host in either pane. Neither pane reads a directory until you choose a source. The other pane’s source stays visible but disabled. Drag a file or folder between two remote panes to copy it via Rocker. The source stays intact. On a name conflict, save a sibling such as `project_copy` or `report_copy_2.txt`, overwrite one file, or merge folders recursively. A merge keeps destination-only files. It commits files individually, so cancellation does not undo finished files. New folders and files appear under their final names after staging. Check for hidden `.rocker-*.part` remnants if a connection drops. See the [copy rules](docs/architecture.md#remote-copy). Opening SFTP from Hosts still pairs Local with that host.
 
 Drag files or folders from your desktop file manager into a connected remote file list, including the right pane of terminal SFTP. Drop on a folder to upload there, or on the list to use the current directory. The drop location, not keyboard focus, selects the host. Local and unconnected panes do not accept external uploads. Save virtual items to disk first.
 
@@ -84,7 +84,7 @@ Search by filename in each current directory. Matches appear in bold red. Press 
 
 Click an ancestor to navigate. Click the current folder or empty space in the path bar to select the full path for copying, then press Esc to return. On Windows, Local starts on the desktop. Choose **This PC** to search known folders and drives. Open a real folder or drive before dropping files. To close, rename or duplicate a remote session, focus its pane and use the command palette.
 
-## Port Forwarding in the v0.9.0 preview
+## Port Forwarding
 
 Combine search with one status and one remote port range. Each range counts all saved rules on this host. Searching, filtering, starting and stopping leave that count unchanged. Hover to see how many are forwarding. When filters hide matches, select a suggested range and status to see those rules without losing your search. For multiple groups, choose **Show all matches**. Matching rules appear in remote port order.
 
@@ -96,7 +96,7 @@ The dialog initially shows only services without a saved rule. **New** matches t
 
 **Clear** in the search field clears only the dialog text and keeps the checkbox setting. **Rescan** preserves both. Closing the dialog leaves the host page filters and running forwards intact.
 
-## Windows title bar in the v0.9.0 preview
+## Windows title bar
 
 Double-click the empty title bar to maximize on the display under the pointer. The maximize button uses the display containing the largest part of the window. The pointer breaks a tie. Both respect the taskbar.
 

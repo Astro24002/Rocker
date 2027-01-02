@@ -2,7 +2,7 @@
 
 [文档中心](README.md) · [架构说明](architecture.md) · [开发规范](../CONTRIBUTING.md) · [发布手册](maintenance/release-process.md)
 
-2027-01-02 · 稳定版 [v0.8.1](releases/v0.8.1-notes.md)，预览版 [v0.9.0-rc.11](https://github.com/Astro24002/Rocker/releases/tag/v0.9.0-rc.11)。Rocker 是本地优先的桌面 SSH 客户端。以下为规划，不代表发布授权。
+2027-01-02 · 稳定版 [v0.9.0](releases/v0.9.0-notes.md)。Rocker 是本地优先的桌面 SSH 客户端。后续规划不代表发布授权。
 
 ## 版本顺序
 
@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | v0.8.1 | 已发布，转入维护 | 保留发布说明中的例外项；发布不等于全部实机验收通过。 |
 | v0.8.2 | 历史候选，仅 RC1 | [维护基线](releases/2026-12-25-v0.8.2-integration.md)已进入后续开发，不是当前发布目标。 |
-| v0.9.0 | 收尾，尚未正式发布 | [复核记录](releases/2027-01-02-v0.9.0-closeout.md)：终端输入与切换、SFTP 断线与重试、Windows 升级。复核实机缺口与审计后再决定冻结，正式版须对最终提交长测。 |
+| v0.9.0 | 正式发布 | [发布复核](releases/v0.9.0-verification.md)；终端点击输入、SFTP 断线重试和 Windows 安装修复已交付。实机及外部主机待验，不沿用验收例外。 |
 | v0.9.1 | 维护与兼容性 | 按反馈修复直连认证、密钥失败回退、导入兼容、断网恢复与错误归属。对照连接测试、SSH、PF 与 SFTP 的认证行为，不重复立项已交付的导入与凭据功能。 |
 | v0.10.0 | **先复议 Scratchpad** | [临时便笺设计稿](design/specs/2026-12-22-rocker-v0.10-scratchpad-design.md)。只预留讨论节点，不承诺交付。 |
 | v0.11.0 | SFTP | 大文件和大目录、批量操作、权限、冲突与断网恢复。沿用已有逐文件重试与可选 SHA-256，另评估字节级续传。 |

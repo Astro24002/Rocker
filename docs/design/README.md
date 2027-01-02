@@ -17,26 +17,26 @@
 
 | 主题 | 设计依据 | 实施或验证 |
 | --- | --- | --- |
-| 点击 SSH 会话后输入 | [Click & type](specs/2027-01-02-terminal-click-focus.md) | [实施计划](plans/2027-01-02-terminal-click-focus.md)，未发布 |
-| Windows 安装与更新 | [识别和更新行为](specs/2026-12-31-windows-installer.md) | [实施计划](plans/2026-12-31-windows-installer.md)，未发布 |
-| 独立 SFTP 跨主机复制 | [冲突与目录合并](specs/2026-12-30-sftp-remote-copy.md) | [实施计划](plans/2026-12-30-sftp-remote-copy.md)，未发布 |
-| 通用下拉框与终端字体 | [五款字体与控件](specs/2026-12-30-rocker-select-fonts.md) | [实施计划](plans/2026-12-30-rocker-select-fonts.md)，未发布 |
-| SSH 远端复制 | [OSC 52 只写剪贴板](specs/2026-12-30-rocker-osc52.md) | [实施与验收](plans/2026-12-30-rocker-osc52.md)，未发布 |
-| PF 探测控件 | [雷达入口与未配置按钮](specs/2026-12-30-rocker-pf-discovery-controls.md) | [实施与验收](plans/2026-12-30-rocker-pf-discovery-controls.md)，未发布 |
-| PF 总览与 SFTP | [文字开关与外部拖放](specs/2026-12-29-pf-overview-sftp-drop.md) | [实施与验收](plans/2026-12-29-pf-overview-sftp-drop.md)，主干未发布，实机待验 |
-| Forest 配色 | [中性黑终端、柔和绿字与石墨灰工作区](specs/2026-12-29-rocker-forest-terminal.md) | [实施与验收](plans/2026-12-29-rocker-forest-terminal.md)，主干未发布，实机待验 |
-| Forest 字重 | [常规字分色描边、粗体无描边](specs/2026-12-29-forest-regular-ink.md) | [实施与验收](plans/2026-12-29-forest-regular-ink.md)，未发布 |
-| SSH 终端设置 | [字体预览、复制与多行粘贴](specs/2026-12-28-rocker-terminal-settings.md) | [实施与验收](plans/2026-12-28-rocker-terminal-settings.md)，主干未发布，实机待验 |
-| SFTP 工具栏与终端行高 | [独立刷新、隐藏文件开关、搜索与统一行高](specs/2026-12-29-sftp-toolbar-terminal-density.md) | [实施与验收](plans/2026-12-29-sftp-toolbar-terminal-density.md)，主干未发布 |
+| 点击 SSH 会话后输入 | [Click & type](specs/2027-01-02-terminal-click-focus.md) | [实施计划](plans/2027-01-02-terminal-click-focus.md)，v0.9.0 |
+| Windows 安装与更新 | [识别和更新行为](specs/2026-12-31-windows-installer.md) | [实施计划](plans/2026-12-31-windows-installer.md)，v0.9.0 |
+| 独立 SFTP 跨主机复制 | [冲突与目录合并](specs/2026-12-30-sftp-remote-copy.md) | [实施计划](plans/2026-12-30-sftp-remote-copy.md)，v0.9.0 |
+| 通用下拉框与终端字体 | [五款字体与控件](specs/2026-12-30-rocker-select-fonts.md) | [实施计划](plans/2026-12-30-rocker-select-fonts.md)，v0.9.0 |
+| SSH 远端复制 | [OSC 52 只写剪贴板](specs/2026-12-30-rocker-osc52.md) | [实施与验收](plans/2026-12-30-rocker-osc52.md)，v0.9.0 |
+| PF 探测控件 | [雷达入口与未配置按钮](specs/2026-12-30-rocker-pf-discovery-controls.md) | [实施与验收](plans/2026-12-30-rocker-pf-discovery-controls.md)，v0.9.0 |
+| PF 总览与 SFTP | [文字开关与外部拖放](specs/2026-12-29-pf-overview-sftp-drop.md) | [实施与验收](plans/2026-12-29-pf-overview-sftp-drop.md)，v0.9.0，实机待验 |
+| Forest 配色 | [中性黑终端、柔和绿字与石墨灰工作区](specs/2026-12-29-rocker-forest-terminal.md) | [实施与验收](plans/2026-12-29-rocker-forest-terminal.md)，v0.9.0，实机待验 |
+| Forest 字重 | [常规字分色描边、粗体无描边](specs/2026-12-29-forest-regular-ink.md) | [实施与验收](plans/2026-12-29-forest-regular-ink.md)，v0.9.0 |
+| SSH 终端设置 | [字体预览、复制与多行粘贴](specs/2026-12-28-rocker-terminal-settings.md) | [实施与验收](plans/2026-12-28-rocker-terminal-settings.md)，v0.9.0，实机待验 |
+| SFTP 工具栏与终端行高 | [独立刷新、隐藏文件开关、搜索与统一行高](specs/2026-12-29-sftp-toolbar-terminal-density.md) | [实施与验收](plans/2026-12-29-sftp-toolbar-terminal-density.md)，v0.9.0 |
 | 终端网格与字号 | [WebGL 回退与字号范围](specs/2026-12-29-terminal-grid.md) | [原计划](plans/2026-12-29-terminal-grid.md)，行高切换策略已由上项替代 |
-| 功能区 SFTP | [路径与 Windows 此电脑](specs/2026-12-28-sftp-path.md) | [实施与验收](plans/2026-12-28-sftp-path.md)，主干未发布 |
-| 功能区 SFTP | [独立选栏、检索与日期](specs/2026-12-28-sftp-standalone.md) | [实施与验收](plans/2026-12-28-sftp-standalone.md)，主干未发布 |
-| PF 搜索 | [配置计数、隐藏命中与弹窗搜索](specs/2026-12-28-pf-search.md) | [实施与验收](plans/2026-12-28-pf-search.md)，主干未发布 |
-| PF 远程服务 | [探测弹窗与状态列](specs/2026-12-27-pf-service-discovery.md) | [实施与验收](plans/2026-12-27-pf-service-discovery.md)，主干未发布 |
-| PF 主机详情 | [区间筛选与文字开关](specs/2026-12-27-pf-detail.md) | [实施与验收](plans/2026-12-27-pf-detail.md)，主干未发布 |
-| Windows 标题栏与多屏窗口 | [手势和显示器选择](specs/2026-12-27-rocker-window-titlebar.md) | [实施与验收](plans/2026-12-27-rocker-window-titlebar.md)，主干未发布 |
-| Hosts 单文件导入 | [导入与纠错](specs/2026-12-29-rocker-import-hosts.md) | [实施与验收](plans/2026-12-29-rocker-import-hosts.md)，主干未发布 |
-| Hosts 主机管理与 SSH 快速连接 | [已确认的交互与验收范围](specs/2026-12-26-rocker-hosts-quick-connect.md) | [实施与验收](plans/2026-12-26-rocker-hosts-quick-connect.md)，主干未发布 |
+| 功能区 SFTP | [路径与 Windows 此电脑](specs/2026-12-28-sftp-path.md) | [实施与验收](plans/2026-12-28-sftp-path.md)，v0.9.0 |
+| 功能区 SFTP | [独立选栏、检索与日期](specs/2026-12-28-sftp-standalone.md) | [实施与验收](plans/2026-12-28-sftp-standalone.md)，v0.9.0 |
+| PF 搜索 | [配置计数、隐藏命中与弹窗搜索](specs/2026-12-28-pf-search.md) | [实施与验收](plans/2026-12-28-pf-search.md)，v0.9.0 |
+| PF 远程服务 | [探测弹窗与状态列](specs/2026-12-27-pf-service-discovery.md) | [实施与验收](plans/2026-12-27-pf-service-discovery.md)，v0.9.0 |
+| PF 主机详情 | [区间筛选与文字开关](specs/2026-12-27-pf-detail.md) | [实施与验收](plans/2026-12-27-pf-detail.md)，v0.9.0 |
+| Windows 标题栏与多屏窗口 | [手势和显示器选择](specs/2026-12-27-rocker-window-titlebar.md) | [实施与验收](plans/2026-12-27-rocker-window-titlebar.md)，v0.9.0 |
+| Hosts 单文件导入 | [导入与纠错](specs/2026-12-29-rocker-import-hosts.md) | [实施与验收](plans/2026-12-29-rocker-import-hosts.md)，v0.9.0 |
+| Hosts 主机管理与 SSH 快速连接 | [已确认的交互与验收范围](specs/2026-12-26-rocker-hosts-quick-connect.md) | [实施与验收](plans/2026-12-26-rocker-hosts-quick-connect.md)，v0.9.0 |
 | 进程与连接边界 | [架构升级](specs/2026-12-17-rocker-v0.8.2-architecture.md) | [本机验证](../releases/2026-12-17-v0.8.2-local-verification.md) |
 | SSH 与文件传输 | [可靠性](specs/2026-12-17-rocker-ssh-and-transfer-reliability.md) | [分批实施](plans/2026-12-17-rocker-ssh-and-transfer-delivery.md) |
 | 会话侧栏与附属文件视图 | [交互决策](specs/2026-12-20-rocker-session-sidebar-design.md) | [实施计划](plans/2026-12-20-rocker-session-sidebar-implementation-plan.md) |

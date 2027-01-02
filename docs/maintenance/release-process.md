@@ -62,7 +62,7 @@
 | Windows | `npm run dist:win` | NSIS `.exe` |
 | macOS | `npm run dist:mac` | `.dmg` 和 `.zip` |
 
-### Windows 安装器回归（v0.9.0 发布线，未发布）
+### Windows 安装器回归（v0.9.0 起）
 
 首次安装默认仅当前用户，也可选择所有用户。只有首次安装显示目录页，静默新装指定的目标目录须以 Rocker 为末级。手动更新、修复沿用已有范围和路径，安装记录冲突、旧盘不可访问和降级须在卸载前停止。同版本且主程序和应用资源可读、非空时直接退出。详见[安装行为](../design/specs/2026-12-31-windows-installer.md)。
 
