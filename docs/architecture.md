@@ -2,9 +2,9 @@
 
 [文档中心](README.md) · [开发规范](../CONTRIBUTING.md) · [问题台账](maintenance/2026-12-22-legacy-audit.md)
 
-范围：v0.8.1 及其维护分支的核心结构。链接指向当前检出的源码，发行版差异以相应标签为准。
+范围：v0.9.0 核心结构。链接指向当前检出的源码，发行版差异以相应标签为准。
 
-## v0.9.0 Hosts 预览
+## v0.9.0 Hosts
 
 [凭证设计](design/specs/2026-12-27-hosts-credentials.md)与[实施计划](design/plans/2026-12-27-hosts-credentials.md)：`rocker.json` 新增可选的 `identities` 与主机 `keyId`，旧版单机路径无需迁移。`identity-handlers.ts` 将本次系统文件选择结果绑定到窗口及其运行代次，在主进程校验私钥。列表仅返回名称、文件名、类型、引用主机和 ID。口令由 `CredentialVault` 以 `identityPassphrase` 保护，绑定和更新同时维护受保护的逐主机口令。写入沿用串行队列与主机事务日志，引用中禁止删除。配置包保留逐主机路径和原有凭据导出规则，移除本机 `keyId`。
 
@@ -16,13 +16,13 @@
 
 仅显式设置绝对路径时探测 Unix shell。支持 `/bin` 或 `/usr/bin` 下的 sh、bash、dash、ash、ksh、zsh，要求 `/bin/sh` 和带 PTY 的 exec。路径按 UTF-8 字节编码成八进制数据，在远端进入目录后启动交互 shell，不向前台进程注入按键。此方式不是 login shell，启动文件可能再次改变目录。探测或 exec 请求被拒走普通 shell，目录不存在或无权限则保留服务器默认目录。附属 SFTP 仍探测实际目录。
 
-## Hosts 单文件导入（主干未发布）
+## Hosts 单文件导入
 
 [导入弹窗](../src/features/hosts/ImportHosts.tsx)通过 [IPC](../electron/ipc/host-import-handlers.ts) 选择一个文件。主进程执行[格式识别与源数据解析](../electron/ssh/host-import.ts)，表格凭据、备注、完整私钥路径不进预览，缺失的密钥需通过系统选择器替换。窗口与渲染代次绑定预览令牌，预览期间只保留文件引用、选择的路径和摘要。更换成功、取消或提交使旧令牌失效。
 
 主进程在串行队列内重新读取文件（含 OpenSSH Include），核对文件和已存主机摘要，用[共享规则](../src/shared/host-import.ts)复验选中行。新 ID 仅引用本批所选跳板，不因名称相似绑定本地主机。批量写入走 `HostStore.appendReviewed`、`CredentialVault.importValues` 与 `HostMutationJournal`，不引入新数据格式，不触发认证和信任变更。见[设计](design/specs/2026-12-29-rocker-import-hosts.md)。
 
-## SSH 终端偏好（主干未发布）
+## SSH 终端偏好
 
 侧栏[点击输入](design/specs/2027-01-02-terminal-click-focus.md)复用会话激活和终端命令表面。仅鼠标主键点击已连接 SSH 时请求聚焦，视图更新后检查按钮焦点、导航、会话 ID、通道代次及弹窗。键盘激活仍可继续在侧栏导航；不向 PTY 补发按键，不改变 SSH 租约。
 
@@ -38,7 +38,7 @@
 - [高亮](../src/features/terminal/terminal-highlights.ts)只在可见普通缓冲区按帧装饰默认前景色单元，每视口最多 512 处。不修改输出、搜索索引或复制文本。跨物理行拆开的词不合并。
 - 主进程对新 SSH transport 设置保活，对新 PTY 声明 `TERM`，不替换 xterm 引擎。优先读取已有平台和 SSH 提示，允许探测且信息不足时才在同一连接另开只读 exec（1.5 秒、4096 字节），不向交互终端输入命令。按 Client 缓存，按会话代次发送平台枚举，不持久化原文。失败时不阻断登录。详见[设计](design/specs/2026-12-28-rocker-terminal-settings.md)。
 
-## 功能区 SFTP（主干未发布）
+## 功能区 SFTP
 
 [窗口导航](../src/app/navigation/workspace-navigation.ts)用 `hosts` 表示空栏、`local` 表示本地、会话 ID 引用独立远程页。选择器与导航层都拒绝重复本地或同 Host ID。双栏只保存在窗口内；从 Hosts 或独立新窗口直达时指定本地和目标主机。
 
@@ -56,7 +56,7 @@ Windows 本地栏显式打开「此电脑」时，沿用 `sftpListLocal` 通道�
 
 进入「此电脑」时清空本地文件选中态；真实目录列表返回时不再异步清空，以免覆盖用户对首个可见行的点击。
 
-## 主机端口转发详情（主干未发布）
+## 主机端口转发详情
 
 [规则列表](../src/features/ports/forwarding-list.ts)先按当前主机全部已配置规则的有效远程端口计算区间总数和运行数，再应用文本和区间条件统计状态。对命中文本却未通过区间或状态筛选的规则，按区间和实际状态汇总一次。点击提示只改本地筛选。弹窗挂载时复制关键词，之后独立维护搜索和勾选。显示已配置命中与清空关键词均复用探测结果，不调用 IPC。详见[搜索设计](design/specs/2026-12-28-pf-search.md)。
 
@@ -64,7 +64,7 @@ Windows 本地栏显式打开「此电脑」时，沿用 `sftpListLocal` 通道�
 
 [文字开关](../src/features/ports/ForwardingRow.tsx)复用窗口内的 [useForwarding](../src/features/ports/use-forwarding.ts) 事件和并发保护。启动和重试引用配置 ID，停止与恢复引用运行实例 ID。编辑入口移至远程端口，复制命令复用已保存配置的参数校验。总览仍按进入或刷新时的顺序展示最近三条，保留孤立配置的清理入口。无 IPC 和存储变更。详见[详情设计](design/specs/2026-12-27-pf-detail.md)。
 
-## Windows 标题栏与多屏窗口（主干未发布）
+## Windows 标题栏与多屏窗口
 
 [窗口管理器](../electron/windows/work-area-maximizer.ts)按 BrowserWindow 保存普通窗口边界、原工作区和当前目标屏幕。Windows 标题栏保留原生拖动区。仅在 WM_NCLBUTTONDBLCLK 命中 HTCAPTION 时采样鼠标所在屏幕，待原生消息处理后切换一次，避免重复处理同次 maximize。按钮沿用现有窗口 IPC，按 Electron 逻辑坐标计算显示器与窗口的相交面积，以目标 workArea 设置边界。
 
@@ -91,27 +91,27 @@ Windows 本地栏显式打开「此电脑」时，沿用 `sftpListLocal` 通道�
 
 ## 数据边界
 
-F03（v0.8.2 本地维护，未发布）：SFTP 目录项的路径和名称按原值传递。远端按 POSIX 解析，不能用 `trim()` 把末尾空格或制表符去掉；只对搜索、空输入判断等使用裁剪。自动下载的目标名在拼接前按[本地名称规则](../electron/sftp/download-name.ts)检查，递归下载在准备清单时检查。Windows 拒绝尾部点或空格、设备名及不支持的字符，不擅自改名。用户在另存为窗口明确选择的本地目标仍以系统返回为准。不会自动识别大小写或 Unicode 规范化不同但在目标卷上等价的名称。
+F03（v0.9.0）：SFTP 目录项的路径和名称按原值传递。远端按 POSIX 解析，不能用 `trim()` 把末尾空格或制表符去掉；只对搜索、空输入判断等使用裁剪。自动下载的目标名在拼接前按[本地名称规则](../electron/sftp/download-name.ts)检查，递归下载在准备清单时检查。Windows 拒绝尾部点或空格、设备名及不支持的字符，不擅自改名。用户在另存为窗口明确选择的本地目标仍以系统返回为准。不会自动识别大小写或 Unicode 规范化不同但在目标卷上等价的名称。
 
-v0.8.2 维护工作树（未发布）：[SFTP 管理器](../electron/sftp/sftp-manager.ts)在同一进程内按主机 ID 和远端目标路径协调上传、移动、改名。同名写入冲突直接报忙，成功、失败和取消都释放占用；不同路径可以并发。移动在执行时（包括重试）和改名共用同一通道内的 `lstat` 与 `rename`，只把 SFTP 的文件不存在状态视为空位，失效符号链接也占用名称。这不是服务器端锁，不覆盖其他进程、不同主机别名或父目录变化。
+[SFTP 管理器](../electron/sftp/sftp-manager.ts)在同一进程内按主机 ID 和远端目标路径协调上传、移动、改名。同名写入冲突直接报忙，成功、失败和取消都释放占用；不同路径可以并发。移动在执行时（包括重试）和改名共用同一通道内的 `lstat` 与 `rename`，只把 SFTP 的文件不存在状态视为空位，失效符号链接也占用名称。这不是服务器端锁，不覆盖其他进程、不同主机别名或父目录变化。
 
 [上传提交](../electron/sftp/file-commit.ts)修改临时文件权限后重读类型、大小和普通权限位，未生效则不替换原件。取消或清理通道失效时，只在原 SSH 连接上另开限时通道尝试删除本任务创建的 `.part`，不主动重连，不删除目标。未收到重命名回执不代表服务端未执行；先刷新并核实两端内容，再决定是否重试。
 
-v0.8.2 维护工作树（未发布）：SFTP 主进程将任务记录与单次传输的运行资源分开。清理成功就释放控制器、执行 Promise 和该次覆盖授权。成功记录仍在一分钟后过期；失败或取消保留重试所需信息（含路径、目录进度），直到用户点 × 或所属窗口的运行上下文被释放，不写入磁盘。切页不是清除操作。
+SFTP 主进程将任务记录与单次传输的运行资源分开。清理成功就释放控制器、执行 Promise 和该次覆盖授权。成功记录仍在一分钟后过期；失败或取消保留重试所需信息（含路径、目录进度），直到用户点 × 或所属窗口的运行上下文被释放，不写入磁盘。切页不是清除操作。
 
 底栏和任务列表的 × 通过 [SFTP IPC](../electron/ipc/sftp-handlers.ts) 发送任务 ID 和尝试序号；窗口及渲染代次取自调用方。主进程拒绝清除活动任务，等待清理完成后再次核对记录和序号，只移除匹配项，不操作文件。界面等确认后移除该次记录，并忽略尚未返回的列表快照中的旧项。清理异常时保留错误，不把异常当作已清除。
 
 [主进程启动入口](../electron/main.ts)按[用户数据目录](../electron/storage/user-data-directory.ts)装配主机、设置、信任、历史、转发和凭据存储。保存的密码与私钥口令由[凭据保护层](../electron/storage/credentials.ts)管理。主机配置、路径和日志也可能包含敏感信息，不能把整个数据目录用作公开测试夹具。
 
-v0.8.2 维护工作树（未发布）：启动、重试、列表刷新、收藏、复制和 OpenSSH 导入统一经 [toRendererHost](../electron/ipc/bridge-contract.ts) 返回主机资料。关于私钥文件只返回 `hasIdentityFile`，不回传 `identityFile`。显式选择或输入新路径时，编辑器把路径交给主进程，保存后的列表不保留该路径。未换钥时由 [HostStore](../electron/storage/host-store.ts) 在写入时读取当前路径，路径已清除则拒绝过期的保留请求。主机副本不继承私钥。诊断导出不包含私钥字段；用户主动导出的配置模板仍包含路径，不能当作脱敏日志分享。
+启动、重试、列表刷新、收藏、复制和 OpenSSH 导入统一经 [toRendererHost](../electron/ipc/bridge-contract.ts) 返回主机资料。关于私钥文件只返回 `hasIdentityFile`，不回传 `identityFile`。显式选择或输入新路径时，编辑器把路径交给主进程，保存后的列表不保留该路径。未换钥时由 [HostStore](../electron/storage/host-store.ts) 在写入时读取当前路径，路径已清除则拒绝过期的保留请求。主机副本不继承私钥。诊断导出不包含私钥字段；用户主动导出的配置模板仍包含路径，不能当作脱敏日志分享。
 
-主干开发（未发布）中，[主机编辑器](../src/features/hosts/HostEditor.tsx)按一次编辑隔离草稿和文件选择结果。新增与编辑使用带卡片预览的弹窗；首次直连使用轻量登录框，目标来自已解析命令，默认端口 22。高级设置折叠时保留原值。旧 Agent、交互认证和已有跳板链路仍可编辑。
+[主机编辑器](../src/features/hosts/HostEditor.tsx)按一次编辑隔离草稿和文件选择结果。新增与编辑使用带卡片预览的弹窗；首次直连使用轻量登录框，目标来自已解析命令，默认端口 22。高级设置折叠时保留原值。旧 Agent、交互认证和已有跳板链路仍可编辑。
 
 - 普通登录默认使用密码，密码和私钥口令可同时保存，有私钥时优先私钥。已保存的路径保持隐藏，留空保留，点 × 并保存才解除关联，磁盘上的密钥文件不变。
 - 主动登录终端的目标主机通过信任校验、私钥不可用或被拒且服务器允许密码时，[认证处理器](../electron/ssh/connection-config.ts)先询问是否切换。确认后才读取回退密码，最多尝试一次，缺失或被拒时提示输入。PTY 就绪后首登随主机保存；已有主机更新密码前复核窗口、连接代次、主机资料和原凭据，写入失败单独告警。后台恢复、跳板、PF、SFTP 不接入这条更新路径。
 - 字符集仍是主机资料中的偏好，未增加 SSH 字节流转码。主机主题独立于旧配色字段，保存主机成功后再经[设置 IPC](../electron/ipc/settings-handlers.ts)校验并写入 `hostThemeOverrides`。恢复全局主题时移除对应项。沿用原存储格式。
 
-[JSON 存储](../electron/storage/json-store.ts)的单文件写入保护不等于跨存储事务。v0.8.2 维护工作树的[主机保存或删除](../electron/ipc/hosts-handlers.ts)使用[恢复日志](../electron/storage/host-mutation-journal.ts)。以下行为尚未发布：
+[JSON 存储](../electron/storage/json-store.ts)的单文件写入保护不等于跨存储事务。v0.9.0 的[主机保存或删除](../electron/ipc/hosts-handlers.ts)使用[恢复日志](../electron/storage/host-mutation-journal.ts)。具体行为如下：
 
 1. 在主进程变更队列内检查凭据保护状态、引用、窗口和转发归属。离线建卡不提供凭据时不要求解锁。首次直连在 PTY 建立后才进入保存流程。SSH 目标与凭据在同一队列解析，网络握手、Host Key 提示不占用队列。
 2. 在数据目录 `.host-change/` 暂存受影响的主机、凭据或 Vault、转发文件以及各自 `.bak` 的原始字节。仅保存已有的加密凭据文件，不导出明文密码或私钥。`pending.json` 只包含格式版本、固定文件编号、摘要或原文件不存在标记。快照含主机资料，按敏感数据保护，不上传。
