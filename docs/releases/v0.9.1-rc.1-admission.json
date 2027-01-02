@@ -1,0 +1,19 @@
+{
+  "version": "0.9.1-rc.1",
+  "blockers": [],
+  "windows": {
+    "status": "EXCEPTION",
+    "evidence": "2027-01-02 维护者在 v0.9.1-rc.1 发布会话确认：仅 RC1 批准例外，门禁通过后预发布。Linux 双 PTY 证据见 changes/terminal-switch-first-key.json，非 Windows 验收。",
+    "disclosure": "Windows 原生安装、升级、回退、系统凭据、退出、两小时负载、真实断网与休眠恢复、拖拽、剪贴板、输入法、会话切换焦点、字体和硬件 WebGL 待验；空配置首启、多屏、盘符、UAC 和跨盘升级也未实机验收。"
+  },
+  "macos": {
+    "status": "EXCEPTION",
+    "evidence": "2027-01-02 维护者在 v0.9.1-rc.1 发布会话仅批准本次 macOS 待验及未签名公证例外；未执行项见 2027-01-02-v0.9.1-closeout.md。",
+    "disclosure": "macOS 原生安装、升级、回退、系统凭据、退出、两小时负载、真实断网与休眠恢复、拖拽、剪贴板、输入法、会话切换焦点、字体和硬件 WebGL 待验；安装包未经 Developer ID 签名和公证。"
+  },
+  "externalHosts": {
+    "status": "EXCEPTION",
+    "evidence": "2027-01-02 维护者在 v0.9.1-rc.1 发布会话仅批准本次外部环境例外。2027-01-02-v0.9.1-closeout.md 为合成数据及本机回环证据。",
+    "disclosure": "用户实际文件导入、实际 OpenCode 及授权外部主机上的认证、传输、转发和断网恢复尚未验收。前台终端可通过 OSC 52 无提示覆盖剪贴板；传输断线可能残留隐藏的 .part 文件。"
+  }
+}
