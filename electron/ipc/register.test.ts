@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -37,6 +37,7 @@ import { HostStore } from "../storage/host-store"
 import { JsonVaultStore } from '../storage/credential-store'
 import { CredentialVault } from '../storage/credentials'
 import { createConnectionResolver } from '../ssh/connection-resolver'
+import type { AuthPromptHandler } from '../ssh/auth-prompts'
 import { SshConnectionManager } from '../ssh/connection-manager'
 import { JsonHostKeyStore } from '../ssh/host-key-store'
 import { TerminalSessionManager } from '../ssh/terminal-session-manager'
@@ -1383,18 +1384,28 @@ describe("registerIpcHandlers", () => {
     expect(harness.credentials.set).not.toHaveBeenCalled()
   })
 
-  it.for(['CSV', 'TSV'])('authenticates independently from a reopened %s import', { timeout: 15_000 }, async (format, { onTestFinished }) => {
+  it.for([
+    { format: 'CSV', withKey: false, includeCredentials: true },
+    { format: 'TSV', withKey: false, includeCredentials: true },
+    { format: 'CSV', withKey: false, includeCredentials: false },
+    { format: 'CSV', withKey: true, includeCredentials: true },
+    { format: 'TSV', withKey: true, includeCredentials: false }
+  ])('authenticates independently from a reopened $format import (key=$withKey, credentials=$includeCredentials)',
+  { timeout: 15_000 }, async ({ format, withKey, includeCredentials }, { onTestFinished }) => {
     const root = await mkdtemp(join(tmpdir(), 'rocker-import-login-'))
     onTestFinished(() => rm(root, { recursive: true, force: true }))
     const password = ' fixture,"quoted"\tvalue '
     const server = await createSshTestServer({
-      password, sftpFiles: { '/project/test.txt': 'ok' },
+      password, advertisePassword: withKey, sftpFiles: { '/project/test.txt': 'ok' },
       execOutput: 'LISTEN 0 128 127.0.0.1:3000 0.0.0.0:*\n'
     })
     onTestFinished(() => server.close())
     const input = join(root, 'inventory.csv')
     const header = 'Groups,Label,Tags,Notes,Hostname/IP,Protocol,Port,Username,Password,KeyPath,Passphrase'
-    const row = ['team', 'Lab', '', '说明', '127.0.0.1', 'ssh', server.port, TEST_USERNAME, `"${password.replaceAll('"', '""')}"`, '', '']
+    const key = join(root, 'fixture-identity')
+    if (withKey) await writeFile(key, 'fixture')
+    const row = ['team', 'Lab', '', '说明', '127.0.0.1', 'ssh', server.port, TEST_USERNAME, `"${password.replaceAll('"', '""')}"`,
+      withKey ? `"${key}"` : '', withKey ? 'fixture-passphrase' : '']
     const delimiter = format === 'CSV' ? ',' : '\t'
     const text = '\uFEFF' + header.replaceAll(',', format === 'CSV' ? ',\t' : delimiter) + '\r\n' + row.join(delimiter)
     await writeFile(input, text)
@@ -1413,26 +1424,31 @@ describe("registerIpcHandlers", () => {
     const dispose = registerIpcHandlers(deps)
     const preview = await invokeFrom(21, ipcChannels.hostsImport) as HostPreview
     expect(preview).toMatchObject({ type: format, rows: [{ name: 'Lab', hasPassword: true }] })
-    const saved = await invokeFrom(21, ipcChannels.hostsImportCommit, { token: preview.token, selected: preview.rows, includeCredentials: true })
-    expect(JSON.stringify([preview, saved])).not.toContain('quoted')
+    const saved = await invokeFrom(21, ipcChannels.hostsImportCommit, { token: preview.token, selected: preview.rows, includeCredentials })
+    expect(JSON.stringify([preview, saved])).not.toMatch(/quoted|fixture-passphrase|fixture-identity/)
     expect(server.connectionCount).toBe(0)
     expect(await hostKeys.entries()).toEqual([])
     expect(await readFile(input, 'utf8')).toBe(text)
-    for (const path of [hostsPath, vaultPath]) expect(await readFile(path, 'utf8')).not.toContain('quoted')
+    for (const path of [hostsPath, vaultPath]) expect(await readFile(path, 'utf8')).not.toMatch(/quoted|fixture-passphrase/)
     dispose()
 
+    if (withKey) await rename(key, join(root, 'moved-identity'))
     deps.hosts = new HostStore(hostsPath)
     deps.credentials = vault()
     const [profile] = await deps.hosts.list()
     expect(profile).toMatchObject({ host: '127.0.0.1', port: server.port, username: TEST_USERNAME, notes: '说明' })
     const hostId = profile.id
+    expect(profile.authMethod).toBe(withKey ? 'privateKey' : 'password')
     const promptForHostKey = vi.fn(async () => true)
+    const promptForAuth = vi.fn<AuthPromptHandler>(async (_, question) => question.purpose === 'confirm-password' ? [] : [password])
+    const savePassword = vi.fn()
     const connections = new SshConnectionManager({
-      resolve: createConnectionResolver({ hosts: deps.hosts, credentials: deps.credentials, settings: deps.settings, hostKeys }),
-      hostKeys, promptForHostKey
+      resolve: createConnectionResolver({ hosts: deps.hosts, credentials: deps.credentials, settings: deps.settings, hostKeys,
+        serialize: read => deps.mutations.run(read) }),
+      hostKeys, promptForHostKey, promptForAuth
     })
     deps.connections = connections
-    deps.sessions = new TerminalSessionManager({ connections })
+    deps.sessions = new TerminalSessionManager({ connections, savePassword })
     deps.ports = new PortService(connections)
     deps.sftp = new SftpManager(connections)
     const unregister = registerIpcHandlers(deps)
@@ -1445,17 +1461,53 @@ describe("registerIpcHandlers", () => {
     await expect(probe()).resolves.toMatchObject({ status: 'failed', reason: 'configuration' })
     expect(server.connectionCount).toBe(0)
     await deps.credentials.unlockVault('fixture vault password')
+    expect(await deps.credentials.has(hostId, 'password')).toBe(includeCredentials)
+    expect(await deps.credentials.has(hostId, 'passphrase')).toBe(withKey && includeCredentials)
+    const terminal = { hostId, sessionId, cols: 80, rows: 24 }
+    if (!withKey && !includeCredentials) {
+      await expect(probe()).resolves.toMatchObject({ status: 'failed', reason: 'authentication' })
+      await expect(invokeFrom(21, ipcChannels.sessionOpen, terminal)).rejects.toMatchObject({ reason: 'authentication' })
+      await invokeFrom(21, ipcChannels.sessionClose, sessionId)
+      await expect(invokeFrom(21, ipcChannels.portsOpenWorkspace, 'pf', hostId)).rejects.toThrow('PF connection failed: authentication')
+      await expect(invokeFrom(21, ipcChannels.sftpOpen, 'files', hostId)).rejects.toThrow('SFTP connection failed: authentication')
+      expect(server.connectionCount).toBe(0)
+      expect(promptForAuth).not.toHaveBeenCalled()
+      expect(promptForHostKey).not.toHaveBeenCalled()
+      expect(savePassword).not.toHaveBeenCalled()
+      expect(connections.resourceSnapshot()).toMatchObject({ connections: 0, leases: 0, pendingRequests: 0 })
+      return
+    }
+    const reads = vi.spyOn(deps.credentials, 'get')
+    const passwordReads = () => reads.mock.calls.filter(([, kind]) => kind === 'password').length
     await expect(probe()).resolves.toMatchObject({ status: 'reachable' })
-    await invokeFrom(21, ipcChannels.sessionOpen, { hostId, sessionId, cols: 80, rows: 24 })
+    expect(passwordReads()).toBe(withKey ? 0 : 1)
+    await expect(invokeFrom(21, ipcChannels.sessionOpen, terminal)).resolves.toMatchObject({ state: 'connected' })
+    expect(passwordReads()).toBe(withKey ? 1 : 2)
+    if (withKey) {
+      const confirm = promptForAuth.mock.calls.findIndex(([, question]) => question.purpose === 'confirm-password')
+      const read = reads.mock.calls.findIndex(([, kind]) => kind === 'password')
+      expect(promptForAuth.mock.invocationCallOrder[confirm]).toBeLessThan(reads.mock.invocationCallOrder[read])
+    }
+    expect(savePassword).toHaveBeenCalledTimes(includeCredentials ? 0 : 1)
     await invokeFrom(21, ipcChannels.sessionClose, sessionId)
     await invokeFrom(21, ipcChannels.portsOpenWorkspace, 'pf', hostId)
+    expect(passwordReads()).toBe(withKey ? 1 : 3)
+    // The short scan lease resolves the profile again, but reuses the PF transport.
     await expect(invokeFrom(21, ipcChannels.portsScan, { workspaceId: 'pf' })).resolves.toMatchObject([{ remotePort: 3000 }])
+    expect(passwordReads()).toBe(withKey ? 1 : 4)
+    expect(server.connectionCount).toBe(3)
     await invokeFrom(21, ipcChannels.portsCloseWorkspace, 'pf')
     await invokeFrom(21, ipcChannels.sftpOpen, 'files', hostId)
     await expect(invokeFrom(21, ipcChannels.sftpList, 'files', '/project')).resolves.toMatchObject({ entries: [{ name: 'test.txt' }] })
     await invokeFrom(21, ipcChannels.sftpClose, 'files')
     expect(promptForHostKey).toHaveBeenCalledOnce()
     expect(server.connectionCount).toBe(4)
+    expect(promptForAuth.mock.calls.map(([, question]) => question.purpose)).toEqual(withKey ? [
+      'key-password-fallback', 'confirm-password', ...(includeCredentials ? [] : ['new-password']),
+      'key-password-fallback', 'key-password-fallback'
+    ] : [])
+    expect(passwordReads()).toBe(withKey ? 1 : 5)
+    expect(savePassword).toHaveBeenCalledTimes(includeCredentials ? 0 : 1)
     expect(connections.resourceSnapshot()).toMatchObject({ connections: 0, leases: 0, pendingRequests: 0 })
   })
 

@@ -1,0 +1,8 @@
+{
+  "summary": "v0.9.1 收尾验证：补测导入后私钥路径失效、未选择导入凭据及各入口读取备用密码的边界。仅测试与文档，不改变产品逻辑。",
+  "code": [],
+  "docs": ["docs/README.md", "docs/product-roadmap.md"],
+  "tests": ["electron/ipc/register.test.ts"],
+  "verification": "Linux 921bb7a，首轮 2 项计数断言失败，确认 PF 探测独立申请租约并复用连接。分入口核对后 7 个文件 219 项通过。追加读取顺序断言后 npm run verify 通过，1648 项通过，独立长测跳过。60 秒回环重连 36 次、0 失败，资源回基线。详见 docs/releases/2027-01-02-v0.9.1-closeout.md。",
+  "risk": "使用合成文件、临时 Vault 和本地 ssh2 服务端；未替代用户实际文件、平台凭据、外部主机、原生升级或发布长测。"
+}

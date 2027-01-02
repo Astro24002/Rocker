@@ -19,6 +19,7 @@
 以版本标签和被测提交识别源码。不要将同名版本下的不同工作树、不同平台或不同运行次数合并成一次通过。
 
 - **已发布**：看对应版本的 `releases/v<版本>-notes.md`。例外发布只说明当次决定，未执行项仍是 `NOT RUN`。
+- **主干维护**：[v0.9.1 收尾复核](releases/2027-01-02-v0.9.1-closeout.md)记录导入后各入口的认证差异和待验条件，不是发布准入。
 - **发布前验证**：查看 [v0.9.0 收尾复核](releases/2027-01-02-v0.9.0-closeout.md)的提交与环境。Linux 本机回环不等同于 Windows/macOS 安装或授权外部主机验收。
 - **历史基线**：[v0.8.2 集成复核](releases/2026-12-25-v0.8.2-integration.md)与[早期 PF 验证记录](releases/2026-12-22-v0.8.2-pf-lifecycle-verification.md)。
 - **待讨论**：例如 [Scratchpad](design/specs/2026-12-22-rocker-v0.10-scratchpad-design.md)。进入 v0.10 时再作决定。
